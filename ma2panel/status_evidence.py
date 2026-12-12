@@ -3,8 +3,9 @@ import time
 
 
 class Evidence:
-    def __init__(self, source='ma2', *, clock=time.monotonic, wall=time.time):
+    def __init__(self, source='ma2', *, clock=time.monotonic, wall=time.time, ttl=6.0):
         self.source, self.clock, self.wall = source, clock, wall
+        self.ttl = ttl
         self.records = {}
 
     def observe(self, key, value):
@@ -17,7 +18,7 @@ class Evidence:
             for key in keys:
                 self.records.pop(key, None)
 
-    def snapshot(self, keys):
+    def snapshot(self, keys, *, ttl=None):
         values, meta = {}, {}
         now = self.clock()
         for key in keys:
@@ -27,7 +28,7 @@ class Evidence:
                 meta[key] = {'source': 'unknown', 'freshness': 'unknown', 'updated_at': None}
             else:
                 value, stamp, wall = record
-                fresh = now - stamp < 6
+                fresh = now - stamp < (self.ttl if ttl is None else ttl)
                 values[key] = value if fresh else None
                 meta[key] = {'source': self.source, 'freshness': 'fresh' if fresh else 'stale', 'updated_at': wall}
         return values, meta

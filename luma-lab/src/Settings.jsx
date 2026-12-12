@@ -93,6 +93,7 @@ export function LegacyFrame({
 }
 
 export const SAFETY_FLAGS = [
+  "protect_desk",
   "allow_master",
   "allow_page_change",
   "allow_fixture_read",
@@ -125,6 +126,7 @@ export const SAFETY_PRESETS = [
     id: "full",
     badgeVariant: "warning",
     flags: {
+      protect_desk: false,
       allow_master: true,
       allow_page_change: true,
       allow_fixture_read: true,

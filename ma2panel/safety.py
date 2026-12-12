@@ -15,6 +15,7 @@ from pathlib import Path
 MODES = ("test", "store", "full")
 
 DEFAULT_SAFETY = {
+    "protect_desk": False,
     "mode": "test",              # test: live light only | store: + writing into store_execs | full: everything the panel can do
     "allowed_fixtures": [],      # fixture ids the panel may touch in test/store; empty = none
     "allowed_scenes": [],        # executors ("1.101") the panel may Go/Off in test/store; empty = none
@@ -253,10 +254,14 @@ def make_guard(safety: dict, attr_names=None, export_cmd=None, export_extra=(), 
                         rf"|Label Executor ({re.escape(e)}) \"[^\"\r\n]*\"") for e in stores]
 
     def guard(line: str):
+        if safety.get("protect_desk") is True and re.match(r'(?i)^BlindEdit\b', line):
+            return "заблокировано режимом «Не трогать grandMA2» (protect_desk)"
         if line in ("BlindEdit On", "BlindEdit Off"):
             return None if chaser_draft_execs and safety["mode"] in ("full", "store") else "BlindEdit разрешён только при записи чейзера"
         if not line or line != line.strip() or "\n" in line or "\r" in line:
             return "пустая или многострочная команда"
+        if safety.get("protect_desk") is True and re.match(r'(?i)^(?:Store\w*|Delete|Label|Assign|Copy|Move|SaveShow\w*|LoadShow\w*|NewShow\w*|Import|RdmSetParameter|SelectDrive)\b', line):
+            return "заблокировано режимом «Не трогать grandMA2» (protect_desk)"
         if m := re.fullmatch(rf"Executor (\d+\.\d+) At ({NUM})", line):
             return None if float(m[2]) <= 100 and (safety["mode"] == "full" or m[1] in execs) else "фейдер вне разрешённой области"
         if re.match(r"(?i)executor\s+\S+\s+at\b", line):
@@ -365,7 +370,7 @@ def make_guard(safety: dict, attr_names=None, export_cmd=None, export_extra=(), 
             )
             return None if line == "SelectDrive 1" and line in export_extra and allowed_drive else "выбор диска: только подтверждённая операция файла шоу или импорта/экспорта"
         if low.startswith("saveshow"):
-            return None if safety.get("allow_show_save") is True and line == "SaveShow" else "сохранение шоу заблокировано: allow_show_save"
+            return None if safety.get("allow_show_save") is True and re.fullmatch(r'SaveShow(?: "[^"\x00-\x1f\x7f-\x9f]+")?', line) else "сохранение шоу заблокировано: allow_show_save"
         if re.match(r"delete\s+executor\b", low):  # scene_delete with desk: only one executor, only where storing is allowed
             m = re.fullmatch(r"Delete Executor (\d+\.\d+)( /NC)?", line)
             if m and m[2]:
@@ -421,7 +426,7 @@ def validate_settings(value):
         if key in value and not isinstance(value[key], dict):
             raise ValueError(f"{key} должен быть объектом")
     effective_safety(value)  # SystemExit is translated by the endpoint
-    for key in ("allow_fixture_read", "allow_highlight", "allow_show_load", "allow_show_save", "allow_group_store", "allow_layout_import", "allow_patch", "allow_rdm"):
+    for key in ("protect_desk", "allow_fixture_read", "allow_highlight", "allow_show_load", "allow_show_save", "allow_group_store", "allow_layout_import", "allow_patch", "allow_rdm"):
         if key in value.get("safety", {}) and type(value["safety"][key]) is not bool:
             raise ValueError(f"safety.{key}: требуется bool")
     ma2 = value.get("ma2", {})

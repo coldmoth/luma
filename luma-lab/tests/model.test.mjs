@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   fixtureKind,
+  currentDimmer,
   supports,
   commonValue,
   displayValues,
@@ -412,4 +413,17 @@ test("3D orbit uses Command on macOS and Ctrl on other platforms", () => {
   assert.equal(isOrbitModifier({ metaKey: true, ctrlKey: false }, false), false);
   assert.equal(orbitModifierLabel(true), "⌘");
   assert.equal(orbitModifierLabel(false), "Ctrl");
+});
+
+test("dimmer readback honors the configured TTL and its six-second minimum", () => {
+  const state = {
+    selected: [1], live: { 1: { dim: 70 } },
+    history: { 1: { dim: { value: 70, quality: "confirmed", confirmedAt: 100 } } },
+    values_meta: { live: { source: "ma2", freshness: "fresh" } },
+  };
+  for (const [ttl, age] of [[undefined, 6000], [1, 6000], [12.5, 12500]]) {
+    state.status = { dmx_ttl: ttl };
+    assert.equal(currentDimmer(state, 100 + age), 70);
+    assert.equal(currentDimmer(state, 101 + age), null);
+  }
 });

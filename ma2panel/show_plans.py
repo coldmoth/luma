@@ -109,6 +109,14 @@ def validate_auto_plan(data, prepared):
         require(string_fields(group, ("label",)), "groups.label")
     for scene in rows("scenes", "id", named):
         require(string_fields(scene, ("label",)), "scenes.label")
+        if "storage" in scene:
+            require(scene["storage"] in ("ma2", "local"), "scenes.storage")
+        if "snapshot" in scene:
+            snapshot = scene["snapshot"]
+            allowed = {"dim", "rgb", "w", "pan", "tilt", "zoom", "focus", "strobe"}
+            require(isinstance(snapshot, dict) and all(
+                isinstance(fid, str) and isinstance(attrs, dict) and set(attrs) <= allowed
+                for fid, attrs in snapshot.items()), "scenes.snapshot")
         if scene.get("color") is not None:
             require(isinstance(scene["color"], str) and re.fullmatch(r"#[0-9a-fA-F]{6}", scene["color"]) is not None, "scenes.color")
         if scene.get("kind") is not None:

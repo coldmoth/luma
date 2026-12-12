@@ -259,6 +259,17 @@ test('in-flight stale DMX readback cannot bounce pending dim/rgb back to old val
  c.receive({live:{1:{rgb:[100,0,49.8]}},values_meta:{live:{source:'ma2',freshness:'fresh',updated_at:6}}});
  assert.deepEqual(c.state.history[1].rgb.value,[100,0,49.8]);
  assert.equal(c.state.history[1].rgb.quality,'confirmed');
+ // Same protection for zoom/focus/strobe (e.g. Zoom 0 -> 100 must not bounce back to 0).
+ c.state.status.readiness.actions.light.zoom=null;
+ const pZoom=c.control({a:'zoom',v:100});
+ c.receive({request_id:c.socket.sent.at(-1).request_id,ok:true,a:'zoom'});
+ await pZoom;
+ c.receive({live:{1:{zoom:0}},values_meta:{live:{source:'ma2',freshness:'fresh',updated_at:7}}});
+ assert.equal(c.state.history[1].zoom.value,100);
+ assert.equal(c.state.history[1].zoom.quality,'pending');
+ c.receive({live:{1:{zoom:100}},values_meta:{live:{source:'ma2',freshness:'fresh',updated_at:8}}});
+ assert.equal(c.state.history[1].zoom.value,100);
+ assert.equal(c.state.history[1].zoom.quality,'confirmed');
 });
 test('jog starts from 50 when unknown, continues from stale positions, and rejection cannot stay pending',async()=>{
  const c=positionClient();await ack(c,c.control({a:'jog',pan:1,tilt:1}));

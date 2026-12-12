@@ -44,13 +44,13 @@ def is_grand_probe_command(line):
 async def read_nonce(send, variable, nonce):
     # onPC acknowledges Lua before its SetVar may be visible. Re-read only;
     # never replay Lua, a master write or a scene command to obtain evidence.
-    for attempt in range(3):
+    for attempt in range(6):
         reply = await send('ListVar')
         values = re.findall(rf'(?m)^\s*(?:Global\s*:\s*)?\${variable}\s*=\s*"?{nonce} ([^"\r\n]*)"?[ \t]*\r?$', reply)
         if len(values) == 1:
             return values[0].strip()
-        if attempt < 2:
-            await asyncio.sleep(.05)
+        if attempt < 5:
+            await asyncio.sleep(.08)
     raise ActionError('не получен свежий ответ ' + variable + ': результат неизвестен; проверьте MA2')
 
 

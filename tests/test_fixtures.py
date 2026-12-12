@@ -305,3 +305,17 @@ def test_parse_fixture_type_pos_channels_phys_ranges():
         "zoom": {"coarse": 6, "physfrom": 6.0, "physto": 48.0},
         "focus": {"coarse": 7, "fine": 8},
     }
+
+
+@pytest.mark.parametrize("pan,tilt,value", [
+    ("PAN_DMX_INVERT", "tilt_dmx_invert", "YES"),
+    ("invert_pan_dmx", "Invert_Tilt_Dmx", "1"),
+    ("PanDmxInvert", "tiltdmxinvert", "On"),
+])
+def test_export_and_merge_axis_inversion(pan, tilt, value):
+    xml = f'<MA><Fixture id="12" name="Head" type="Spot" {pan}="{value}"><SubFixture {tilt}="true"/></Fixture></MA>'
+    fixture, = merge_fixtures([], parse_export(xml))
+    assert fixture["dmx_invert_pan"] is fixture["dmx_invert_tilt"] is True
+    updated, = merge_fixtures([fixture], parse_export('<MA><Fixture id="12" name="Head" type="Spot" pandmxinvert="false"/></MA>'))
+    assert updated["dmx_invert_pan"] is False
+    assert updated["dmx_invert_tilt"] is True

@@ -99,6 +99,14 @@ def parse_export(xml_text: str, skipped: list | None = None) -> list[dict]:
         entry = {"id": fid, "name": elem.get("name", ""),
                  "type": elem.get("type", elem.get("fixture_type", kind.get("name", "") if kind is not None else "")),
                  "params": params, "address": dmx_address(texts[0]) if texts else None}
+        for node in elem.iter():
+            if node is not elem and local(node.tag) != "SubFixture":
+                continue
+            for key, value in node.attrib.items():
+                for axis in ("pan", "tilt"):
+                    if key.lower() in (f"{axis}_dmx_invert", f"invert_{axis}_dmx", f"{axis}dmxinvert"):
+                        flag = f"dmx_invert_{axis}"
+                        entry[flag] = entry.get(flag, False) or value.strip().lower() in ("true", "yes", "1", "on")
         # Physical 3D mounting coordinates (<AbsolutePosition>) are stored separately from 2D plan icon coords (x, y).
         abs_pos = next((e for e in elem.iter() if local(e.tag) == "AbsolutePosition"), None)
         if abs_pos is not None:
@@ -351,6 +359,9 @@ def merge_fixtures(old: list[dict], found: list[dict], *, choices=None) -> list[
         if f.get("patch_unsupported"):
             entry["patch_unsupported"] = True
         entry.update(type=f["type"], name=f["name"], params=f.get("params", []), address=f["address"])
+        for flag in ("dmx_invert_pan", "dmx_invert_tilt"):
+            if flag in f:
+                entry[flag] = f[flag]
         if "physical_pos" in f:
             entry["physical_pos"] = dict(f["physical_pos"])
         if "channels" in f:

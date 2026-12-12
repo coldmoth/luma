@@ -19,8 +19,11 @@ def exec_key(value):
 
 
 def ordered_scenes(scenes, migrated):
-    result = [{**s, 'exec': canonical_exec(s['exec'])} for s in scenes]
-    return result if migrated else sorted(result, key=lambda s: exec_key(s['exec']))
+    result = [
+        ({**s, 'exec': None} if s.get('storage') == 'local' or s.get('exec') is None else {**s, 'exec': canonical_exec(s['exec'])})
+        for s in scenes
+    ]
+    return result if migrated else sorted(result, key=lambda s: (1, (0, 0)) if not s.get('exec') else (0, exec_key(s['exec'])))
 
 
 def identify_scenes(scenes):
@@ -41,9 +44,26 @@ def new_scene(ex, label):
     return {"id": f"s-{identity}", "identity": identity, "exec": ex, "label": label}
 
 
+def new_local_scene(label, snapshot, *, kind="scene", color=None):
+    identity = uuid4().hex
+    entry = {
+        "id": f"local-{identity[:12]}",
+        "identity": identity,
+        "exec": None,
+        "label": label,
+        "kind": kind if kind in ("scene", "layer") else "scene",
+        "storage": "local",
+        "snapshot": snapshot,
+        "named": True,
+    }
+    if color:
+        entry["color"] = color
+    return entry
+
+
 def merge_scenes(existing, incoming):
     result = ordered_scenes(existing, True)
-    index = {s['exec']: i for i, s in enumerate(result)}
+    index = {s['exec']: i for i, s in enumerate(result) if s.get('exec')}
     normalized = {}
     for item in incoming:
         if len(item) == 3:

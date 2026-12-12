@@ -1,3 +1,4 @@
+import { isLocalScene } from "./model.mjs";
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
@@ -107,8 +108,9 @@ export default function ChaserStudio({ state, onClose, onOverlayChange }) {
   const scenes = config.scenes || [];
   const ma2ColorPresets = config.ma2_catalog?.color_presets || [];
   const hallGroups = useMemo(() => selectionGroups(config, t), [config, t]);
+  const hiddenLocal = scenes.some((sc) => sc.kind !== "chaser" && isLocalScene(sc));
   const sourceCandidates = useMemo(
-    () => scenes.filter((sc) => (sc.kind || "scene") !== "chaser"),
+    () => scenes.filter((sc) => sc.kind !== "chaser" && !isLocalScene(sc)),
     [scenes],
   );
 
@@ -622,7 +624,7 @@ export default function ChaserStudio({ state, onClose, onOverlayChange }) {
       setLocalError(t(hasQuotes ? "scenes.recordNoQuotes" : "scenes.recordNameRequired"));
       return;
     }
-    if (sceneSteps.length < 2) {
+    if (sceneSteps.length < 2 || sceneSteps.some((id) => !sourceCandidates.some((sc) => sc.id === id))) {
       setLocalError(t("scenes.chaserNeedTwo"));
       return;
     }
@@ -1292,7 +1294,8 @@ export default function ChaserStudio({ state, onClose, onOverlayChange }) {
                   </div>
                 </div>
 
-                {showScenePick && (
+                {hiddenLocal && <p className="muted">{t("chaser.localHidden")}</p>}
+              {showScenePick && (
                   <div className="chaser-source-chips">
                     {sourceCandidates.map((sc, idx) => (
                       <button
@@ -1407,6 +1410,7 @@ export default function ChaserStudio({ state, onClose, onOverlayChange }) {
                 <span className="chaser-section-label">{t("scenes.chaserPickSteps")}</span>
                 <small className="muted">{t("scenes.chaserStepsHint")}</small>
               </div>
+              {hiddenLocal && <p className="muted">{t("chaser.localHidden")}</p>}
               {sourceCandidates.length === 0 ? (
                 <p className="muted chaser-empty-hint">{t("scenes.chaserNoSources")}</p>
               ) : (

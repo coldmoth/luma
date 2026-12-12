@@ -419,3 +419,63 @@ def test_commit_import_remap_and_plan_copy_focus_markers(bridge_cfg):
         assert len(cfg_b_after["focus_markers"]) == 1
         assert cfg_b_after["focus_markers"][0]["label"] == "Пианист"
         assert "22" in cfg_b_after["focus_markers"][0]["calibrations"]
+
+
+@pytest.mark.parametrize("axis", ["pan", "tilt"])
+def test_dmx_inversion_roundtrip(axis):
+    fixture = {"type": "Mini-B", "address": "1.001", f"dmx_invert_{axis}": True}
+    maps = {"Mini-B": parse_fixture_type(MINI_B_XML)}
+    values = {"pan": 0, "tilt": 0}
+    encoded = head_pos_to_dmx(fixture, values, maps, CFG_ATTRS)
+    assert encoded[9] == (255 if axis == "pan" else 0)
+    assert encoded[11] == (255 if axis == "tilt" else 0)
+    decoded = dmx_to_head_pos(fixture, encoded, maps, CFG_ATTRS)
+    assert (decoded["pan"], decoded["tilt"]) == (-270, -135)
+
+
+def test_capture_retries_then_reports_panel_fallback(bridge_cfg, monkeypatch):
+    from ma2panel import bridge
+    parse = bridge.parse_dmx
+    with bridge_cfg(_setup_head_cfg, settings=READ, confirmed_profiles=True) as (ws, mock, path):
+        assert ask(ws, {"a": "fixture_flag", "id": 12, "dmx_invert_pan": True})["ok"]
+        assert next(f for f in ws.last_config["fixtures"] if f["id"] == 12)["dmx_invert_pan"]
+        assert ask(ws, {"a": "focus_marker_save", "label": "Capture", "x": .2, "y": .3})["ok"]
+        calls = []
+        def delayed(text, *, span, nonce):
+            if span == (29, 5):
+                calls.append(nonce)
+                if calls.count(nonce) != 5 or len(calls) > 5:
+                    return {}
+            return parse(text, span=span, nonce=nonce)
+        mock.dmx = dict.fromkeys(range(29, 34), 127)
+        monkeypatch.setattr(bridge, "parse_dmx", delayed)
+        action = {"a": "focus_marker_calibrate", "marker_id": "fm1", "fixture_id": 12, "mode": "capture"}
+        first = ask(ws, action)
+        assert first["calibration"]["source"] == "dmx16" and len(calls) == 5
+        second = ask(ws, action)
+        assert second["calibration"]["source"] == "panel" and second["dmx_fallback"]
+        assert len(calls) == 10
+
+
+def test_jog_seeds_position_from_live_readback(bridge_cfg, monkeypatch):
+    from ma2panel import bridge
+    parse = bridge.parse_dmx
+    def skip_capture(text, *, span, nonce):
+        return {} if span == (29, 5) else parse(text, span=span, nonce=nonce)
+    def one_head(cfg):
+        _setup_head_cfg(cfg)
+        cfg["fixtures"] = [cfg["fixtures"][1]]
+    def setup_mock(mock):
+        mock.fixture_types[4] = MINI_B_XML
+    with bridge_cfg(one_head, settings={**READ, "dmx_seconds": .1}, mock_setup=setup_mock,
+                    confirmed_profiles=True) as (ws, mock, path):
+        mock.dmx = dict.fromkeys(range(21, 34), 0)
+        mock.dmx.update({29: 128, 31: 128})
+        assert ask(ws, {"a": "focus_marker_save", "label": "Live", "x": .2, "y": .3})["ok"]
+        assert ask(ws, {"a": "select_fixtures", "ids": [12]})["ok"]
+        until(ws, lambda m: m.get("live", {}).get("12", {}).get("pan") == 50)
+        assert ask(ws, {"a": "jog", "pan": 6, "tilt": -4, "request_id": "j1"})["ok"]
+        monkeypatch.setattr(bridge, "parse_dmx", skip_capture)
+        result = ask(ws, {"a": "focus_marker_calibrate", "marker_id": "fm1", "fixture_id": 12, "mode": "capture"})
+        assert result["dmx_fallback"]
+        assert result["calibration"] == {"pan": 6, "tilt": -4, "source": "panel"}

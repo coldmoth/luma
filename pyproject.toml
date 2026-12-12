@@ -22,4 +22,4 @@ addopts = "-q --tb=short"
 
 # Application release; project/lock metadata identifies the compatible embedded runtime.
 [tool.ma2panel]
-release-version = "3.6.0-beta.5"
+release-version = "3.6.0-beta.6"

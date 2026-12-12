@@ -13,6 +13,7 @@ import {
   displayValues,
   commonValue,
   currentDimmer,
+  headFollowInfo,
   dimmerSupportCount,
   rgbToHex,
   visibleLitColor,
@@ -718,6 +719,9 @@ export default function Inspector({
   setFade,
   onClear,
   onCreateGroup,
+  onStartFollow,
+  onSetupFollow,
+  followBlockedTitle,
   hideHeader = false,
 }) {
   const { t } = useLanguage();
@@ -727,6 +731,11 @@ export default function Inspector({
     selected.length > 0 &&
     selected.every((item) => supports(item, key, state.config)) &&
     !selected.some((item) => (state.status?.no_attr?.[key] || []).includes(item.type));
+
+  const focusHeads = selected.filter((item) => supports(item, "pos", state.config))
+    .map((item) => ({ id: item.id, ...headFollowInfo(state.config?.focus_markers, item.id) }));
+  const readyHead = focusHeads.find((item) => item.ready);
+  const bestHead = focusHeads.reduce((best, item) => !best || item.count > best.count ? item : best, null);
 
   const editingSelection = useRef(selectionEditing);
   editingSelection.current = selectionEditing;
@@ -852,7 +861,7 @@ export default function Inspector({
           ) : (
             <p className="capability-note">{t("inspector.colorUnavailable")}</p>
           ))}
-        {tools.pos !== false && common("pos") && (
+        {tools.pos !== false && bestHead && (
           <section className="movement" title={errorMessage(bridge.blockReason("jog"), t)}>
             <div className="field-top">
               <span>{t("inspector.position")}</span>
@@ -861,6 +870,17 @@ export default function Inspector({
                 {t("inspector.degreesPerStep")}
               </span>
             </div>
+            {onStartFollow && (
+              <div className="inspector-follow">
+                <Button variant="primary" label={t("focus.startFollow")}
+                  icon={<Icon name="target" size={16} />}
+                  isDisabled={selectionEditing || Boolean(readyHead && followBlockedTitle)}
+                  tooltip={readyHead ? followBlockedTitle : t("focus.followSetupHint")}
+                  onClick={() => readyHead ? onStartFollow() : onSetupFollow(bestHead.id)} />
+                {!readyHead && <small>{t("focus.followProgress", { count: Math.min(bestHead.count, 3) })}</small>}
+              </div>
+            )}
+            {common("pos") && <>
             <Joystick
               disabled={!allowed("pos", "jog")}
               step={step}
@@ -946,6 +966,7 @@ export default function Inspector({
                 </div>
               ))}
             </Collapsible>
+            </>}
           </section>
         )}
         {["zoom", "focus", "strobe"]
@@ -984,7 +1005,7 @@ export default function Inspector({
           <p>{t("inspector.colorFadeHelp")}</p>
         </Collapsible>
       </div>
-      {tools.pos !== false && common("pos") && (
+      {tools.pos !== false && bestHead && (
         <div className="inspect-bottom">
           <kbd>↑ ↓ ← →</kbd>
           <span>{t("inspector.preciseMovement")}</span>

@@ -64,6 +64,7 @@ export default function FocusCalibrator({ state, markerId, onClose, initialFixtu
   const [includeBeam, setIncludeBeam] = useState(true);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [captureWarning, setCaptureWarning] = useState(false);
   const [err, setErr] = useState("");
   const mounted = useRef(true);
 
@@ -148,6 +149,7 @@ export default function FocusCalibrator({ state, markerId, onClose, initialFixtu
     if (!head || !canDim || busy) return;
     setBusy(true);
     setNotice("");
+    setCaptureWarning(false);
     setErr("");
     try {
       await ensureSelected(head.id);
@@ -163,6 +165,7 @@ export default function FocusCalibrator({ state, markerId, onClose, initialFixtu
     if (!head || !canCalibrate || busy) return;
     setBusy(true);
     setNotice("");
+    setCaptureWarning(false);
     setErr("");
     try {
       const res = await bridge.action({
@@ -174,7 +177,8 @@ export default function FocusCalibrator({ state, markerId, onClose, initialFixtu
       });
       if (mounted.current) {
         const srcKey = `focus.source.${res?.calibration?.source || "panel"}`;
-        setNotice(t("focus.savedBanner", { source: t(srcKey) }));
+        setCaptureWarning(res?.dmx_fallback === true);
+        setNotice(res?.dmx_fallback === true ? t("focus.captureFallback") : t("focus.savedBanner", { source: t(srcKey) }));
       }
     } catch (e) {
       if (mounted.current) setErr(e?.err || errorMessage(e, t) || e?.message || String(e));
@@ -187,6 +191,7 @@ export default function FocusCalibrator({ state, markerId, onClose, initialFixtu
     if (!head || !canGo || busy) return;
     setBusy(true);
     setNotice("");
+    setCaptureWarning(false);
     setErr("");
     try {
       await bridge.action({
@@ -207,6 +212,7 @@ export default function FocusCalibrator({ state, markerId, onClose, initialFixtu
     if (!head || !canPredict || !canMove || busy) return;
     setBusy(true);
     setNotice("");
+    setCaptureWarning(false);
     setErr("");
     try {
       const res = await bridge.action({
@@ -240,6 +246,7 @@ export default function FocusCalibrator({ state, markerId, onClose, initialFixtu
     if (!head || !savedCal || !canCalibrate || busy) return;
     setBusy(true);
     setNotice("");
+    setCaptureWarning(false);
     setErr("");
     try {
       await bridge.action({
@@ -289,7 +296,7 @@ export default function FocusCalibrator({ state, markerId, onClose, initialFixtu
         />
 
         <div className="focus-cal-body" data-focus-calibrator={marker.id}>
-          {notice && <Banner status="success" title={notice} />}
+          {notice && <Banner status={captureWarning ? "warning" : "success"} title={notice} />}
           {err && <Banner status="error" title={err} />}
 
           {heads.length === 0 ? (
@@ -312,6 +319,7 @@ export default function FocusCalibrator({ state, markerId, onClose, initialFixtu
                       onClick={() => {
                         setActiveId(h.id);
                         setNotice("");
+                        setCaptureWarning(false);
                         setErr("");
                       }}
                     >
@@ -351,6 +359,11 @@ export default function FocusCalibrator({ state, markerId, onClose, initialFixtu
                       onClick={onToggleLight}
                     />
                   </div>
+
+                  <Switch size="sm" label={t("focus.invertPan")} value={Boolean(head.dmx_invert_pan)}
+                    isDisabled={busy || !!bridge.blockReason("fixture_flag")}
+                    onChange={() => bridge.action({ a: "fixture_flag", id: head.id, dmx_invert_pan: !head.dmx_invert_pan }).catch((e) => bridge.report(e))} />
+                  <small>{t("focus.invertPanHint")}</small>
 
                   {headInfo.panWrapWarning && (
                     <Banner status="warning" title={t("focus.panWrapHeadWarn")} />

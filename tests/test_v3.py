@@ -52,7 +52,8 @@ def test_guard_flags_cannot_be_bypassed(mode):
         guard = make_guard({**safety, flag: True}, export_cmd=EXPORT)
         assert guard(line) is None
     guard = make_guard({**safety, **dict.fromkeys(lines, True)}, export_cmd=EXPORT)
-    for bad in [EXPORT + ' /o', 'Export Fixture 1 "other"', 'SaveShow "other"',
+    assert guard('SaveShow "other"') is None
+    for bad in [EXPORT + ' /o', 'Export Fixture 1 "other"', 'SaveShow "a\x00b"', 'SaveShow "a\x85b"',
                 'LoadShow "a\x00b"', 'LoadShow "a\x85b"', 'Off  Fixture 12', 'LoadShow "a"; Clear', 'Off Fixture 12 Thru 15']:
         assert guard(bad)
     other = make_guard({**safety, 'allow_highlight': True})('Off Fixture 13')

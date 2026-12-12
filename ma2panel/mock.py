@@ -447,8 +447,14 @@ class MockMA2:
             self.show_name = m[1]
             self.running.clear()
             return "OK\r\n[Channel]>"
-        if text == 'SaveShow' and self.on_save:
-            self.on_save()
+        if m := re.fullmatch(r'SaveShow(?: "([^"\r\n]+)")?', text):
+            if m[1]:
+                self.show_name = m[1]
+                if m[1] not in self.shows:
+                    self.shows.append(m[1])
+            if self.on_save:
+                self.on_save()
+            return "OK\r\n[Channel]>"
         name = re.search(r'"([^"]*)"', text)
         if text.startswith("Attribute") and name and name[1] in self.missing_attrs:
             return f"Executing : {text}\r\nError : {text}\r\nError #14: OBJECT DOES NOT EXIST\r\n[Channel]>"

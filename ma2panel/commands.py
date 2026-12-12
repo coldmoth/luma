@@ -4,7 +4,7 @@ import math
 import re
 
 SIMPLE = {"scene_fader", "scene_go", "scene_off", "scene_flash_start", "scene_flash_stop", "scene_flash_ping", "blackout", "master", "page_go", "halt", "resume"}
-FULL = {"scene_fade", "select_group", "select_fixtures", "dim", "color", "clear", "programmer_clear", "store_scene", "layout_save", "fixtures_fetch", "show_identify", "show_bind", "show_open_plan", "shows_list", "show_load", "show_new", "show_save",
+FULL = {"scene_fade", "select_group", "select_fixtures", "dim", "color", "clear", "programmer_clear", "store_scene", "layout_save", "fixtures_fetch", "show_identify", "show_bind", "show_open_plan", "shows_list", "show_load", "show_new", "show_save", "show_delete",
         "nudge", "jog", "aim", "move_start", "move", "zoom", "focus", "strobe", "preset_save", "preset_go", "preset_delete",
         "focus_marker_save", "focus_marker_delete", "focus_marker_calibrate", "focus_marker_predict", "focus_marker_go", "focus_follow",
         "truss_save", "truss_delete",
@@ -12,8 +12,8 @@ FULL = {"scene_fade", "select_group", "select_fixtures", "dim", "color", "clear"
         "chaser_create", "chaser_update", "chaser_generate",
         "chaser_draft_start", "chaser_draft_capture", "chaser_draft_add_scene",
         "chaser_draft_remove_step", "chaser_draft_preview", "chaser_draft_cancel", "chaser_draft_commit",
-        "group_save", "group_delete", "beam_home", "beam_invert", "scene_create", "scenes_import", "page_save",
-        "scene_rename", "scene_delete", "hall_save", "fixture_flag", "ma2_read", "ma2_import",
+        "group_save", "group_delete", "beam_home", "beam_invert", "scene_create", "scene_local_update", "scenes_import", "page_save",
+        "scene_rename", "scene_delete", "scenes_delete_batch", "hall_save", "fixture_flag", "ma2_read", "ma2_import",
         "ma2_group_go", "ma2_preset_go", "group_store_ma2", "plan_copy", "dmx_map", "undo",
         "scene_slot_find", "scene_slot_cancel", "rdm_list", "rdm_link", "rdm_identify", "patch_plan", "patch_apply", "import_confirm_merge",
         "rdm_prepare", "rdm_start", "rdm_stop", "rdm_check", "blackout_clear"}
@@ -37,8 +37,8 @@ READINESS_ACTIONS = {
              "preset_save", "preset_delete", "focus_marker_save", "focus_marker_delete",
              "focus_marker_calibrate", "focus_marker_predict",
              "truss_save", "truss_delete",
-             "show_bind", "show_open_plan", "show_load", "show_new", "plan_copy", "plan_editing",
-             "edit_begin", "edit_end", "fixtures_fetch", "scenes_import", "scene_delete"},
+             "show_bind", "show_open_plan", "show_load", "show_new", "show_save", "show_delete", "plan_copy", "plan_editing",
+             "edit_begin", "edit_end", "fixtures_fetch", "scenes_import", "scene_local_update", "scene_delete", "scenes_delete_batch"},
     "light": PLAN_WRITES | {"scene_slot_find", "scene_flash_ping", "highlight"},
     "general": {"master", "bpm_set", "blackout", "page_go", "clear", "programmer_clear"},
     "recovery": {"halt", "resume", "link_connect", "link_drop", "show_identify", "highlight_off",
@@ -393,12 +393,12 @@ def build(action: dict, cfg: dict) -> list[str]:
     if not isinstance(action, dict):
         raise ActionError("действие должно быть объектом")
     a = action.get("a")
-    if a in ("halt", "resume", "clear", "programmer_clear", "undo", "blackout_clear", "layout_save", "fixtures_fetch", "show_identify", "show_bind", "show_open_plan", "shows_list", "show_load", "show_new", "show_save", "move_start", "move", "preset_save", "preset_go",
+    if a in ("halt", "resume", "clear", "programmer_clear", "undo", "blackout_clear", "layout_save", "fixtures_fetch", "show_identify", "show_bind", "show_open_plan", "shows_list", "show_load", "show_new", "show_save", "show_delete", "move_start", "move", "preset_save", "preset_go",
              "preset_delete", "focus_marker_save", "focus_marker_delete", "focus_marker_calibrate", "focus_marker_predict", "focus_marker_go", "focus_follow",
              "truss_save", "truss_delete",
              "scene_flash_ping", "scene_kind_set", "scene_reorder", "chaser_create", "chaser_update",
              "group_save", "group_delete", "beam_home", "beam_invert",
-             "scene_create", "scenes_import", "page_save", "scene_rename", "scene_delete", "hall_save", "fixture_flag", "plan_copy"):
+             "scene_create", "scenes_import", "page_save", "scene_rename", "scene_delete", "scenes_delete_batch", "hall_save", "fixture_flag", "plan_copy"):
         return []
     if a == "bpm_set":
         bpm = action.get("bpm")
@@ -408,6 +408,8 @@ def build(action: dict, cfg: dict) -> list[str]:
         return [sm["cmd"].format(bpm=f"{round(bpm, 1):g}")]
     if a in ("scene_flash_start", "scene_flash_stop"):
         scene = find(cfg["scenes"], action.get("id"))
+        if scene.get("storage") == "local" or not scene.get("exec"):
+            raise ActionError("локальная сцена не привязана к экзекьютору MA2")
         mode = action.get("mode") or scene.get("flash_mode") or "temp"
         if mode not in ("temp", "flash"):
             raise ActionError("flash mode: нужен temp или flash")
@@ -416,11 +418,17 @@ def build(action: dict, cfg: dict) -> list[str]:
         return [f"{verb} {edge} Executor {scene['exec']}"]
     if a == "scene_fader":
         scene = find(cfg["scenes"], action.get("id"))
+        if scene.get("storage") == "local" or not scene.get("exec"):
+            raise ActionError("локальная сцена не привязана к экзекьютору MA2")
         return [f"Executor {scene['exec']} At {_value(action, "v")}"]
     if a == "page_go":
         return [f"Page {page_number(action)}"]
     if a in ("scene_go", "scene_off", "store_scene"):
         scene = find(cfg["scenes"], action.get("id"))
+        if scene.get("storage") == "local" or not scene.get("exec"):
+            if a in ("scene_go", "scene_off"):
+                return []
+            raise ActionError("локальная сцена не привязана к экзекьютору MA2")
         ex = scene["exec"]
         if a == "scene_go":
             fade_suffix(action, cfg)

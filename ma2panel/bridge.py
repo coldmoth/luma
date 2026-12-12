@@ -37,11 +37,12 @@ from .fixtures import merge_fixtures, parse_export, parse_group_export, save_con
 from .focus import (calibration_points_for_fixture, deg_to_pct, dmx_to_head_pos, has_non_collinear,
                     head_dmx_span, interpolate_head, pct_to_deg, validate_calibration, validate_marker_payload)
 from .migrations import SITE_KEYS, legacy_archive_path, migrate_config, merge_settings
-from .show_plans import auto_plan, read_plan, validate_auto_plan, plan_path as show_plan_path
+from .show_plans import _plan_paths, auto_plan, read_plan, validate_auto_plan, plan_path as show_plan_path
+from . import show_files
 from .api import DIAG_HINTS, PROBE_COMMANDS, register as register_api  # noqa: F401 (PROBE_COMMANDS: tests)
 from .link import HALTED, LOGIN_OK, NO_LINK, PROMPT, READY, STALE, UNKNOWN, VAR, MA2Link, Throttle, clean  # noqa: F401 (tests import several from here)
 from .scene_recovery import generation_path, journal_path, scene_identity_state
-from .scenes import canonical_exec, identify_scenes, merge_scenes, new_scene, ordered_scenes, slot_candidates
+from .scenes import canonical_exec, identify_scenes, merge_scenes, new_local_scene, new_scene, ordered_scenes, slot_candidates
 from .status_evidence import Evidence
 from .scene_runtime import (
     GrandMasterBlackout, transition_lines, store_scene, confirm_manual_scene,
@@ -220,7 +221,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
     dmx_wake = asyncio.Event()
     broadcast_lock = asyncio.Lock()
     scene_revision: dict[str, int] = {}  # revisions of observed playback state
-    scene_playbacks = {"context": None, "identities": {}, "panel_running": {}}
+    scene_playbacks = {"context": None, "identities": {}, "panel_running": {}, "local_running": set()}
     blackout = GrandMasterBlackout(Path(config_path).parent / "blackout.json", save_config)
     clients: set[WebSocket] = set()
     sessions: dict[WebSocket, dict] = {}  # per tab: selection and the pan/tilt the gesture started from
@@ -237,9 +238,9 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                      "truss_save", "truss_delete",
                      "beam_home", "beam_invert", "dmx_map", "rdm_link",
                      "scene_create", "chaser_create", "chaser_update", "chaser_generate", "chaser_draft_commit",
-                     "scene_rename", "scene_delete", "page_save", "scenes_import",
+                     "scene_local_update", "scene_rename", "scene_delete", "scenes_delete_batch", "page_save", "scenes_import",
                      "ma2_import", "fixtures_fetch", "import_confirm_merge", "plan_copy", "show_bind",
-                     "show_open_plan", "show_load", "show_new", "patch_apply", "undo"}
+                     "show_open_plan", "show_load", "show_new", "show_save", "show_delete", "patch_apply", "undo"}
 
     def revision_token():
         # The initial show identification authenticates the catalog already
@@ -300,7 +301,8 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
     def status_msg():
         return {"status": {"readiness": readiness_status(), "plan_selection": plan_selection_status(), "show_file_active": bool(state.get("show_file_active")), "show_file": state.get("show_file"), "show_dirty": bool(state.get("show_dirty")), "operations": [{"request_id": op["id"], "a": op["a"], "stage": op.get("stage", "running")} for op in active_operations.values()], "recovering": bool(state.get("recovering")), "recovery_error": state.get("recovery_error"), "ma2_read": catalogue_meta(), "read_freshness": dict(state["read_freshness"]), "show_load": state["show_load"], "highlight": highlight_status(), "show": state["show"], "features": features, "no_attr": state["no_attr"], "ma2": link.state, "login": {k: link.vars.get(k) for k in ("USER", "USERRIGHTS", "USERPROFILE", "VERSION")} if link.ready else None, "mock": mock, "hall_trial": HALL_TRIAL, "live_luma": live_luma, "halted": link.halted, "last": link.last, "manual": link.manual,
                            "rdm_search": rdm.snapshot(), "blackout": dict(blackout.state), "blackout_epoch": state["blackout_epoch"],
-                           "safety": {"mode": mode, "fixtures": sorted(allowed_fixtures), "scenes": sorted(allowed_scenes),
+                           "dmx_cycle_seconds": dmx_cycle.get("seconds"), "dmx_ttl": dmx_ttl(),
+                           "safety": {"mode": mode, "protect_desk": safety.get("protect_desk", False), "fixtures": sorted(allowed_fixtures), "scenes": sorted(allowed_scenes),
                                       "store": sorted(store_execs), "master": safety["allow_master"] or mode == "full",
                                       "speed": safety.get("allow_speed", False) or mode == "full",
                                       "page": safety["allow_page_change"] or mode == "full",
@@ -438,10 +440,12 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
     def scenes_msg():
         values, meta = scene_evidence.snapshot(sc["id"] for sc in cfg["scenes"])
         panel_execs = panel_running_execs()
+        local_running = local_running_scenes()
         panel_running = {
             sc["id"]: True
             for sc in cfg["scenes"]
-            if panel_execs.get(sc["exec"]) == sc.get("identity")
+            if (sc.get("storage") == "local" and sc["id"] in local_running)
+            or (sc.get("exec") and panel_execs.get(sc["exec"]) == sc.get("identity"))
         }
         return {"running": values, "running_meta": meta, "panel_running": panel_running, "flashing": flashing_ids(), "faders": dict(scene_levels)}
 
@@ -456,7 +460,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             master = sent_evidence.snapshot(["master"])[1]["master"]
         return {**attrs, "shown": summary,
                 "master": master,
-                "live": value_evidence.snapshot(["live"])[1]["live"]}
+                "live": value_evidence.snapshot(["live"], ttl=dmx_ttl())[1]["live"]}
 
     def known_shown():
         """Only unexpired panel-sent attributes; this is never output readback."""
@@ -803,7 +807,8 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         if state["show"].get("name") != show.get("name"):
             if highlight["state"] != "idle":
                 highlight_stuck("изменился контекст шоу")
-            invalidate_profiles()
+            if state["show"].get("name") is not None or show.get("name") != cfg.get("show"):
+                invalidate_profiles()
             state["plan_epoch"] += 1
             scene_levels.clear()
             if show.get("name"):
@@ -961,7 +966,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                    "focus_marker_go": "move", "focus_follow": "move",
                    "scene_fader": "scenes", "scene_go": "scenes", "scene_off": "scenes", "scene_flash_start": "scenes", "scene_flash_stop": "scenes",
                    "scene_flash_ping": "scenes", "chaser_update": "scenes", "blackout": "scenes",
-                   "scene_slot_find": "store", "scene_create": "store", "chaser_create": "store",
+                   "scene_slot_find": "store", "scene_create": "store", "scene_local_update": "store", "chaser_create": "store",
                    "chaser_generate": "store", "chaser_draft_start": "store", "chaser_draft_capture": "store",
                    "chaser_draft_add_scene": "store", "chaser_draft_remove_step": "store",
                    "chaser_draft_preview": "store", "chaser_draft_commit": "store",
@@ -974,12 +979,14 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         if mode == "full":
             return None
         chaser_store_actions = (
-            "store_scene", "scene_create", "chaser_create", "chaser_generate",
+            "store_scene", "scene_local_update", "scene_create", "chaser_create", "chaser_generate",
             "chaser_draft_start", "chaser_draft_capture", "chaser_draft_add_scene",
             "chaser_draft_remove_step", "chaser_draft_preview", "chaser_draft_commit",
             "scene_slot_find",
         )
         if a in chaser_store_actions and mode == "store":
+            return None
+        if a in ("scene_create", "scene_rename", "scene_local_update") and safety.get("protect_desk") is True:
             return None
         if a in (*chaser_store_actions, "scene_rename", "page_save"):
             return reason("safety_denied", f"запись в пульт и служебные действия заблокированы в режиме {mode}")
@@ -1043,6 +1050,14 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 return link_block()
             if a in {"show_load", "show_new"} and safety["allow_show_load"] is not True:
                 return reason("safety_denied", "создание или загрузка шоу заблокирована: allow_show_load")
+            if a == "show_save" and safety["allow_show_save"] is not True:
+                return reason("safety_denied", "сохранение шоу заблокировано: allow_show_save")
+            if safety.get("protect_desk") is True and a in {
+                "show_save", "show_load", "show_new", "group_store_ma2", "patch_apply",
+                "chaser_create", "chaser_update", "chaser_generate", "chaser_draft_start",
+                "chaser_draft_commit", "page_save", "rdm_prepare", "rdm_start",
+            }:
+                return reason("protect_desk", "заблокировано режимом «Не трогать grandMA2»")
             if a == "scenes_import":
                 return link_block()
             if a == "blackout":
@@ -1134,11 +1149,16 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                     state["follow_last_sent"].pop(fid, None)
         elif rel := result_meta.get("rel_update"):
             rel_ids, deltas, mirror_set = rel
+            expire_dmx()
             for fid in rel_ids:
                 state["follow_last_sent"].pop(fid, None)
                 cache = state["panel_pos_cache"].get(fid)
                 if not cache:
-                    continue
+                    live = state["live"].get(fid, {})
+                    cache = {attr: pct_to_deg(attr, live[attr], cfg) for attr in ("pan", "tilt") if attr in live}
+                    if not cache:
+                        continue
+                    state["panel_pos_cache"][fid] = cache
                 f = find(cfg["fixtures"], fid)
                 flip = {"pan": pan_flip(f, mirror_set), "tilt": f.get("flip_tilt") is True}
                 for attr, d in deltas.items():
@@ -1353,6 +1373,10 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             return lines, values
         if a in SCENE_PLAYBACK | {"scene_fader"}:
             scene = find(cfg["scenes"], action.get("id"))
+            if scene.get("storage") == "local" or not scene.get("exec"):
+                if a == "scene_fader":
+                    raise ActionError("локальная сцена не привязана к экзекьютору MA2")
+                return [], {}
             check_scene(scene["exec"])
         if a == "scene_go":
             ex = scene["exec"]
@@ -1378,7 +1402,103 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             raise ActionError("запись восстановления сцены не прочитана; действие отменено",
                               code="action_failed", params={"executor": ex, "reason": "invalid_recovery_record"}) from exc
 
+    def local_snapshot(action, session, raw_snap=None):
+        allowed_keys = ("dim", "rgb", "w", "pan", "tilt", "zoom", "focus", "strobe")
+        snapshot = {}
+        if isinstance(raw_snap, dict):
+            for k, v in raw_snap.items():
+                if isinstance(v, dict):
+                    clean_v = {ak: av for ak, av in v.items() if ak in allowed_keys and av is not None}
+                    if clean_v:
+                        snapshot[str(k)] = clean_v
+        else:
+            scope = action.get("scope", "selected" if session.get("selection") else "all")
+            if scope == "selected":
+                if not session.get("selection"):
+                    raise ActionError("выберите приборы для сохранения локальной сцены")
+                target_ids = list(session.get("selection"))
+            else:
+                target_ids = [
+                    f["id"] for f in cfg["fixtures"] if not f.get("missing") and not f.get("service")
+                ]
+            shown_now = known_shown()
+            live_now = state.get("live") or {}
+            for fid in target_ids:
+                merged_vals = {}
+                if isinstance(live_now.get(fid), dict):
+                    merged_vals.update(live_now[fid])
+                if isinstance(shown_now.get(fid), dict):
+                    merged_vals.update(shown_now[fid])
+                clean_v = {ak: av for ak, av in merged_vals.items() if ak in allowed_keys and av is not None}
+                if clean_v:
+                    snapshot[str(fid)] = clean_v
+        if not snapshot:
+            raise ActionError("нет текущих параметров приборов для сохранения локальной сцены")
+        return snapshot
+
+    def local_scene_lines(scene):
+        snapshot = scene.get("snapshot")
+        if not isinstance(snapshot, dict) or not snapshot:
+            raise ActionError("локальная сцена не содержит параметров приборов")
+        attrs_cfg = cfg.get("attrs", {})
+        lines = []
+        for fid_key, values in snapshot.items():
+            try:
+                fid = int(fid_key)
+            except (TypeError, ValueError) as exc:
+                raise ActionError(f"некорректный id прибора в локальной сцене: {fid_key}") from exc
+            if not isinstance(values, dict) or not values:
+                continue
+            check_ids([fid])
+            fixture = next((f for f in cfg["fixtures"] if f["id"] == fid), None)
+            if fixture is None or fixture.get("missing"):
+                continue
+            f_lines = []
+            if "dim" in values and isinstance(values["dim"], (int, float)) and not isinstance(values["dim"], bool):
+                v = max(0.0, min(100.0, float(values["dim"])))
+                f_lines.append(f"At {round(v, 1):g}")
+            if "rgb" in values and isinstance(values["rgb"], list) and len(values["rgb"]) == 3:
+                color_spec = attrs_cfg.get("color", {})
+                color_names = color_spec.get("names", ["ColorRGB1", "ColorRGB2", "ColorRGB3"])
+                is_cmy = color_spec.get("mode", "rgb") == "cmy"
+                for cname, raw in zip(color_names, values["rgb"]):
+                    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+                        cv = max(0.0, min(100.0, float(raw)))
+                        if is_cmy:
+                            cv = 100.0 - cv
+                        f_lines.append(f'Attribute "{cname}" At {round(cv, 1):g}')
+            if "w" in values and isinstance(values["w"], (int, float)) and not isinstance(values["w"], bool):
+                wv = max(0.0, min(100.0, float(values["w"])))
+                w_cmd = (attrs_cfg.get("w") or {}).get("cmd", 'Attribute "ColorRGB4" At {v}')
+                f_lines.append(w_cmd.format(v=f"{round(wv, 1):g}"))
+            for key in ("pan", "tilt", "zoom", "focus", "strobe"):
+                if key in values and isinstance(values[key], (int, float)) and not isinstance(values[key], bool):
+                    spec = attrs_cfg.get(key)
+                    if not spec or "cmd" not in spec:
+                        continue
+                    v = float(values[key])
+                    if key in ("pan", "tilt") and "min" in spec and "max" in spec:
+                        # Snapshot values for pan/tilt are stored in 0..100% (same as live/shown) or deg if out of range
+                        if 0.0 <= v <= 100.0:
+                            v = pct_to_deg(key, v, cfg)
+                        else:
+                            v = max(spec["min"], min(spec["max"], v))
+                    else:
+                        v = max(0.0, min(100.0, v))
+                    f_lines.append(spec["cmd"].format(v=f"{round(v, 2):g}"))
+            if f_lines:
+                lines.append(f"Fixture {fid}")
+                lines.extend(f_lines)
+        if not lines:
+            raise ActionError("в локальной сцене нет доступных приборов для запуска")
+        for line in lines:
+            if why := guard(line):
+                raise ActionError(why)
+        return lines
+
     def check_scene_identity_confirmed(scene):
+        if scene.get("storage") == "local" or not scene.get("exec"):
+            return
         ex = scene["exec"]
         read_scene_identity(ex, scene).require_confirmed(ex)
 
@@ -1386,12 +1506,52 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         # Keep invalidated owners for transition feedback. They never authorize Off.
         context = (state["plan_epoch"], state["show"].get("name"), cfg.get("show"), link._gen, link._stop_epoch)
         if scene_playbacks["context"] != context:
-            scene_playbacks.update(context=context, identities={}, panel_running={})
+            scene_playbacks.update(context=context, identities={}, panel_running={}, local_running=set())
         return scene_playbacks["identities"]
 
     def panel_running_execs():
         owned_scene_execs()
         return scene_playbacks["panel_running"]
+
+    def local_running_scenes():
+        owned_scene_execs()
+        return scene_playbacks["local_running"]
+
+    async def stop_local_scene(scene, gen):
+        running = local_running_scenes()
+        if scene["id"] not in running:
+            return
+        if not guard("ClearAll"):
+            ok, reply = await link.send("ClearAll", gen=gen)
+            if not ok:
+                raise ActionError(reply.strip() or "ошибка пульта")
+        for sc in cfg["scenes"]:
+            if sc is scene or sc.get("storage") != "local" or sc["id"] not in running:
+                continue
+            try:
+                lines = local_scene_lines(sc)
+            except ActionError:
+                continue
+            for line in lines:
+                ok, reply = await link.send(line, gen=gen)
+                if not ok:
+                    raise ActionError(reply.strip() or "ошибка пульта")
+        running.discard(scene["id"])
+
+    async def delete_desk_executor(scene, gen):
+        check_scene_identity_confirmed(scene)
+        if highlight["state"] != "idle":
+            highlight_stuck("удаление сцены на MA2; прежнее снятие подсветки запрещено")
+        ok, reply = await link.send(f'Delete Executor {scene["exec"]}', gen=gen)
+        if not ok:
+            raise ActionError(reply.strip() or "ошибка пульта")
+        state["show_dirty"] = True
+
+    async def stop_before_delete(scene):
+        if scene.get("storage") == "local" and link.ready and not state["loading"] and scene["id"] in local_running_scenes():
+            await stop_local_scene(scene, link._gen)
+            state["last_light_at"] = time.monotonic()
+            dmx_wake.set()
 
     def scene_release_reason(ex, identity):
         scene = next((sc for sc in cfg["scenes"] if sc["exec"] == ex), None)
@@ -1441,6 +1601,67 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             scene = None
             if a in SCENE_PLAYBACK:
                 scene = check_scene_intent(action)
+                if scene.get("storage") == "local" or not scene.get("exec"):
+                    if state.get("recovering"):
+                        return "восстанавливается контекст MA2; действие отменено"
+                    if expected_blackout_epoch is not None and expected_blackout_epoch != state["blackout_epoch"]:
+                        return "действие отменено затемнением"
+                    if ticket is not None and not ticket_valid(ticket):
+                        return "устаревшее действие клиента"
+                    if state["loading"]:
+                        return "идёт загрузка шоу"
+                    link.new_action()
+                    gen = link._gen
+                    try:
+                        await confirm_write_show(gen)
+                    except ActionError as e:
+                        return str(e)
+                    if a == "scene_go":
+                        try:
+                            loc_lines = local_scene_lines(scene)
+                        except ActionError as e:
+                            return str(e)
+                        running_set = local_running_scenes()
+                        if scene.get("kind") in (None, "", "scene"):
+                            other_exclusive = [
+                                sc for sc in cfg["scenes"]
+                                if sc is not scene and sc.get("storage") == "local"
+                                and sc.get("kind") in (None, "", "scene")
+                                and sc["id"] in running_set
+                            ]
+                            if other_exclusive:
+                                if not guard("ClearAll"):
+                                    ok, reply = await link.send("ClearAll", gen=gen)
+                                    if not ok:
+                                        return reply.strip() or "ошибка пульта"
+                                for sc in other_exclusive:
+                                    running_set.discard(sc["id"])
+                                for sc in cfg["scenes"]:
+                                    if sc is scene or sc.get("storage") != "local" or sc["id"] not in running_set:
+                                        continue
+                                    try:
+                                        layer_lines = local_scene_lines(sc)
+                                    except ActionError:
+                                        continue
+                                    for line in layer_lines:
+                                        ok, reply = await link.send(line, gen=gen)
+                                        if not ok:
+                                            return reply.strip() or "ошибка пульта"
+                        for line in loc_lines:
+                            ok, reply = await link.send(line, gen=gen)
+                            if not ok:
+                                return reply.strip() or "ошибка пульта"
+                        running_set.add(scene["id"])
+                    else:
+                        try:
+                            await stop_local_scene(scene, gen)
+                        except ActionError as exc:
+                            return str(exc)
+                    state["last_light_at"] = time.monotonic()
+                    dmx_wake.set()
+                    await broadcast(scenes_msg())
+                    await broadcast(shown_msg())
+                    return None
                 action = {**action, "fade": cfg.get("scene_fade", 0)}
                 if a == "scene_go":
                     swap = action.get("swap", [])
@@ -2018,7 +2239,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         return []
 
     def scene_pages():
-        return sorted({exec_page(s["exec"]) for s in cfg["scenes"]} | {p["n"] for p in normalize_pages(cfg.get("pages"))} | {1})
+        return sorted({exec_page(s["exec"]) for s in cfg["scenes"] if s.get("exec")} | {p["n"] for p in normalize_pages(cfg.get("pages"))} | {1})
 
     def list_cmd(page, top=250):
         return ma2.get("list_cmd", "List Executor {page}.1 Thru {page}.{top}").format(page=page, top=top)
@@ -2070,7 +2291,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                     spawn_broadcast(status_msg())
                     if show_block():
                         continue
-                    scenes = [(sc["id"], str(sc["exec"])) for sc in cfg["scenes"]]
+                    scenes = [(sc["id"], str(sc["exec"])) for sc in cfg["scenes"] if sc.get("storage") != "local" and sc.get("exec")]
                 # Real grandMA2 3.9 List Executor never includes running/off columns.
                 # Once confirmed for this connection, avoid flooding Telnet with 30+ List Executor
                 # commands every 2 seconds — re-check occasionally instead.
@@ -2094,7 +2315,8 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                             running_cap["supported"] = True
                             scene_evidence.observe(sid, parsed[ex])
                         else:
-                            scene_evidence.invalidate([sid])
+                            if not clean_ok or running_cap["supported"] is True:
+                                scene_evidence.invalidate([sid])
                             if clean_ok and running_cap["supported"] is not True and any(e == ex for e, _ in parse_executors(reply)):
                                 running_cap["supported"] = False
                                 running_cap["next_probe"] = time.monotonic() + max(15.0, poll_seconds * 5)
@@ -2121,33 +2343,50 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                     f["id"]: [state["dmx"].get(a + i) for i in range(f.get("footprint") or 0)]
                     for f in cfg["fixtures"] if (a := absolute(f.get("address")))}})
 
-    async def release_flash(ex: str, *, mode_override: str | None = None):
-        entry = active_flashes.pop(ex, None)
+    async def release_flash(ex: str, *, mode_override: str | None = None, expected_entry: dict | None = None):
+        entry = active_flashes.get(ex)
+        if expected_entry is not None and entry is not expected_entry:
+            return
         mode_used = mode_override or (entry["mode"] if entry else "temp")
         if entry is None and mode_override is None:
             return
         verb = "Flash" if mode_used == "flash" else "Temp"
         line = f"{verb} Off Executor {ex}"
+        ok = True
         if link.ready and not guard(line):
             try:
-                await link.send(line, quiet=True)
+                ok, _ = await link.send(line, quiet=True)
             except Exception:
+                ok = False
                 log.debug("flash release failed for %s", ex, exc_info=True)
+        if entry is not None and active_flashes.get(ex) is entry:
+            retries = entry.get("release_retries", 0)
+            if ok or not link.ready or guard(line):
+                active_flashes.pop(ex)
+            elif retries >= 10:
+                log.warning("flash release gave up for %s after %d retries", ex, retries)
+                active_flashes.pop(ex)
+            else:
+                retries += 1
+                entry["release_retries"] = retries
+                entry["expires"] = time.monotonic() + min(2.0, 0.35 * retries)
         dmx_wake.set()
         await broadcast({"flashing": flashing_ids()})
 
     async def release_flashes(ws=None):
-        targets = [ex for ex, entry in list(active_flashes.items()) if ws is None or entry.get("ws") is ws]
-        for ex in targets:
-            await release_flash(ex)
+        targets = [(ex, entry) for ex, entry in list(active_flashes.items()) if ws is None or entry.get("ws") is ws]
+        for ex, entry in targets:
+            await release_flash(ex, expected_entry=entry)
 
     async def poll_flash_watchdog():
         while True:
             await asyncio.sleep(0.25)
             now = time.monotonic()
-            expired = [ex for ex, entry in list(active_flashes.items()) if now > entry.get("expires", 0)]
-            for ex in expired:
-                await release_flash(ex)
+            expired = [(ex, entry) for ex, entry in list(active_flashes.items()) if now > entry.get("expires", 0)]
+            for ex, entry in expired:
+                if active_flashes.get(ex) is not entry or time.monotonic() <= entry.get("expires", 0):
+                    continue
+                await release_flash(ex, expected_entry=entry)
 
     async def poll_simulation():
         previous = None
@@ -2301,14 +2540,17 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 ok, text = await link.send(line, quiet=True, gen=gen)
                 if not ok or is_error_reply(text):
                     return None
-            if not mock:
-                await asyncio.sleep(0.15)
-            if epoch != state["plan_epoch"] or gen != link._gen or not link.ready:
-                return None
-            ok, listvar = await link.send("ListVar", quiet=True, gen=gen)
-            if not ok or epoch != state["plan_epoch"] or gen != link._gen:
-                return None
-            return parse_dmx(listvar, span=span, nonce=nonce)
+            for attempt in range(5):
+                if attempt and not mock:
+                    await asyncio.sleep(0.10)
+                if epoch != state["plan_epoch"] or gen != link._gen or not link.ready:
+                    return None
+                ok, listvar = await link.send("ListVar", quiet=True, gen=gen)
+                if epoch != state["plan_epoch"] or gen != link._gen or not link.ready:
+                    return None
+                if ok and (dmx := parse_dmx(listvar, span=span, nonce=nonce)):
+                    return dmx
+            return None
         finally:
             export_extra.difference_update(lines)
 
@@ -3196,7 +3438,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             existing_truss_ids.add(tid)
             if isinstance(src_id, str):
                 truss_id_map[src_id] = tid
-        keys = ("x", "y", "z", "label", "moves", "moves_auto", "service", "rot", "beam", "flip_pan", "flip_tilt", "color")
+        keys = ("x", "y", "z", "label", "moves", "moves_auto", "service", "rot", "beam", "flip_pan", "flip_tilt", "dmx_invert_pan", "dmx_invert_tilt", "color")
         fixtures, copied = [], 0
         for f in cfg["fixtures"]:
             if f["id"] in theirs and (not ids or f["id"] in ids):
@@ -3569,6 +3811,19 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 **({} if verified else {"err": context_error or "Запись не подтверждена · " + result_status + ". Проверьте readback; автоматического повтора нет"}),
                 "note": "Выключите RDM на пульте, если он больше не нужен" if plan["physical"] else None}
 
+    def valid_shows_dir():
+        host = ma2.get("host", "127.0.0.1")
+        if not mock and host not in ("localhost", "127.0.0.1", "::1"):
+            return None
+        value = ma2.get("shows_dir")
+        path = Path(value) if isinstance(value, str) and value else None
+        if path is None or not path.is_absolute() or not path.is_dir() or path.is_symlink():
+            return None
+        resolved = path.resolve()
+        if mock and not resolved.is_relative_to(Path(config_path).parent.resolve()):
+            return None
+        return resolved
+
     async def list_shows():
         # ponytail: ListShows text format is unconfirmed; tune ma2.listshows_regex in the hall.
         ok, reply = await link.send("ListShows")
@@ -3583,7 +3838,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 continue
             if name not in names:
                 names.append(name)
-        folder = Path(ma2["shows_dir"]) if ma2.get("shows_dir") else None
+        folder = valid_shows_dir() or (Path(ma2["shows_dir"]) if ma2.get("shows_dir") else None)
         local = sorted(p.name[:-8] for p in folder.glob("*.show.gz")) if folder and folder.is_dir() else []
         plan_names = set()
         for path in (Path(config_path).parent / "shows").glob("*.json"):
@@ -3595,13 +3850,23 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 continue
         if cfg.get("show"):
             plan_names.add(cfg["show"])
-        state["shows"] = {"plan_names": sorted(plan_names), "shows_dir_configured": bool(ma2.get("shows_dir")), "names": names, "raw_lines": reply.splitlines(), "t": time.time(), "local_names": local}
+        state["shows"] = {
+            "plan_names": sorted(plan_names),
+            "shows_dir_configured": bool(ma2.get("shows_dir")),
+            "can_delete_disk": valid_shows_dir() is not None,
+            "names": names,
+            "raw_lines": reply.splitlines(),
+            "t": time.time(),
+            "local_names": local,
+        }
         return state["shows"]
 
     async def load_show(action, before=None, sent=None, verify=None, expected_gen=None):
         name = show_name(action)
         if len(name) > 100:
             raise ActionError("имя шоу: от 1 до 100 символов")
+        if safety.get("protect_desk") is True:
+            raise ActionError("заблокировано режимом «Не трогать grandMA2» (protect_desk)", code="protect_desk")
         if safety["allow_show_load"] is not True:
             raise ActionError("загрузка заблокирована: allow_show_load")
         if action.get("confirm_name") != name or action.get("ack_unsaved") is not True:
@@ -3704,6 +3969,8 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         name = show_name(action)
         if len(name) > 100:
             raise ActionError("имя шоу: от 1 до 100 символов")
+        if safety.get("protect_desk") is True:
+            raise ActionError("заблокировано режимом «Не трогать grandMA2» (protect_desk)", code="protect_desk")
         if safety["allow_show_load"] is not True:
             raise ActionError("создание шоу заблокировано: allow_show_load", code="safety_denied")
         if action.get("confirm_name") != name or action.get("ack_unsaved") is not True:
@@ -3984,22 +4251,107 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             if a == "show_new":
                 return await new_show(action)
             if a == "show_save":
+                if safety.get("protect_desk") is True:
+                    raise ActionError("заблокировано режимом «Не трогать grandMA2» (protect_desk)", code="protect_desk")
                 if safety["allow_show_save"] is not True:
                     raise ActionError("сохранение заблокировано: allow_show_save", code="safety_denied")
+                raw_target = action.get("name")
+                target_name = show_name({"name": raw_target}) if isinstance(raw_target, str) and raw_target.strip() else None
+                saved_as = False
                 async with action_lock:
                     if state["loading"]:
                         raise ActionError("идёт загрузка шоу", code="show_loading")
-                    # One button, owner's request 2026-10-21: SaveShow writes over the show open on the desk, whatever its name.
-                    # The name is read fresh only to say what was saved.
                     listed, listvar = await link.send("ListVar")
                     if listed:
                         update_show(show_from(listvar))
+                    current_desk = state["show"].get("name")
                     save_timeout = max(link.timeout, 8.0) if link.timeout >= 1.0 else link.timeout
-                    ok, reply = await link.send("SaveShow", timeout=save_timeout)
-                    if ok:
-                        state["show_dirty"] = False
+                    if target_name and target_name != current_desk:
+                        cmd = f'SaveShow "{target_name}"'
+                        if why := guard(cmd):
+                            raise ActionError(why)
+                        ok, reply = await link.send(cmd, timeout=save_timeout)
+                        if ok:
+                            if cfg.get("show"):
+                                old_p = plan_path(cfg["show"], write=True)
+                                old_p.parent.mkdir(exist_ok=True)
+                                save_config(str(old_p), active_plan_data())
+                            copied = {**active_plan_data(), "show": target_name}
+                            new_p = plan_path(target_name, write=True)
+                            new_p.parent.mkdir(exist_ok=True)
+                            save_config(str(new_p), copied)
+                            save_working_plan(copied)
+                            cfg["show"] = target_name
+                            listed2, lv2 = await link.send("ListVar")
+                            confirmed = show_from(lv2) if listed2 else {}
+                            if confirmed.get("name"):
+                                update_show(confirmed)
+                            else:
+                                state["show"] = {"name": target_name, "source": "ma2"}
+                            state["show_dirty"] = False
+                            saved_as = True
+                    else:
+                        ok, reply = await link.send("SaveShow", timeout=save_timeout)
+                        if ok:
+                            if cfg.get("show"):
+                                cur_p = plan_path(cfg["show"], write=True)
+                                cur_p.parent.mkdir(exist_ok=True)
+                                save_config(str(cur_p), active_plan_data())
+                                save_working_plan(active_plan_data())
+                            state["show_dirty"] = False
+                if saved_as:
+                    await broadcast(config_msg())
+                    await broadcast(scenes_msg())
                 await broadcast(status_msg())
-                return {"ok": ok, "a": a, "reply": reply, "name": state["show"]["name"], **({} if ok else {"err": reply})}
+                return {"ok": ok, "a": a, "reply": reply, "name": state["show"]["name"], "saved_as": saved_as, **({} if ok else {"err": reply})}
+            if a == "show_delete":
+                name = show_name(action)
+                delete_disk = action.get("delete_disk_file") is True
+                plan_deleted = False
+                disk_deleted = False
+                async with action_lock:
+                    if state["loading"]:
+                        raise ActionError("идёт загрузка шоу", code="show_loading")
+                    if delete_disk and link.ready:
+                        listed, lv = await link.send("ListVar")
+                        if not listed:
+                            raise ActionError("не удалось проверить текущее шоу на пульте; удаление файла отменено")
+                        update_show(show_from(lv))
+                    active_names = {s.casefold() for s in (state["show"].get("name"), cfg.get("show")) if isinstance(s, str) and s}
+                    if name.casefold() in active_names:
+                        raise ActionError("нельзя удалить план текущего открытого шоу")
+                    if delete_disk:
+                        if safety.get("protect_desk") is True:
+                            raise ActionError("заблокировано режимом «Не трогать grandMA2» (protect_desk)", code="protect_desk")
+                        if safety["allow_show_save"] is not True and safety["allow_show_load"] is not True:
+                            raise ActionError("удаление файла шоу на диске требует allow_show_save или allow_show_load", code="safety_denied")
+                        shows_root = valid_shows_dir()
+                        if shows_root is None:
+                            raise ActionError("удаление файла .show.gz доступно только на локальном ПК с заданным ma2.shows_dir")
+                        if name in (".", "..") or any(x in name for x in "/\\:\x00"):
+                            raise ActionError("небезопасное имя шоу MA2")
+                        disk_path = shows_root / (name + ".show.gz")
+                        try:
+                            show_files.regular(disk_path)
+                            disk_path.unlink()
+                            disk_deleted = True
+                        except FileNotFoundError:
+                            disk_deleted = False
+                        except ValueError as exc:
+                            raise ActionError(str(exc)) from exc
+                    shows_plans_dir = Path(config_path).parent / "shows"
+                    for candidate in set(_plan_paths(shows_plans_dir, name)):
+                        if not candidate.exists():
+                            continue
+                        try:
+                            _, plan_data = read_plan(candidate)
+                        except (OSError, ValueError):
+                            continue
+                        if plan_data and plan_data.get("show") == name:
+                            candidate.unlink(missing_ok=True)
+                            plan_deleted = True
+                await broadcast(status_msg())
+                return {"ok": True, "a": a, "name": name, "plan_deleted": plan_deleted, "disk_deleted": disk_deleted}
             if a == "show_identify":
                 await identify_show()
                 return {"ok": True, "a": a}
@@ -4245,6 +4597,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                     if cal_mode != "clear" and (fixture is None or not can_move(fixture, cfg)):
                         raise ActionError("прибор не является подвижной головой")
                     cals = dict(marker.get("calibrations") or {})
+                    dmx_fallback = False
                     saved_cal = None
                     if cal_mode == "clear":
                         cals.pop(str(fid), None)
@@ -4260,6 +4613,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                         cal = None
                         if link.ready and safety["allow_fixture_read"] is True:
                             dmx = await read_head_dmx_once(fixture)
+                            dmx_fallback = not dmx and head_dmx_span(fixture, cfg.get("dmx_map", {})) is not None
                             if dmx:
                                 cal = dmx_to_head_pos(fixture, dmx, cfg.get("dmx_map", {}), cfg, include_beam=include_beam)
                                 if cal is not None:
@@ -4284,7 +4638,8 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                     save_working_plan({**cfg, "attrs": original_attrs, "focus_markers": updated_markers})
                     cfg["focus_markers"] = updated_markers
                 await broadcast(config_msg())
-                return {"ok": True, "a": a, "marker": updated_marker, "calibration": saved_cal}
+                return {"ok": True, "a": a, "marker": updated_marker, "calibration": saved_cal,
+                        **({"dmx_fallback": True} if dmx_fallback else {})}
             if a in ("truss_save", "truss_delete"):
                 async with action_lock:
                     if state["loading"]:
@@ -4960,7 +5315,43 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                     chaser_draft_box["current"] = None
                 await broadcast({"chaser_draft": None})
                 return {"ok": True, "a": a, "chaser_draft": None, **({"warning": delete_err} if delete_err else {})}
+            if a == "scene_local_update":
+                async with action_lock:
+                    if state["loading"]:
+                        raise ActionError("идёт загрузка шоу", code="show_loading")
+                    scene = find(cfg["scenes"], action.get("id"))
+                    if scene.get("storage") != "local":
+                        raise ActionError("обновить можно только локальную сцену")
+                    updated = {**scene, "snapshot": local_snapshot(action, s)}
+                    scenes = [updated if sc is scene else sc for sc in cfg["scenes"]]
+                    save_working_plan({**cfg, "attrs": original_attrs, "scenes": scenes})
+                    cfg["scenes"] = scenes
+                await broadcast(config_msg())
+                await broadcast(scenes_msg())
+                return {"ok": True, "a": a, "scene": updated}
             if a in ("scene_create", "page_save"):
+                if a == "scene_create" and (safety.get("protect_desk") is True or action.get("storage") == "local"):
+                    kind = action.get("kind") or "scene"
+                    color = action.get("color")
+                    if kind not in ("scene", "layer"):
+                        kind = "scene"
+                    if color is not None and color != "" and (not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color)):
+                        raise ActionError("color: нужен #RRGGBB или пусто")
+                    label = parse_label(action)
+                    if '"' in label:
+                        raise ActionError("в имени нельзя кавычки")
+                    async with action_lock:
+                        if state["loading"]:
+                            raise ActionError("идёт загрузка шоу", code="show_loading")
+                        snapshot = local_snapshot(action, s, action.get("snapshot"))
+                        entry = new_local_scene(label, snapshot, kind=kind, color=color or None)
+                        scenes = [*cfg["scenes"], entry]
+                        save_working_plan({**cfg, "attrs": original_attrs, "scenes": scenes})
+                        cfg["scenes"] = scenes
+                    await broadcast(config_msg())
+                    await broadcast(scenes_msg())
+                    await broadcast(status_msg())
+                    return {"ok": True, "a": a, "scene": entry, "local": True}
                 if a == "scene_create":
                     kind, flash_mode, color = action.get("kind"), action.get("flash_mode"), action.get("color")
                     if kind is not None and kind not in ("scene", "layer", "flash"):
@@ -5209,36 +5600,83 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 async with action_lock:
                     if state["loading"]:
                         raise ActionError("идёт загрузка шоу", code="show_loading")
-                    if a == "scene_rename":
-                        await confirm_write_show(link._gen)
                     scene = find(cfg["scenes"], action.get("id"))
+                    is_local_scene = scene.get("storage") == "local" or not scene.get("exec")
                     if a == "scene_rename":
                         label = parse_label(action)
                         if '"' in label:
                             raise ActionError("в имени нельзя кавычки")
-                        ok, reply = await link.send(f'Label Executor {scene["exec"]} "{label}"')
-                        if not ok:
-                            raise ActionError(reply.strip() or "ошибка пульта")
-                        scenes = [{**s, "label": label, "named": True} if s is scene else s for s in cfg["scenes"]]
-                        state["show_dirty"] = True
-                    else:  # desk: true also deletes the executor on the console (owner 2026-10-21), else only the panel forgets it
-                        if action.get("desk") is True:
+                        if not is_local_scene:
+                            if safety.get("protect_desk") is True:
+                                raise ActionError("заблокировано режимом «Не трогать grandMA2» (protect_desk)", code="protect_desk")
                             await confirm_write_show(link._gen)
-                            if mode not in ("full", "store"):
-                                raise ActionError(f"удаление на пульте заблокировано в режиме {mode}")
-                            if highlight["state"] != "idle":
-                                highlight_stuck("удаление сцены на MA2; прежнее снятие подсветки запрещено")
-                            ok, reply = await link.send(f'Delete Executor {scene["exec"]}')
+                            ok, reply = await link.send(f'Label Executor {scene["exec"]} "{label}"')
                             if not ok:
                                 raise ActionError(reply.strip() or "ошибка пульта")
                             state["show_dirty"] = True
+                        scenes = [{**s, "label": label, "named": True} if s is scene else s for s in cfg["scenes"]]
+                    else:  # desk: true also deletes the executor on the console (owner 2026-10-21), else only the panel forgets it
+                        await stop_before_delete(scene)
+                        if action.get("desk") is True and not is_local_scene:
+                            if safety.get("protect_desk") is True:
+                                raise ActionError("заблокировано режимом «Не трогать grandMA2» (protect_desk)", code="protect_desk")
+                            await confirm_write_show(link._gen)
+                            if mode not in ("full", "store"):
+                                raise ActionError(f"удаление на пульте заблокировано в режиме {mode}")
+                            await delete_desk_executor(scene, link._gen)
                         scenes = [s for s in cfg["scenes"] if s is not scene]
                         scene_levels.pop(scene["id"], None)
+                        local_running_scenes().discard(scene["id"])
                     save_working_plan({**cfg, "attrs": original_attrs, "scenes": scenes})
                     cfg["scenes"] = scenes
                 await broadcast(config_msg())
+                await broadcast(scenes_msg())
                 await broadcast(status_msg())
                 return {"ok": True, "a": a}
+            if a == "scenes_delete_batch":
+                ids = action.get("ids")
+                if not isinstance(ids, list) or not ids or len(ids) > 500 or any(not isinstance(i, str) or not i for i in ids):
+                    raise ActionError("ids: нужен непустой список идентификаторов сцен (до 500)")
+                id_set = set(ids)
+                desk = action.get("desk") is True
+                deleted = []
+                async with action_lock:
+                    if state["loading"]:
+                        raise ActionError("идёт загрузка шоу", code="show_loading")
+                    targets_to_delete = [sc for sc in cfg["scenes"] if sc["id"] in id_set]
+                    gen = link._gen
+                    if desk:
+                        if safety.get("protect_desk") is True:
+                            raise ActionError("заблокировано режимом «Не трогать grandMA2» (protect_desk)", code="protect_desk")
+                        await confirm_write_show(gen)
+                        if mode not in ("full", "store"):
+                            raise ActionError(f"удаление на пульте заблокировано в режиме {mode}")
+                    error = None
+                    for sc in targets_to_delete:
+                        try:
+                            await stop_before_delete(sc)
+                            if desk and sc.get("storage") != "local" and sc.get("exec"):
+                                await delete_desk_executor(sc, gen)
+                            deleted.append(sc["id"])
+                        except ActionError as exc:
+                            error = exc
+                            break
+                    if error and not deleted:
+                        raise error
+                    deleted_ids = set(deleted)
+                    scenes = [sc for sc in cfg["scenes"] if sc["id"] not in deleted_ids]
+                    loc_run = local_running_scenes()
+                    for sid in deleted:
+                        scene_levels.pop(sid, None)
+                        loc_run.discard(sid)
+                    save_working_plan({**cfg, "attrs": original_attrs, "scenes": scenes})
+                    cfg["scenes"] = scenes
+                await broadcast(config_msg())
+                await broadcast(scenes_msg())
+                await broadcast(status_msg())
+                if error:
+                    raise error
+                return {"ok": True, "a": a, "deleted": deleted}
             if a in ("layout_save", "hall_save", "fixture_flag"):
                 async with action_lock:
                     if state["loading"]:
@@ -5251,10 +5689,10 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                         else:
                             # service: not dimmed by the highlight; moves: the operator marks a head (the 3.9 export has no attribute names)
                             fid = action.get("id")
-                            flags = {k: action[k] for k in ("service", "moves", "rot", "flip_pan", "flip_tilt", "icon", "z") if k in action}
+                            flags = {k: action[k] for k in ("service", "moves", "rot", "flip_pan", "flip_tilt", "dmx_invert_pan", "dmx_invert_tilt", "icon", "z") if k in action}
                             same_type = action.get("same_type", False)
                             if type(fid) is not int or len(flags) != 1 or type(same_type) is not bool or (same_type and "moves" not in flags):
-                                raise ActionError("fixture_flag: нужен id прибора и один флаг: service, moves, flip_pan, flip_tilt, rot, z или icon (same_type только с moves)")
+                                raise ActionError("fixture_flag: нужен id прибора и один флаг: service, moves, flip_pan, flip_tilt, dmx_invert_pan, dmx_invert_tilt, rot, z или icon (same_type только с moves)")
                             for k, v in list(flags.items()):
                                 if k == "z":
                                     flags[k] = validate_height_z(v)

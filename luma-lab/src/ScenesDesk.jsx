@@ -5,10 +5,10 @@ import { Card } from "@astryxdesign/core/Card";
 import { useLanguage } from "./Language.jsx";
 import { errorMessage } from "./errors.mjs";
 import { Icon } from "./Icons.jsx";
-import { SceneCardSettings, SceneKindSwitcher } from "./Scenes.jsx";
+import { SnapshotButton, SceneCardSettings, SceneKindSwitcher } from "./Scenes.jsx";
 import { useFlashHold } from "./ChaserBuilderModal.jsx";
 import { bridge, deskBankCount, sliceDeskBank, reorderSceneIds } from "./client.mjs";
-import { sceneRunning } from "./model.mjs";
+import { isLocalScene, sceneRunning } from "./model.mjs";
 
 function isCardControlTarget(target) {
   return Boolean(
@@ -236,12 +236,21 @@ function DeskChannel({
   const touchStartsRef = useRef(new Map());
   const lastTapRef = useRef(null);
   const lastTouchToggleAtRef = useRef(0);
-  const canToggleCard = kind !== "flash" && !faderBlock && !reordering;
+  const local = isLocalScene(scene);
+  const localBlocked = on ? offBlock : goBlock;
+  const canToggleCard = !reordering && (local ? !localBlocked : kind !== "flash" && !faderBlock);
+
+  function toggle(options) {
+    if (!local) return toggleRef.current?.(options);
+    if (!canToggleCard) return;
+    bridge.action({ a: on ? "scene_off" : "scene_go", id: scene.id,
+      scene_identity: scene.identity, config_revision: configRevision }).catch((e) => bridge.report(e));
+  }
 
   function onDoubleClick(e) {
     if (!canToggleCard || isCardControlTarget(e.target)) return;
     if (Date.now() - lastTouchToggleAtRef.current < 450) return;
-    toggleRef.current?.({ fromFader: Boolean(e.target?.closest?.(".desk-fader")) });
+    toggle({ fromFader: Boolean(e.target?.closest?.(".desk-fader")) });
   }
 
   function onPointerDown(e) {
@@ -268,7 +277,7 @@ function DeskChannel({
     if (prev && now - prev.time <= 320 && Math.hypot(e.clientX - prev.x, e.clientY - prev.y) <= 28) {
       lastTapRef.current = null;
       lastTouchToggleAtRef.current = now;
-      toggleRef.current?.({ fromFader: prev.fromFader || start.fromFader });
+      toggle({ fromFader: prev.fromFader || start.fromFader });
     } else {
       lastTapRef.current = { x: e.clientX, y: e.clientY, time: now, fromFader: start.fromFader };
     }
@@ -306,6 +315,12 @@ function DeskChannel({
         )}
       </small>
 
+      {local ? <div className="desk-local-controls">
+        <Badge variant="neutral" label={t("scenes.localBadge")} />
+        <Button size="lg" variant="primary" label={t(on ? "scenes.localOff" : "scenes.localOn")}
+          isDisabled={!canToggleCard} onClick={() => toggle()} />
+        <SnapshotButton scene={scene} />
+      </div> : <>
       <DeskFader
         scene={scene}
         label={label}
@@ -339,6 +354,7 @@ function DeskChannel({
           {kind === "flash" ? "FLASH" : <><Icon name="zap" size={12} /> <span>FLASH</span></>}
         </button>
       </div>
+      </>}
     </Card>
   );
 }

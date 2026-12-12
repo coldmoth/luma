@@ -1,3 +1,4 @@
+import { isLocalScene } from "./model.mjs";
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
@@ -118,7 +119,8 @@ export function ChaserBuilderModal({ state, onClose }) {
   const { t, language } = useLanguage();
   const nameId = useId();
   const scenes = state.config?.scenes || [];
-  const sourceCandidates = scenes.filter((sc) => (sc.kind || "scene") !== "chaser");
+  const hiddenLocal = scenes.some((sc) => sc.kind !== "chaser" && isLocalScene(sc));
+  const sourceCandidates = scenes.filter((sc) => sc.kind !== "chaser" && !isLocalScene(sc));
   const storeExecs = state.status?.safety?.store || [];
   const mode = state.status?.safety?.mode;
   const storePages = [
@@ -219,7 +221,7 @@ export function ChaserBuilderModal({ state, onClose }) {
       setLocalError(t(hasQuotes ? "scenes.recordNoQuotes" : "scenes.recordNameRequired"));
       return;
     }
-    if (steps.length < 2) {
+    if (steps.length < 2 || steps.some((id) => !sourceCandidates.some((sc) => sc.id === id))) {
       setLocalError(t("scenes.chaserNeedTwo"));
       return;
     }
@@ -327,7 +329,8 @@ export function ChaserBuilderModal({ state, onClose }) {
 
           <div className="chaser-steps-picker">
             <span className="chaser-section-label">{t("scenes.chaserPickSteps")}</span>
-            {sourceCandidates.length === 0 ? (
+            {hiddenLocal && <p className="muted">{t("chaser.localHidden")}</p>}
+              {sourceCandidates.length === 0 ? (
               <p className="muted">{t("scenes.chaserNoSources")}</p>
             ) : (
               <div className="chaser-source-chips">

@@ -100,6 +100,7 @@ export default function Stage({
   followTarget = null,
   followHeadIds = [],
   onFollowMove,
+  onSetupFollow,
   followReadyCount = 0,
   followPanWrapIds = [],
   followDisabled = false,
@@ -107,6 +108,7 @@ export default function Stage({
   chaserOverlay = null,
 }) {
   const { t } = useLanguage();
+  const [showFollowHelp, setShowFollowHelp] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState([0, 0]);
   const [camera3D, setCamera3D] = useState(DEFAULT_CAMERA_3D);
@@ -2289,6 +2291,15 @@ export default function Stage({
           );
         })()}
 
+        {showFollowHelp && !editing && !pickingMany && (
+          <div role="status" className="stage-follow-help">
+            <span>{followReadyCount === 0 ? t("focus.followSetupHint") : followDisabledTitle}</span>
+            {followReadyCount === 0 && <Button size="sm" label={t("focus.setupFollow")}
+              onClick={() => { setShowFollowHelp(false); onSetupFollow?.(); }} />}
+            <Button size="sm" variant="ghost" label={t("common.close")} onClick={() => setShowFollowHelp(false)} />
+          </div>
+        )}
+
         {/* Followspot or Marquee active status bar (Top-Left, Hall mode) */}
         {!editing && followActive && (
           <div className="stage-follow-status" role="status" data-follow-status>
@@ -2347,7 +2358,7 @@ export default function Stage({
                 data-follow-toggle
                 className={`stage-pill stage-pill-follow ${followActive ? "active" : ""}`}
                 aria-pressed={followActive}
-                disabled={followDisabled || pickingMany || followReadyCount === 0}
+                disabled={editing || pickingMany}
                 title={
                   followReadyCount === 0
                     ? t("focus.followNeed3")
@@ -2358,6 +2369,11 @@ export default function Stage({
                   setGroupsOpen(false);
                   setViewOpen(false);
                   setOpenMarkerId(null);
+                  if (!followActive && (followReadyCount === 0 || followDisabled)) {
+                    setShowFollowHelp(true);
+                    return;
+                  }
+                  setShowFollowHelp(false);
                   setFollowActive((v) => !v);
                 }}
               >

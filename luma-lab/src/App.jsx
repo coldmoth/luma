@@ -80,6 +80,7 @@ export default function App() {
   const [editorPlan, setEditorPlan] = useState(null);
   const [planNotice, setPlanNotice] = useState(null);
   const [markerNotice, setMarkerNotice] = useState(null);
+  const calibratingHead = useRef(null);
   const [calibratingMarkerId, setCalibratingMarkerId] = useState(null);
   const [chaserStudioOpen, setChaserStudioOpen] = useState(false);
   const [chaserOverlay, setChaserOverlay] = useState(null);
@@ -214,9 +215,10 @@ export default function App() {
 
   const [savingShow, setSavingShow] = useState(false);
   const showDirty = state.status?.show_dirty === true;
+  const saveProtected = state.status?.safety?.protect_desk || state.status?.safety?.allow_show_save === false;
   const showSaveBlock = bridge.blockReason("show_save");
   const saveShowQuick = async () => {
-    if (savingShow || showSaveBlock) return;
+    if (savingShow || saveProtected || showSaveBlock) return;
     setSavingShow(true);
     try {
       await bridge.action({ a: "show_save" });
@@ -347,6 +349,20 @@ export default function App() {
       }
     } catch (e) {
       bridge.report(e);
+    }
+  }
+
+  function setupFollow(headId) {
+    setShowMarkers(true);
+    const marker = focusMarkers.find((m) => !m.calibrations?.[headId]) || focusMarkers[0];
+    if (marker) {
+      setPage("hall");
+      setMarkerNotice(t("focus.followSetupHint"));
+      calibratingHead.current = headId;
+      setCalibratingMarkerId(marker.id);
+    } else {
+      setPage("layout");
+      setMarkerNotice(t("focus.addFirst"));
     }
   }
 
@@ -618,11 +634,16 @@ export default function App() {
           >
             {headerShowText}
           </span>
+          {state.status?.safety?.protect_desk && (
+            <span className="show-dirty-pill readonly" title={t("settings.flagDesc.protect_desk")}>
+              <span>{t("shell.protectDeskBadge")}</span>
+            </span>
+          )}
           {liveLuma && state.status?.manual && (
             <Action onClick={() => action({ a: "link_connect" })}>{t("shell.connectMa2")}</Action>
           )}
           {ready && showDirty && (
-            showSaveBlock ? (
+            showSaveBlock && !saveProtected ? (
               <span
                 className="show-dirty-pill readonly"
                 role="status"
@@ -635,8 +656,8 @@ export default function App() {
               <button
                 type="button"
                 className="show-dirty-pill"
-                disabled={savingShow}
-                title={t("shell.showDirtyTitle")}
+                disabled={savingShow || saveProtected}
+                title={t(saveProtected ? "shell.saveProtected" : "shell.showDirtyTitle")}
                 onClick={saveShowQuick}
               >
                 <span className="show-dirty-dot" aria-hidden="true" />
@@ -1003,7 +1024,7 @@ export default function App() {
                   setGroupLabel("");
                   bridge.select(headIds).catch((e) => bridge.report(e));
                 }}
-                onCalibrateMarker={(mid) => setCalibratingMarkerId(mid)}
+                onCalibrateMarker={(mid) => { calibratingHead.current = null; setCalibratingMarkerId(mid); }}
                 marqueeActive={marqueeActive}
                 setMarqueeActive={(next) => {
                   setMarqueeActive((prev) => {
@@ -1032,6 +1053,7 @@ export default function App() {
                 followTarget={followTarget}
                 followHeadIds={followInfo.ids}
                 onFollowMove={handleFollowMove}
+                onSetupFollow={() => setupFollow(state.selected[0])}
                 followReadyCount={followInfo.allReadyIds.length}
                 followPanWrapIds={followInfo.panWrapIds}
                 followDisabled={Boolean(followBlock)}
@@ -1170,6 +1192,14 @@ export default function App() {
                 key={`${show}:${state.selected.join(",")}`}
                 {...{ state, step, setStep, tools, visuals, fade, setFade }}
                 selected={inspected}
+                onSetupFollow={setupFollow}
+                followBlockedTitle={errorMessage(followBlock, t)}
+                onStartFollow={() => {
+                  if (draft || followBlock) return;
+                  setPage("hall");
+                  setMarqueeActive(false);
+                  setFollowActive(true);
+                }}
                 groupLabel={inspectorGroup}
                 isMatchedGroup={!!matchedGroup}
                 selectionEditing={!!draft}
@@ -1205,6 +1235,7 @@ export default function App() {
         <FocusCalibrator
           state={state}
           markerId={calibratingMarkerId}
+          initialFixtureId={calibratingHead.current}
           onClose={() => setCalibratingMarkerId(null)}
         />
       )}

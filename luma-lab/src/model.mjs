@@ -58,12 +58,17 @@ export function displayValues(state, id) {
     : Object.values(quality).includes("last") ? "last"
     : Object.values(quality).includes("confirmed") ? "readback" : "unknown"};
 }
+export function isLocalScene(scene) {
+  return scene.storage === "local" || !scene.exec;
+}
+
 export function currentDimmer(state, now = Date.now()) {
   const meta = state.values_meta?.live;
   if (meta?.source !== "ma2" || meta.freshness !== "fresh") return null;
+  const liveTtlMs = Math.max(6000, Math.round((state.status?.dmx_ttl || 6) * 1000));
   const values = state.selected.map((id) => {
     const entry = state.history?.[id]?.dim;
-    return entry?.quality === "confirmed" && now - entry.confirmedAt <= 6000 &&
+    return entry?.quality === "confirmed" && now - entry.confirmedAt <= liveTtlMs &&
       Number.isFinite(entry.value) && entry.value >= 0 && entry.value <= 100 &&
       state.live?.[id]?.dim === entry.value ? entry.value : null;
   });

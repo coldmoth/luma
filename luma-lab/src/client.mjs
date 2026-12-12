@@ -374,18 +374,24 @@ export class BridgeClient {
     }
     if (patch.live && merged.values_meta?.live?.source === "ma2") {
       const liveMeta = merged.values_meta.live;
+      const liveTtlMs = Math.max(6000, Math.round((merged.status?.dmx_ttl || 6) * 1000));
+      const cycleMs = Math.round((merged.status?.dmx_cycle_seconds || 0) * 1000);
       for (const [id,attrs] of Object.entries(patch.live))
         for (const [key,value] of Object.entries(attrs)) {
           if (key === "dim" && !(liveMeta.updated_at > this.dimReadbackFloor)) continue;
           const cur = patch.history[id]?.[key];
           if (cur?.quality === "pending") {
             const at = this.receipts.values_meta.get("live")?.at ?? 0;
-            if (!online || liveMeta.freshness !== "fresh" || Date.now() - at > 6000) continue;
+            if (!online || liveMeta.freshness !== "fresh" || Date.now() - at > liveTtlMs) continue;
             // Ignore readback captured before our in-flight command was ACKed.
             if (cur.requestId && this.pending.has(cur.requestId)) continue;
             if (Number.isFinite(cur.ackReadbackAt) && !(liveMeta.updated_at > cur.ackReadbackAt)) continue;
-            // Short grace window after ACK for dim/rgb so an already-in-flight pre-command DMX sample cannot bounce the slider back.
-            if ((key === "dim" || key === "rgb" || ((key === "pan" || key === "tilt") && cur.intent !== "jog")) && Date.now() - (cur.ackAt ?? cur.sentAt ?? 0) < (key === "pan" || key === "tilt" ? 2500 : 1800)) {
+            // Adaptive grace window after ACK for all controlled attributes so an in-flight pre-command DMX sample cannot bounce the slider back.
+            const isPos = key === "pan" || key === "tilt";
+            const isGuarded = ["dim", "rgb", "w", "zoom", "focus", "strobe"].includes(key) || (isPos && cur.intent !== "jog");
+            const baseGrace = isPos ? 4500 : 3500;
+            const graceMs = Math.min(10000, Math.max(baseGrace, cycleMs > 0 ? Math.round(cycleMs * 1.5 + 1500) : baseGrace));
+            if (isGuarded && Date.now() - (cur.ackAt ?? cur.sentAt ?? 0) < graceMs) {
               const matches = key !== "rgb"
                 ? typeof value === "number" && typeof cur.value === "number" && Math.abs(value - cur.value) <= (key === "dim" ? 1.5 : 1.0)
                 : Array.isArray(value) && Array.isArray(cur.value) && value.length === 3 &&
@@ -395,7 +401,7 @@ export class BridgeClient {
           }
           if (!this.newObservation(`live:${id}:${key}`, liveMeta, value)) continue;
           const at=this.receipts.values_meta.get("live")?.at ?? 0;
-          patch.history[id] = {...patch.history[id], [key]: {value, quality:online && liveMeta.freshness === "fresh" && Date.now()-at<=6000 ? "confirmed" : "last",confirmedAt:at}};
+          patch.history[id] = {...patch.history[id], [key]: {value, quality:online && liveMeta.freshness === "fresh" && Date.now()-at<=liveTtlMs ? "confirmed" : "last",confirmedAt:at}};
         }
     }
     const masterMeta = merged.values_meta?.master;
@@ -479,7 +485,7 @@ export class BridgeClient {
       if (action.a === "blackout") this.publish({ blackoutPending: true });
       try {
         this.socket.send(JSON.stringify(request));
-        const keys = {dim:["dim"],color:["rgb"],aim:["pan","tilt"],jog:["pan","tilt"],zoom:["zoom"],focus:["focus"],strobe:["strobe"]}[action.a];
+        const keys = {dim:["dim"],color:action.w != null ? ["rgb","w"] : ["rgb"],aim:["pan","tilt"],jog:["pan","tilt"],zoom:["zoom"],focus:["focus"],strobe:["strobe"]}[action.a];
         if (action.a === "master") this.publish({masterEvidence:{value:action.v,quality:"pending"}});
         if (action.a === "bpm_set" && typeof action.bpm === "number") this.publish({bpm: action.bpm});
         if (keys) {
@@ -588,24 +594,28 @@ export class BridgeClient {
   }
   expireEvidence(now = Date.now()) {
     const patch = {};
+    const liveTtlMs = Math.max(6000, Math.round((this.state.status?.dmx_ttl || 6) * 1000));
+    const pendingTtlMs = Math.max(8000, liveTtlMs);
     for (const key of ["values_meta", "running_meta"]) {
       let changed = false;
       const next = { ...this.state[key] };
-      for (const [id, meta] of Object.entries(next))
+      for (const [id, meta] of Object.entries(next)) {
+        const ttlMs = key === "values_meta" && id === "live" ? liveTtlMs : 6000;
         if (
           meta.freshness === "fresh" &&
-          now - (this.receipts[key].get(id)?.at ?? now) > 6000
+          now - (this.receipts[key].get(id)?.at ?? now) > ttlMs
         ) {
           next[id] = { ...meta, freshness: "stale" };
           changed = true;
         }
+      }
       if (changed) patch[key] = next;
     }
     const history=this.staleHistory(false);
     let expired=false;
     for(const attrs of Object.values(history)) for(const entry of Object.values(attrs)) {
-      if(entry.quality==="confirmed" && now-(entry.confirmedAt??now)>6000){entry.quality="last";expired=true;}
-      if(entry.quality==="pending" && now-(entry.sentAt??now)>6000){entry.quality="unconfirmed";expired=true;}
+      if(entry.quality==="confirmed" && now-(entry.confirmedAt??now)>liveTtlMs){entry.quality="last";expired=true;}
+      if(entry.quality==="pending" && now-(entry.sentAt??now)>pendingTtlMs){entry.quality="unconfirmed";expired=true;}
     }
     if (Object.keys(patch).length || expired) {
       patch.history = history;

@@ -184,6 +184,8 @@ def dmx_to_head_pos(
             lo, hi = min(float(pf), float(pt)), max(float(pf), float(pt))
         else:
             lo, hi = attr_bounds(attr, cfg)
+        if fixture.get(f"dmx_invert_{attr}") is True:
+            norm = 1.0 - norm
         deg = round(lo + norm * (hi - lo), 2)
         cfg_lo, cfg_hi = attr_bounds(attr, cfg)
         deg = round(max(min(cfg_lo, cfg_hi), min(max(cfg_lo, cfg_hi), deg)), 2)
@@ -229,6 +231,8 @@ def head_pos_to_dmx(
         else:
             lo, hi = attr_bounds(attr, cfg)
         norm = max(0.0, min(1.0, (deg - lo) / (hi - lo))) if hi != lo else 0.5
+        if fixture.get(f"dmx_invert_{attr}") is True:
+            norm = 1.0 - norm
         if isinstance(ch_spec.get("fine"), int):
             val16 = int(round(norm * 65535))
             out[start + ch_spec["coarse"] - 1] = (val16 >> 8) & 0xFF

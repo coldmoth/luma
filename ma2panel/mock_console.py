@@ -13,7 +13,7 @@ FIXTURES = {n: set(RANGES) if n <= 40 else {'dimmer', *COLORS} if n <= 56 else {
             for n in range(1, 61)}
 GROUPS = {1: ('Фронт MA2', [1, 2]), 2: ('Контровой MA2', [55, 56])}
 READ_ONLY = re.compile(r'(?:login "[^"\r\n]*" "[^"\r\n]*"|ListVar|List (?:Executor|Group|Preset|FixtureType|Fixture|Page|Show)(?: [\d.]+(?: Thru [\d.]+)?)?|Export (?:Fixture|FixtureType|Group|Preset|Page|Executor) [\d.]+(?: Thru [\d.]+)? "[^"\r\n]+")\Z')
-MUTATING = re.compile(r'(?:Fixture \d+(?: \+ \d+)*|Group \d+|ClearAll|SaveShow|BlindEdit (?:On|Off)|Fixture Thru At 0|Master \S+ At [\d.]+|Executor \d+\.\d+ At [\d.]+|(?:Go|Goto Cue 1|Off|StoreLook|Temp On|Temp Off|Flash On|Flash Off) Executor \S+(?: .*)?|Label (?:Executor|Page) .+)(?: Fade [\d.]+)?\Z')
+MUTATING = re.compile(r'(?:Fixture \d+(?: \+ \d+)*|Group \d+|ClearAll|SaveShow(?: "[^"\r\n]+")?|BlindEdit (?:On|Off)|Fixture Thru At 0|Master \S+ At [\d.]+|Executor \d+\.\d+ At [\d.]+|(?:Go|Goto Cue 1|Off|StoreLook|Temp On|Temp Off|Flash On|Flash Off) Executor \S+(?: .*)?|Label (?:Executor|Page) .+)(?: Fade [\d.]+)?\Z')
 
 
 # Exact read-only Lua protocol templates; arbitrary Lua remains rejected.

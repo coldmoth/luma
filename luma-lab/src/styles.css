@@ -5039,7 +5039,30 @@ input[type="range"]:disabled {
   border-color: var(--accent-border);
   box-shadow: inset 0 0 0 1px rgba(180, 156, 250, 0.28);
 }
-.stage-pill-follow {
+.desk-local-controls {
+  display: grid;
+  align-content: center;
+  gap: 8px;
+  flex: 1;
+}
+.inspector-follow { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.stage-follow-help {
+  position: absolute;
+  inset: auto 12px 48px;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid #d59837;
+  border-radius: 10px;
+  background: #302614;
+  color: #fff3d4;
+}
+.stage-pill.stage-pill-follow {
+  border-color: #b28b4d;
+  font-weight: 700;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -6318,8 +6341,20 @@ input[type="range"]:disabled {
 .qr-url-row, .qr-url-pills, .diag-actions-row, .prep-actions-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .qr-url-row code, .qr-url-pills button { overflow-wrap: anywhere; min-width: 0; }
 .shows-list, .show-dialog-body, .safety-allowlists-inner { display: grid; gap: 10px; min-width: 0; }
-.show-row, .prep-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 7px; min-width: 0; }
-.show-row-main, .show-row-badges, .show-transfer-grid { display: flex; flex-wrap: wrap; gap: 7px; min-width: 0; }
+.show-row, .prep-card-head, .shows-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.show-row { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border, rgba(255,255,255,0.1)); background: rgba(255,255,255,0.02); }
+.show-row.is-active { border-color: rgba(74, 217, 123, 0.45); background: rgba(74, 217, 123, 0.06); }
+.show-row-meta, .show-row-actions, .shows-actions-row, .show-row-main, .show-row-badges, .show-transfer-grid { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; min-width: 0; }
+.scene-kind-chip.local { background: rgba(60, 203, 177, 0.2); color: #6ef0d8; border: 1px solid rgba(60, 203, 177, 0.4); }
+.scenes-delete-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; margin-bottom: 12px; border-radius: 10px; border: 1px solid rgba(255, 94, 119, 0.35); background: rgba(255, 94, 119, 0.08); }
+.scenes-delete-bar-hint { font-size: 13px; color: var(--text); }
+.scenes-delete-bar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.scene-card.is-delete-mode { position: relative; }
+.scene-card.is-delete-selected { outline: 2px solid rgba(255, 94, 119, 0.85); outline-offset: -1px; }
+.scene-delete-overlay { position: absolute; top: 8px; right: 8px; z-index: 3; display: flex; align-items: center; gap: 6px; }
+.scene-quick-delete-btn { width: 26px; height: 26px; border-radius: 999px; border: 1px solid rgba(255, 94, 119, 0.5); background: rgba(255, 94, 119, 0.22); color: #ffd4dc; font-size: 16px; line-height: 1; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.scene-quick-delete-btn:hover:not(:disabled) { background: rgba(255, 94, 119, 0.45); color: #fff; }
+.scene-quick-delete-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .show-upload-label { display: block; min-width: 0; overflow-wrap: anywhere; }
 .diag-header-meta { display: flex; flex-wrap: wrap; gap: 7px; }
 

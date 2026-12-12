@@ -12,7 +12,7 @@ import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/Segme
 import { Action, Range, Empty, Modal, useStored } from "./ui.jsx";
 import { Icon } from "./Icons.jsx";
 import { bridge, sceneLaunchAction, groupPlaybackScenes } from "./client.mjs";
-import { sceneRunning, sceneRunningSource } from "./model.mjs";
+import { isLocalScene, sceneRunning, sceneRunningSource } from "./model.mjs";
 import { ChaserBuilderModal, useFlashHold } from "./ChaserBuilderModal.jsx";
 export { ChaserBuilderModal };
 const colors = [
@@ -297,7 +297,26 @@ export function SceneKindSwitcher({ scene }) {
   </span>;
 }
 
-export function SceneCards({ state, slots, full = false, filter = "all" }) {
+export function SnapshotButton({ scene }) {
+  const { t } = useLanguage();
+  const [saved, setSaved] = useState(false);
+  const timer = useRef(null);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  async function update() {
+    try {
+      await bridge.action({ a: "scene_local_update", id: scene.id });
+      setSaved(true);
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => setSaved(false), 2000);
+    } catch (error) {
+      bridge.report(error);
+    }
+  }
+  return <Button size="sm" label={t(saved ? "scenes.snapshotSaved" : "scenes.snapshotUpdate")}
+    isDisabled={!!bridge.blockReason("scene_local_update")} onClick={update} />;
+}
+
+export function SceneCards({ state, slots, full = false, filter = "all", deleteMode = false, selectedDeleteIds = null, onToggleDeleteSelect = null, onQuickDelete = null }) {
   const { t } = useLanguage();
   const [pending, setPending] = useState(null);
   const { stopping } = useSceneTransitions(state);
@@ -305,6 +324,7 @@ export function SceneCards({ state, slots, full = false, filter = "all" }) {
   const goBlock = bridge.blockReason("scene_go"),
     offBlock = bridge.blockReason("scene_off"),
     flashBlock = bridge.blockReason("scene_flash_start"),
+    deleteBlock = bridge.blockReason("scene_delete"),
     chaserUpdateBlock = bridge.blockReason("chaser_update"),
     unusedBlock = null;
   async function run(a, scene) {
@@ -371,7 +391,8 @@ export function SceneCards({ state, slots, full = false, filter = "all" }) {
         const chaserDir = scene.chaser?.direction || "forward";
         const chaserFade = Number(scene.chaser?.step_fade ?? 0);
 
-        if (kind === "flash") {
+        const local = isLocalScene(scene);
+        if (kind === "flash" && !local) {
           return (
             <Card
               key={scene.id}
@@ -439,23 +460,48 @@ export function SceneCards({ state, slots, full = false, filter = "all" }) {
           );
         }
 
+        const isCheckedForDelete = Boolean(deleteMode && selectedDeleteIds?.has(scene.id));
         return (
           <Card
             key={scene.id}
             data-scene-kind={kind}
             data-scene-id={scene.id}
-            className={`scene-card ${kind === "chaser" ? "is-chaser" : kind === "layer" ? "is-layer" : ""} ${active === true ? "active" : ""} ${flashing ? "is-flashing" : ""}`}
+            className={`scene-card ${kind === "chaser" ? "is-chaser" : kind === "layer" ? "is-layer" : ""} ${active === true ? "active" : ""} ${flashing ? "is-flashing" : ""} ${deleteMode ? "is-delete-mode" : ""} ${isCheckedForDelete ? "is-delete-selected" : ""}`}
             style={{ "--scene-a": palette[0], "--scene-b": palette[1], ...(scene.color ? { "--scene-accent": scene.color } : {}) }}
           >
+            {deleteMode && (
+              <div className="scene-delete-overlay" onClick={(e) => e.stopPropagation()}>
+                <CheckboxInput
+                  label={label}
+                  isLabelHidden
+                  value={isCheckedForDelete}
+                  onChange={() => onToggleDeleteSelect?.(scene.id)}
+                />
+                <button
+                  type="button"
+                  className="scene-quick-delete-btn"
+                  disabled={!!deleteBlock}
+                  aria-label={t("scenes.quickDeleteAria", { name: label })}
+                  title={t("scenes.quickDeleteAria", { name: label })}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onQuickDelete?.(scene);
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+            )}
             <button
               type="button"
               className="scene-launch"
-              disabled={!!(sceneLaunchAction(scene, active) === "scene_off" ? offBlock : goBlock) || pending !== null}
+              disabled={deleteMode ? false : !!(sceneLaunchAction(scene, active) === "scene_off" ? offBlock : goBlock) || pending !== null}
               aria-label={t("scenes.play", { name: label })}
-              onClick={() => run(sceneLaunchAction(scene, active), scene)}
-              title={errorMessage(goBlock, t) ?? t("scenes.executorHint", { executor: scene.exec })}
+              onClick={() => (deleteMode ? onToggleDeleteSelect?.(scene.id) : run(sceneLaunchAction(scene, active), scene))}
+              title={deleteMode ? t("scenes.deleteSelectHint") : (errorMessage(goBlock, t) ?? (local ? t("scenes.localBadgeHint") : t("scenes.executorHint", { executor: scene.exec })))}
             >
               <div className="scene-card-top">
+                {local && <span className="scene-kind-chip local">{t("scenes.localBadge")}</span>}
                 {kind === "layer" && <span className="scene-kind-chip layer">{t("scenes.kindLayer")}</span>}
                 {kind === "chaser" && <span className="scene-kind-chip chaser">{t("scenes.kindChaser")}</span>}
                 {slot > 0 && <kbd className="scene-hotkey" title={t("shortcuts.sceneSlot", { slot })}>{slot}</kbd>}
@@ -509,10 +555,11 @@ export function SceneCards({ state, slots, full = false, filter = "all" }) {
               </div>
             )}
             <div className={`scene-detail ${!full ? "compact" : ""} ${active === true || isStopping || flashing ? "is-live" : ""}`}>
-              <span className="scene-detail-meta" title={t("scenes.executorHint", { executor: scene.exec })}>{scene.exec}</span>
+              <span className="scene-detail-meta" title={local ? t("scenes.localBadgeHint") : t("scenes.executorHint", { executor: scene.exec })}>{local ? t("scenes.localBadge") : scene.exec}</span>
               <SceneKindSwitcher scene={scene} />
               <div className="scene-detail-actions">
-                <button
+                {local && <SnapshotButton scene={scene} />}
+                {!local && <button
                   type="button"
                   className={`scene-flash-bolt ${flashing ? "active" : ""}`}
                   data-scene-flash={scene.id}
@@ -548,7 +595,7 @@ export function SceneCards({ state, slots, full = false, filter = "all" }) {
                   onClick={(e) => e.stopPropagation()}
                 >
                   <Icon name="zap" size={12} />
-                </button>
+                </button>}
                 {(active === true || isStopping) && (
                 <button
                   type="button"
@@ -927,6 +974,7 @@ export function RecordSceneModal({ state, onClose }) {
   const [onlySelected, setOnlySelected] = useState(false);
   const [autoSaveShow, setAutoSaveShow] = useStored("autoSaveShow", true);
   const allowShowSave = state.status?.safety?.allow_show_save === true;
+  const protectDesk = state.status?.safety?.protect_desk === true;
   const [requestId, setRequestId] = useState(null);
   const [localError, setLocalError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -1000,28 +1048,36 @@ export function RecordSceneModal({ state, onClose }) {
       setLocalError(t("scenes.recordNoHallFixtures"));
       return;
     }
-    if (highlightBusy) {
+    if (!protectDesk && highlightBusy) {
       setLocalError(t("scenes.recordHighlightActive"));
       return;
     }
-    if (slot?.state !== "ready" || !slot.exec || !slot.token) {
+    if (!protectDesk && (slot?.state !== "ready" || !slot.exec || !slot.token)) {
       setLocalError(t("scenes.recordFindFirst"));
       return;
     }
     setSaving(true);
-    const offerPage = Number(String(slot.exec).split(".")[0]) || pageInt;
-    const payload = {
-      a: "scene_create",
-      ...(kind !== "scene" ? { kind } : {}),
-      label: trimmedName,
-      page: offerPage,
-      exec: slot.exec,
-      confirm: slot.exec,
-      token: slot.token,
-      scope: onlySelected ? "selected" : "all",
-      clear_after: true,
-      ...(allowShowSave && autoSaveShow ? { save_show: true } : {}),
-    };
+    const offerPage = protectDesk ? 1 : (Number(String(slot.exec).split(".")[0]) || pageInt);
+    const payload = protectDesk
+      ? {
+          a: "scene_create",
+          storage: "local",
+          ...(kind === "layer" ? { kind: "layer" } : { kind: "scene" }),
+          label: trimmedName,
+          scope: onlySelected ? "selected" : "all",
+        }
+      : {
+          a: "scene_create",
+          ...(kind !== "scene" ? { kind } : {}),
+          label: trimmedName,
+          page: offerPage,
+          exec: slot.exec,
+          confirm: slot.exec,
+          token: slot.token,
+          scope: onlySelected ? "selected" : "all",
+          clear_after: true,
+          ...(allowShowSave && autoSaveShow ? { save_show: true } : {}),
+        };
     try {
       if (onlySelected) {
         await bridge.control(payload);
@@ -1050,19 +1106,19 @@ export function RecordSceneModal({ state, onClose }) {
   const canRecord =
     !saving &&
     !createBlock &&
-    !highlightBusy &&
+    (protectDesk || !highlightBusy) &&
     targetCount > 0 &&
     Boolean(trimmedName) &&
     !hasQuotes &&
-    Boolean(readyOffer);
+    (protectDesk || Boolean(readyOffer));
 
   return (
     <Modal title={t("scenes.recordTitle")} onClose={() => { cancelOffer(); onClose(); }}>
       <form className="record-scene-form" onSubmit={recordScene}>
-        <p className="muted">{t("scenes.recordIntro")}</p>
-        {(findBlock || createBlock) && (
+        <p className="muted">{t(protectDesk ? "scenes.recordLocalIntro" : "scenes.recordIntro")}</p>
+        {((!protectDesk && findBlock) || createBlock) && (
           <div className="record-scene-alert" role="alert">
-            {errorMessage(findBlock || createBlock, t)}
+            {errorMessage((!protectDesk && findBlock) || createBlock, t)}
           </div>
         )}
         {highlightBusy && (
@@ -1113,7 +1169,7 @@ export function RecordSceneModal({ state, onClose }) {
             />
             {hasQuotes && <small className="field-err">{t("scenes.recordNoQuotes")}</small>}
           </label>
-          <label htmlFor={pageId}>
+          {!protectDesk && <label htmlFor={pageId}>
             <span>{t("scenes.recordPage")}</span>
             <input
               id={pageId}
@@ -1135,10 +1191,10 @@ export function RecordSceneModal({ state, onClose }) {
             {mode === "store" && storePages.length > 0 && (
               <small className="muted">{t("scenes.recordAllowedPages", { pages: storePages.join(", ") })}</small>
             )}
-          </label>
+          </label>}
         </div>
 
-        <div className="record-slot-box" role="status" aria-live="polite">
+        {!protectDesk && <div className="record-slot-box" role="status" aria-live="polite">
           <div className="record-slot-row">
             <div>
               <span className="record-slot-label">{t("scenes.recordTargetSlot")}</span>
@@ -1165,9 +1221,9 @@ export function RecordSceneModal({ state, onClose }) {
           {slot?.state === "error" && (
             <p className="record-scene-err" role="alert">{slot.err || t("error.action_failed")}</p>
           )}
-        </div>
+        </div>}
 
-        <div className="record-save-show">
+        {!protectDesk && <div className="record-save-show">
           {allowShowSave ? (
             <CheckboxInput
               label={t("scenes.recordSaveShow")}
@@ -1178,7 +1234,7 @@ export function RecordSceneModal({ state, onClose }) {
           ) : (
             <small className="muted">{t("scenes.recordSaveShowHint")}</small>
           )}
-        </div>
+        </div>}
 
         {localError && (
           <div className="record-scene-err" role="alert">{localError}</div>
@@ -1202,9 +1258,72 @@ export default function Scenes({ state, slots, onRecord, onCreateChaser, onClass
   const { t } = useLanguage();
   const [filter, setFilter] = useState("all");
   const [viewMode, setViewMode] = useStored("scenesViewMode", "cards");
-  const recordBlock = bridge.blockReason("scene_slot_find") || bridge.blockReason("scene_create");
+  const [deleteMode, setDeleteMode] = useState(false);
+  const [selectedDeleteIds, setSelectedDeleteIds] = useState(() => new Set());
+  const [batchDeleting, setBatchDeleting] = useState(false);
+  const protectDesk = state.status?.safety?.protect_desk === true;
+  const recordBlock = protectDesk ? bridge.blockReason("scene_create") : (bridge.blockReason("scene_slot_find") || bridge.blockReason("scene_create"));
   const chaserBlock = bridge.blockReason("scene_slot_find") || bridge.blockReason("chaser_create");
+  const deleteBlock = bridge.blockReason("scene_delete");
   const allScenes = state.config?.scenes || [];
+  const filteredScenes = filter === "all" ? allScenes : allScenes.filter((sc) => (sc.kind || "scene") === filter);
+
+  useEffect(() => {
+    const valid = new Set(allScenes.map((sc) => sc.id));
+    setSelectedDeleteIds((prev) => {
+      const next = new Set([...prev].filter((id) => valid.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+    if (allScenes.length === 0 && deleteMode) setDeleteMode(false);
+  }, [allScenes, deleteMode]);
+
+  function toggleDeleteSelect(id) {
+    setSelectedDeleteIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  async function quickDeleteScene(scene) {
+    if (deleteBlock) return;
+    try {
+      await bridge.action({ a: "scene_delete", id: scene.id, desk: false });
+      setSelectedDeleteIds((prev) => {
+        if (!prev.has(scene.id)) return prev;
+        const next = new Set(prev);
+        next.delete(scene.id);
+        return next;
+      });
+    } catch (e) {
+      bridge.report(e);
+    }
+  }
+
+  async function deleteSelectedBatch() {
+    const ids = [...selectedDeleteIds];
+    if (!ids.length || batchDeleting) return;
+    setBatchDeleting(true);
+    try {
+      await bridge.action({ a: "scenes_delete_batch", ids, desk: false });
+      setSelectedDeleteIds(new Set());
+    } catch (e) {
+      bridge.report(e);
+    } finally {
+      setBatchDeleting(false);
+    }
+  }
+
+  const allFilteredSelected = filteredScenes.length > 0 && filteredScenes.every((sc) => selectedDeleteIds.has(sc.id));
+  function toggleSelectAllFiltered() {
+    if (allFilteredSelected) {
+      setSelectedDeleteIds(new Set());
+    } else {
+      setSelectedDeleteIds(new Set(filteredScenes.map((sc) => sc.id)));
+    }
+  }
+
   return (
     <>
       <div className="section-heading">
@@ -1215,11 +1334,25 @@ export default function Scenes({ state, slots, onRecord, onCreateChaser, onClass
           <p>{t("scenes.readback")}</p>
         </div>
         <div className="button-row">
+          {allScenes.length > 0 && viewMode === "cards" && (
+            <Action
+              variant={deleteMode ? "primary" : undefined}
+              disabled={!!deleteBlock}
+              title={errorMessage(deleteBlock, t)}
+              onClick={() => {
+                setDeleteMode((v) => !v);
+                setSelectedDeleteIds(new Set());
+              }}
+            >
+              <Icon name="clearProg" />
+              {t(deleteMode ? "scenes.deleteModeDone" : "scenes.deleteMode")}
+            </Action>
+          )}
           <Action onClick={onShortcuts}>
             <Icon name="keyboard" />
             {t("scenes.assignKeys")}
           </Action>
-          {onCreateChaser && (
+          {onCreateChaser && !protectDesk && (
             <Action
               title={errorMessage(chaserBlock, t)}
               onClick={onCreateChaser}
@@ -1234,7 +1367,7 @@ export default function Scenes({ state, slots, onRecord, onCreateChaser, onClass
             onClick={onRecord}
           >
             <Icon name="plus" />
-            {t("scenes.recordScene")}
+            {t(protectDesk ? "scenes.recordLocalScene" : "scenes.recordScene")}
           </Action>
           {onClassicEditor && (
             <button type="button" className="text-button classic-fallback-btn" onClick={onClassicEditor}>
@@ -1244,7 +1377,36 @@ export default function Scenes({ state, slots, onRecord, onCreateChaser, onClass
           )}
         </div>
       </div>
-      {viewMode === "cards" && <LiveSceneBar state={state} slots={slots} persistent />}
+      {deleteMode && viewMode === "cards" && (
+        <div className="scenes-delete-bar" role="region" aria-label={t("scenes.deleteMode")}>
+          <span className="scenes-delete-bar-hint">{t("scenes.deleteModeHint")}</span>
+          <div className="scenes-delete-bar-actions">
+            <Button
+              size="sm"
+              variant="secondary"
+              label={t(allFilteredSelected ? "scenes.deselectAll" : "scenes.selectAll")}
+              onClick={toggleSelectAllFiltered}
+            />
+            <Button
+              size="sm"
+              variant="destructive"
+              isDisabled={selectedDeleteIds.size === 0 || batchDeleting}
+              label={t("scenes.deleteSelectedCount", { count: selectedDeleteIds.size })}
+              onClick={deleteSelectedBatch}
+            />
+            <Button
+              size="sm"
+              variant="ghost"
+              label={t("scenes.deleteModeDone")}
+              onClick={() => {
+                setDeleteMode(false);
+                setSelectedDeleteIds(new Set());
+              }}
+            />
+          </div>
+        </div>
+      )}
+      {viewMode === "cards" && !deleteMode && <LiveSceneBar state={state} slots={slots} persistent />}
       <div className="scenes-toolbar-row">
         <SegmentedControl
           value={filter}
@@ -1279,7 +1441,7 @@ export default function Scenes({ state, slots, onRecord, onCreateChaser, onClass
           {t("scenes.fadeHint")}
         </p>
       </div>
-      {filter === "all" && groupPlaybackScenes(allScenes).length > 1 ? groupPlaybackScenes(allScenes).map(group => <section className="scenes-group" key={group.key}><div className="scenes-group-head"><h3>{t({ scene: "scenes.filterScenes", layer: "scenes.filterLayers", flash: "scenes.filterFlash", chaser: "scenes.filterChasers" }[group.kind])}</h3><Badge variant="neutral" label={String(group.scenes.length)} /></div><SceneCards state={state} slots={slots} filter={group.kind} full /></section>) : <SceneCards state={state} slots={slots} filter={filter} full />}
+      {filter === "all" && groupPlaybackScenes(allScenes).length > 1 ? groupPlaybackScenes(allScenes).map(group => <section className="scenes-group" key={group.key}><div className="scenes-group-head"><h3>{t({ scene: "scenes.filterScenes", layer: "scenes.filterLayers", flash: "scenes.filterFlash", chaser: "scenes.filterChasers" }[group.kind])}</h3><Badge variant="neutral" label={String(group.scenes.length)} /></div><SceneCards state={state} slots={slots} filter={group.kind} full deleteMode={deleteMode} selectedDeleteIds={selectedDeleteIds} onToggleDeleteSelect={toggleDeleteSelect} onQuickDelete={quickDeleteScene} /></section>) : <SceneCards state={state} slots={slots} filter={filter} full deleteMode={deleteMode} selectedDeleteIds={selectedDeleteIds} onToggleDeleteSelect={toggleDeleteSelect} onQuickDelete={quickDeleteScene} />}
       </>}
     </>
   );

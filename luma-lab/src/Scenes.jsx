@@ -11,7 +11,7 @@ import { Popover } from "@astryxdesign/core/Popover";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { Action, Range, Empty, Modal, useStored } from "./ui.jsx";
 import { Icon } from "./Icons.jsx";
-import { bridge, sceneLaunchAction, groupPlaybackScenes } from "./client.mjs";
+import { bridge, isArtNetDriver, supportsLocalFlash, sceneLaunchAction, groupPlaybackScenes } from "./client.mjs";
 import { isLocalScene, sceneRunning, sceneRunningSource } from "./model.mjs";
 import { ChaserBuilderModal, useFlashHold } from "./ChaserBuilderModal.jsx";
 export { ChaserBuilderModal };
@@ -374,7 +374,7 @@ export function SceneCards({ state, slots, full = false, filter = "all", deleteM
       ? allScenes
       : allScenes.filter((sc) => (sc.kind || "scene") === filter);
   const statusId = useId();
-  const flashReasonId = flashBlock && scenes.some((scene) => !isLocalScene(scene)) ? statusId : undefined;
+  const flashReasonId = flashBlock && scenes.some((scene) => !isLocalScene(scene) || supportsLocalFlash(state.status)) ? statusId : undefined;
   if (!allScenes.length)
     return (
       <Empty title={t("scenes.empty")}>
@@ -405,7 +405,8 @@ export function SceneCards({ state, slots, full = false, filter = "all", deleteM
         const chaserFade = Number(scene.chaser?.step_fade ?? 0);
 
         const local = isLocalScene(scene);
-        if (kind === "flash" && !local) {
+        const canFlash = !local || supportsLocalFlash(state.status);
+        if (kind === "flash" && canFlash) {
           return (
             <Card
               key={scene.id}
@@ -573,7 +574,7 @@ export function SceneCards({ state, slots, full = false, filter = "all", deleteM
               <SceneKindSwitcher scene={scene} />
               <div className="scene-detail-actions">
                 {local && <SnapshotButton scene={scene} />}
-                {!local && <button
+                {canFlash && <button
                   type="button"
                   className={`scene-flash-bolt ${flashing ? "active" : ""}`}
                   data-scene-flash={scene.id}
@@ -996,7 +997,7 @@ export function RecordSceneModal({ state, onClose }) {
   const [onlySelected, setOnlySelected] = useState(false);
   const [autoSaveShow, setAutoSaveShow] = useStored("autoSaveShow", true);
   const allowShowSave = state.status?.safety?.allow_show_save === true;
-  const protectDesk = state.status?.safety?.protect_desk === true;
+  const protectDesk = isArtNetDriver(state.status) || state.status?.safety?.protect_desk === true;
   const [requestId, setRequestId] = useState(null);
   const [localError, setLocalError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -1084,7 +1085,7 @@ export function RecordSceneModal({ state, onClose }) {
       ? {
           a: "scene_create",
           storage: "local",
-          ...(kind === "layer" ? { kind: "layer" } : { kind: "scene" }),
+          kind: isArtNetDriver(state.status) || kind === "layer" ? kind : "scene",
           label: trimmedName,
           scope: onlySelected ? "selected" : "all",
         }
@@ -1283,7 +1284,7 @@ export default function Scenes({ state, slots, onRecord, onCreateChaser, onClass
   const [deleteMode, setDeleteMode] = useState(false);
   const [selectedDeleteIds, setSelectedDeleteIds] = useState(() => new Set());
   const [batchDeleting, setBatchDeleting] = useState(false);
-  const protectDesk = state.status?.safety?.protect_desk === true;
+  const protectDesk = isArtNetDriver(state.status) || state.status?.safety?.protect_desk === true;
   const recordBlock = protectDesk ? bridge.blockReason("scene_create") : (bridge.blockReason("scene_slot_find") || bridge.blockReason("scene_create"));
   const chaserBlock = bridge.blockReason("scene_slot_find") || bridge.blockReason("chaser_create");
   const deleteBlock = bridge.blockReason("scene_delete");

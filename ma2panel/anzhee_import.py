@@ -1,0 +1,202 @@
+"""Read an Anzhee Eventure show without extracting archive members to disk."""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import re
+import tarfile
+
+
+RGB = ("red", "green", "blue")
+ROLES = set("dimmer dimmer2 red green blue white amber uv cct saturation color shutter focus zoom pan tilt".split())
+PARAMS = {"dimmer": "Dimmer", "red": "ColorRGB1", "shutter": "Shutter",
+          "focus": "Focus", "zoom": "Zoom", "pan": "Pan", "tilt": "Tilt"}
+
+
+def _channels(lib, key):
+    modes = lib["mode"]
+    mode = next((m for m in modes if str(key) in (str(m.get("seqno")), str(m.get("id")))), None)
+    if mode is None:
+        if not 1 <= int(key) <= len(modes):
+            raise ValueError(f"Unknown mode {key}")
+        mode = modes[int(key) - 1]
+    count = int(mode.get("count", len(mode["channel"])))
+    if not 1 <= count <= 512:
+        raise ValueError(f"Invalid channel count {count}")
+    attrs = {int(offset): str(lib["attribute"][str(attr)]["control"][0])
+             for attr, offset in mode["channel"]}
+    channels = []
+    for offset in range(1, count + 1):
+        name = attrs.get(offset, "Other")
+        role = name.casefold()
+        if role in ("col_matching", "colour_mode"):
+            role = "color"
+        channels.append({"offset": offset, "name": name, "role": role if role in ROLES else "other"})
+    return str(mode.get("name", key)), channels
+
+
+def _patch(match, libraries):
+    fixtures, dmx_map = {}, {}
+    for digest, modes in match.items():
+        lib = libraries[digest]
+        base = lib["base"]
+        factory = base.get("factory", "")
+        model = f"{factory} {base['devname']}".strip()
+        for key, rows in modes.items():
+            mode, channels = _channels(lib, key)
+            offsets = {}
+            for channel in channels:
+                offsets.setdefault(channel["role"], channel["offset"])
+            rgb = all(c in offsets for c in RGB)
+            params = [name for role, name in PARAMS.items()
+                      if (rgb if role == "red" else role in offsets)]
+            dmx_map[model] = dict(dim=offsets.get("dimmer"), r=offsets.get("red"),
+                                  g=offsets.get("green"), b=offsets.get("blue"), has=params)
+            for fid, start, label, *_ in rows:
+                universe, address = divmod(start, 512)
+                if start < 0 or address + len(channels) > 512 or fid in fixtures:
+                    raise ValueError(f"Invalid patch for fixture {fid}")
+                fixtures[fid] = dict(
+                    id=fid, label=f"{label or base['devname']} #{fid}", type=model,
+                    factory=factory, mode=mode, universe=universe + 1, address=address + 1,
+                    channel_count=len(channels), channels=channels, x=0.5, y=0.5, rot=0,
+                    color="rgb" if rgb else "none", moves="pan" in offsets or "tilt" in offsets,
+                    params=params,
+                )
+    return fixtures, dmx_map
+
+
+def _layout(rows, fixtures):
+    positions, groups = {}, []
+    for row in rows:
+        if not isinstance(row, list) or len(row) < 3 or type(row[0]) is not int:
+            continue
+        if len(row) > 13 and row[12] == "group" and isinstance(row[13], dict):
+            ids = sorted(row[13], key=row[13].get)
+            groups.append(dict(id=f"anzhee-group-{row[0]}", label=row[7] or f"Group {row[0]}",
+                               fixtures=[int(i) for i in ids if int(i) in fixtures],
+                               color=f"#{int(row[8] or 0) & 0xffffff:06x}"))
+        elif row[0] in fixtures:
+            positions[row[0]] = row[1:3]
+    for index, axis in enumerate(("x", "y")):
+        values = [p[index] for p in positions.values()]
+        if values and min(values) != max(values):
+            low, high = min(values), max(values)
+            for fid, pos in positions.items():
+                fixtures[fid][axis] = 0.1 + 0.8 * ((pos[index] - low) / (high - low))
+    return groups
+
+
+def _byte(value):
+    raw = value - 100000 if value >= 100000 else value
+    return round(max(0, min(65535, raw)) * 255 / 65535)
+
+
+def _decode(rows, fixtures):
+    dmx, snapshot = {}, {}
+    for fid, _, _, active, *values in rows:
+        if fid not in fixtures or (active is not True and not any(v >= 100000 for v in values)):
+            continue
+        channels = fixtures[fid]["channels"]
+        data = [_byte(v) for v in values[:len(channels)]]
+        data.extend([0] * (len(channels) - len(data)))
+        dmx[str(fid)] = data
+        levels = {}
+        for channel, value in zip(channels, data):
+            levels.setdefault(channel["role"], value)
+        snap = {key: round(levels[role] * 100 / 255)
+                for role, key in (("dimmer", "dim"), ("white", "w"), ("focus", "focus"),
+                                  ("shutter", "strobe")) if role in levels}
+        if all(c in levels for c in RGB):
+            snap["rgb"] = [levels[c] for c in RGB]
+        snapshot[str(fid)] = snap
+    return dmx, snapshot
+
+
+def _fade(timing):
+    if isinstance(timing, dict):
+        times = [row for group in timing.values() for row in group.get("time", []) if len(row) >= 4]
+        timing = max((row[1] or row[3] for row in times), default=1000)
+    return min(10.0, max(0.0, timing / 1000)) if isinstance(timing, (int, float)) else 1.0
+
+
+def _label(slot, snapshot):
+    colors = [s["rgb"] for s in snapshot.values() if "rgb" in s]
+    label = "Свет"
+    if colors:
+        r, g, b = map(sum, zip(*colors))
+        bits = tuple(v > max(r, g, b) * 0.5 for v in (r, g, b))
+        label = {(1, 0, 0): "Красный", (0, 1, 0): "Зелёный", (0, 0, 1): "Синий",
+                 (1, 1, 0): "Жёлтый", (1, 0, 1): "Пурпурный", (0, 1, 1): "Голубой",
+                 (1, 1, 1): "Белый"}.get(bits, label)
+    return f"П{slot // 10 + 1} Ф{slot % 10 + 1} · {label} ({len(snapshot)})"
+
+
+def _scenes(read, fixtures, limit):
+    slots = sorted((r[0], r[1]) for r in read("Playback.info", []) if isinstance(r, list)
+                   and len(r) >= 2 and r[0] >= 0)
+    names = {r[0]: r[2].strip() for page in read("cue.json", {}).values() if isinstance(page, list)
+             for r in page if r[2].strip().casefold() not in ("", "new cue", "new chase")}
+    first_slot = {cid: slot for slot, cid in reversed(slots)}
+    candidates = [cid for slot, cid in slots if slot < 10] + list(names)
+    candidates.extend(cid for slot, cid in slots if slot >= 10)
+    scenes, seen = [], set()
+    for cid in dict.fromkeys(candidates):
+        if len(scenes) >= limit:
+            break
+        cue = read(f"cue/{cid}", {}).get("cue") or {}
+        dmx, snapshot = _decode(cue.get("light", []), fixtures)
+        signature = tuple(sorted((k, bytes(v)) for k, v in dmx.items()))
+        if not dmx or signature in seen:
+            continue
+        seen.add(signature)
+        slot = first_slot.get(cid)
+        identity = f"anzhee-cue-{cid}"
+        scenes.append(dict(id=identity, identity=identity, label=names.get(cid) or _label(slot, snapshot),
+                           kind="scene", storage="local", exec=None, source_cue_id=cid,
+                           playback_slot=slot, fade_s=_fade(cue.get("proptime")),
+                           snapshot=snapshot, dmx_channels=dmx))
+    return scenes
+
+
+def parse_anzhee_show(pro_path: str | Path, *, max_scenes: int = 16) -> dict:
+    path = Path(pro_path)
+    with tarfile.open(path, "r:*") as archive:
+        members = {str(Path(m.name)): m for m in archive if m.isfile()}
+
+        def read(name, default=None):
+            if name not in members:
+                if default is None:
+                    raise ValueError(f"Missing {name}")
+                return default
+            with archive.extractfile(members[name]) as stream:
+                return json.load(stream)
+
+        libraries = {Path(n).name: read(n) for n in members if re.fullmatch("[0-9a-f]{32}", Path(n).name)}
+        fixtures, dmx_map = _patch(read("match.info"), libraries)
+        groups = _layout(read("light.info", []), fixtures)
+        scenes = _scenes(read, fixtures, max_scenes)
+    return dict(show_name=path.stem, hall=dict(w=18, d=24, stage="top", stageDepth=4),
+                fixtures=[fixtures[i] for i in sorted(fixtures)], dmx_map=dmx_map,
+                groups=groups, scenes=scenes)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("show", type=Path)
+    parser.add_argument("--out", type=Path)
+    parser.add_argument("--max-scenes", type=int, default=16)
+    args = parser.parse_args()
+    if args.out and args.out.exists() and args.out.samefile(args.show):
+        parser.error("Output must differ from the source show")
+    plan = parse_anzhee_show(args.show, max_scenes=args.max_scenes)
+    data = json.dumps(plan, ensure_ascii=False, indent=2)
+    if args.out:
+        args.out.write_text(data + "\n", encoding="utf-8")
+    else:
+        print(data)
+
+
+if __name__ == "__main__":
+    main()

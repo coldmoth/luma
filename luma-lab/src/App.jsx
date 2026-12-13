@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Button } from "@astryxdesign/core/Button";
 import { IconButton } from "@astryxdesign/core/IconButton";
-import { bridge } from "./client.mjs";
+import { bridge, isArtNetDriver } from "./client.mjs";
 import { Icon } from "./Icons.jsx";
 import { Action, Range, Modal, ErrorDetails, useStored } from "./ui.jsx";
 import FixturesWorkspace, {
@@ -122,7 +122,7 @@ export default function App() {
 
   useEffect(() => {
     if (wizardOpen || wizardDismissed || autoWizardChecked.current) return;
-    if (!state.status) return;
+    if (!state.status || isArtNetDriver(state.status)) return;
     if (state.status.mock === true) {
       autoWizardChecked.current = true;
       return;
@@ -137,7 +137,7 @@ export default function App() {
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         const host = String(data?.settings?.ma2?.host ?? "").trim();
-        if (!host || host === "ma2-unconfigured.invalid") {
+        if (!isArtNetDriver(bridge.state.status) && (!host || host === "ma2-unconfigured.invalid")) {
           setWizardOpen(true);
         }
       })

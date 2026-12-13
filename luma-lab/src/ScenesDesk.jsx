@@ -7,7 +7,7 @@ import { errorMessage } from "./errors.mjs";
 import { Icon } from "./Icons.jsx";
 import { LiveSceneBar, FlashBlockStatus, SnapshotButton, SceneCardSettings, SceneKindSwitcher } from "./Scenes.jsx";
 import { useFlashHold } from "./ChaserBuilderModal.jsx";
-import { bridge, deskBankCount, sliceDeskBank, reorderSceneIds } from "./client.mjs";
+import { bridge, isArtNetDriver, supportsLocalFlash, deskBankCount, sliceDeskBank, reorderSceneIds } from "./client.mjs";
 import { isLocalScene, sceneRunning } from "./model.mjs";
 
 function isCardControlTarget(target) {
@@ -16,7 +16,7 @@ function isCardControlTarget(target) {
   );
 }
 
-function DeskFader({ scene, label, kind, isOn, value, blocked, goBlock, offBlock, configRevision, toggleRef, t }) {
+function DeskFader({ scene, label, kind, isOn, value, blocked, goBlock, offBlock, configRevision, toggleRef, localFader = false, t }) {
   const isFlash = kind === "flash";
   const displayValue = isFlash ? value : isOn ? (value > 0 ? value : 100) : 0;
 
@@ -82,7 +82,9 @@ function DeskFader({ scene, label, kind, isOn, value, blocked, goBlock, offBlock
           activeInGesture.current = false;
           lastSentAt.current = now;
           lastSentVal.current = 0;
-          if (!offBlock) {
+          if (localFader) {
+            bridge.action({ a: "scene_fader", id: scene.id, v: 0 }).catch((e) => reportIfReal(e, seq));
+          } else if (!offBlock) {
             bridge.action(scenePayload("scene_off")).catch((e) => reportIfReal(e, seq));
           }
         }
@@ -97,7 +99,7 @@ function DeskFader({ scene, label, kind, isOn, value, blocked, goBlock, offBlock
         bridge
           .action({ a: "scene_fader", id: scene.id, v })
           .catch((e) => reportIfReal(e, seq));
-        if (!goBlock) {
+        if (!localFader && !goBlock) {
           bridge.action(scenePayload("scene_go")).catch((e) => reportIfReal(e, seq));
         }
         return;
@@ -237,6 +239,8 @@ function DeskChannel({
   const lastTapRef = useRef(null);
   const lastTouchToggleAtRef = useRef(0);
   const local = isLocalScene(scene);
+  const showFader = !local || isArtNetDriver(status) || status?.capabilities?.local_faders;
+  const showFlash = !local || supportsLocalFlash(status);
   const localBlocked = on ? offBlock : goBlock;
   useEffect(() => {
     if (!reordering) return;
@@ -319,13 +323,13 @@ function DeskChannel({
         )}
       </small>
 
-      {local ? <div className="desk-local-controls">
+      {local && <div className="desk-local-controls">
         <Badge variant="neutral" label={t("scenes.localBadge")} />
         <Button size="lg" variant="primary" label={t(on ? "scenes.localOff" : "scenes.localOn")}
           isDisabled={!canToggleCard} onClick={() => toggle()} />
         <SnapshotButton scene={scene} disabled={reordering} />
-      </div> : <>
-      <DeskFader
+      </div>}
+      {showFader && <DeskFader
         scene={scene}
         label={label}
         kind={kind}
@@ -336,10 +340,11 @@ function DeskChannel({
         offBlock={offBlock}
         configRevision={configRevision}
         toggleRef={toggleRef}
+        localFader={local && isArtNetDriver(status)}
         t={t}
-      />
+      />}
 
-      <div className="desk-buttons">
+      {showFlash && <div className="desk-buttons">
         <button
           type="button"
           className={`desk-flash-button is-primary ${flashing ? "active" : ""}`}
@@ -359,8 +364,7 @@ function DeskChannel({
         >
           {kind === "flash" ? "FLASH" : <><Icon name="zap" size={12} /> <span>FLASH</span></>}
         </button>
-      </div>
-      </>}
+      </div>}
     </Card>
   );
 }
@@ -394,7 +398,7 @@ export default function ScenesDesk({ state, filter }) {
   const flashBlock = bridge.blockReason("scene_flash_start");
 
   const statusId = useId();
-  const flashReasonId = !reordering && flashBlock && bankScenes.some((s) => s && !isLocalScene(s)) ? statusId : undefined;
+  const flashReasonId = !reordering && flashBlock && bankScenes.some((s) => s && (!isLocalScene(s) || supportsLocalFlash(state.status))) ? statusId : undefined;
 
   function stopOne(scene) {
     bridge

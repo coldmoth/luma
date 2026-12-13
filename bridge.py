@@ -16,5 +16,15 @@ if __name__ == '__main__':
             os.execv(sys.executable, [sys.executable, *sys.argv])
 
 if __name__ == "__main__":
-    from ma2panel.bridge import main
-    main()
+    import argparse
+
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument("--driver", choices=("ma2", "artnet"), default="ma2")
+    options, remaining = parser.parse_known_args()
+    if options.driver == "artnet":
+        from ma2panel.artnet_server import run_artnet_server
+        run_artnet_server(remaining)
+    else:
+        sys.argv[1:] = remaining
+        from ma2panel.bridge import main
+        main()

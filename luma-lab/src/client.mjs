@@ -3,8 +3,14 @@ import { BridgeError } from "./errors.mjs";
 export const sceneLaunchAction = (s, active) => (s.kind || "scene") === "layer" && active === true ? "scene_off" : "scene_go";
 export const groupPlaybackScenes = scenes => ["scene", "layer", "flash", "chaser"].map(kind => ({key: kind, kind, scenes: scenes.filter(s => (s.kind || "scene") === kind)})).filter(g => g.scenes.length);
 const issue = (code) => ({ code });
-const deskName = (status) => status?.ma2 === "logged_in" && status.show?.source === "ma2" ? status.show.name : null;
-export const deskOnline = (status) => status?.ma2 === "logged_in" && !status.halted && !status.recovering;
+export const isArtNetDriver = (status) => status?.driver === "artnet";
+export const supportsLocalFlash = (status) => isArtNetDriver(status) || Boolean(status?.capabilities?.local_flash);
+const deskSource = (status) => isArtNetDriver(status) ? "artnet" : "ma2";
+const deskName = (status) => (isArtNetDriver(status) || status?.ma2 === "logged_in") &&
+  status.show?.source === deskSource(status) ? status.show.name : null;
+export const deskOnline = (status, socket = bridge.socket) =>
+  (isArtNetDriver(status) ? socket?.readyState === 1 : status?.ma2 === "logged_in") &&
+  !status.halted && !status.recovering;
 
 class PlanChangedError extends BridgeError {
   constructor() {
@@ -104,7 +110,7 @@ export class BridgeClient {
     const categories = status.readiness?.actions;
     const category = Object.keys(categories || {}).find((key) => Object.hasOwn(categories[key], action));
     if (!category) {
-      if (status.ma2 === "login_unknown")
+      if (!isArtNetDriver(status) && status.ma2 === "login_unknown")
         return issue("login_unconfirmed");
       return issue("readiness_unavailable");
     }
@@ -112,6 +118,12 @@ export class BridgeClient {
     if (blocked)
       return blocked.code === "recovering" && status.recovery_error
         ? { ...blocked, message: status.recovery_error } : blocked;
+    if (category === "light" && isArtNetDriver(status)) {
+      if (!deskOnline(status, this.socket)) return issue(status.recovering ? "recovering" : "halted");
+      const show = status.readiness?.show;
+      if ((status.show?.source ?? show?.source) !== "artnet" || (show?.state ?? status.show?.state) !== "matched")
+        return issue("plan_sync");
+    }
     if (category === "light" && status.plan_selection && status.readiness?.show?.state === "matched" &&
         this.state.config?.show !== status.readiness.show.name)
       return issue("plan_sync");
@@ -237,7 +249,7 @@ export class BridgeClient {
         prev &&
         (prev.blackout_epoch !== s.blackout_epoch ||
           deskName(prev) !== deskName(s) ||
-          deskOnline(prev) && !deskOnline(s))
+          deskOnline(prev, this.socket) && !deskOnline(s, this.socket))
       ) {
         this.context++;
         this.selectionSerial++;
@@ -316,6 +328,9 @@ export class BridgeClient {
       patch.flashing = message.flashing;
     for (const key of ["running", "running_meta"])
       if (message[key]) patch[key] = { ...(patch[key] ?? this.state[key]), ...message[key] };
+    if (message.running_meta && !isArtNetDriver(patch.status ?? oldStatus))
+      for (const [id, meta] of Object.entries(message.running_meta))
+        if (meta.source === "artnet") patch.running_meta[id] = { ...meta, freshness: "stale" };
     if (message.panel_running && Object.getPrototypeOf(message.panel_running) === Object.prototype)
       patch.panel_running = { ...message.panel_running };
     for (const key of ["values_meta", "running_meta"])
@@ -346,9 +361,10 @@ export class BridgeClient {
       }
     } else patch.history = this.staleHistory(false);
     const merged = {...this.state,...patch};
-    const online = deskOnline(merged.status);
+    const online = deskOnline(merged.status, this.socket);
+    const source = deskSource(merged.status);
     const readback = patch.values_meta?.live;
-    if (readback?.source === "ma2" && Number.isFinite(readback.updated_at))
+    if (readback?.source === source && Number.isFinite(readback.updated_at))
       this.lastReadbackAt = Math.max(this.lastReadbackAt, readback.updated_at);
     if (this.context !== context) {
       // Ignore cached dimmer samples when the desk, plan or selection context is invalidated.
@@ -360,7 +376,7 @@ export class BridgeClient {
     if (!online && !showChanged && !patchChanged) patch.history = this.staleHistory();
     if (patch.values_meta) for (const [id,attrs] of Object.entries(patch.history))
       for (const [key,entry] of Object.entries(attrs)) {
-        const freshLive = online && patch.values_meta.live?.freshness === "fresh" && patch.values_meta.live.source === "ma2" && (patch.live || this.state.live)?.[id]?.[key] != null;
+        const freshLive = online && patch.values_meta.live?.freshness === "fresh" && patch.values_meta.live.source === source && (patch.live || this.state.live)?.[id]?.[key] != null;
         const freshSent = online && patch.values_meta[`sent:${id}:${key}`]?.freshness === "fresh";
         if (!freshLive && !freshSent && entry.quality !== "pending") patch.history[id] = {...patch.history[id], [key]:{...entry,quality:entry.quality === "unconfirmed" ? "unconfirmed" : "last"}};
       }
@@ -374,7 +390,7 @@ export class BridgeClient {
         patch.history[id] = {...patch.history[id], [key]: {value, quality:online && meta.freshness === "fresh" ? "pending" : "unconfirmed",sentAt:prevEntry?.sentAt ?? Date.now(),basisAt:Date.now(),intent:"absolute",requestId:prevEntry?.requestId,ackAt:prevEntry?.ackAt,ackReadbackAt:prevEntry?.ackReadbackAt}};
       }
     }
-    if (patch.live && merged.values_meta?.live?.source === "ma2") {
+    if (patch.live && merged.values_meta?.live?.source === source) {
       const { live: sharedMeta, live_at: liveAt, live_age: liveAge } = merged.values_meta;
       const receiptAt = this.receipts.values_meta.get("live")?.at ?? Date.now();
       const liveTtlMs = Math.max(6000, Math.round((merged.status?.dmx_ttl || 6) * 1000));
@@ -422,7 +438,7 @@ export class BridgeClient {
       }
     }
     const masterMeta = merged.values_meta?.master;
-    if (typeof patch.master === "number" && this.newObservation("master",masterMeta,patch.master)) patch.masterEvidence = {value:patch.master, quality:online && masterMeta?.freshness === "fresh" ? (masterMeta.source === "ma2" ? "confirmed" : "pending") : "last"};
+    if (typeof patch.master === "number" && this.newObservation("master",masterMeta,patch.master)) patch.masterEvidence = {value:patch.master, quality:online && masterMeta?.freshness === "fresh" ? (masterMeta.source === source ? "confirmed" : "pending") : "last"};
     else if (!showChanged && !patchChanged) patch.masterEvidence = {...this.state.masterEvidence, quality:(!online || ("master" in patch && patch.master == null) || (patch.values_meta && masterMeta?.freshness !== "fresh")) && this.state.masterEvidence.value != null ? "last" : this.state.masterEvidence.quality};
     this.publish(patch);
     if ("ok" in message) {

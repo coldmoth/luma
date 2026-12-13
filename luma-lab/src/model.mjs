@@ -64,7 +64,8 @@ export function isLocalScene(scene) {
 
 export function currentDimmer(state, now = Date.now()) {
   const meta = state.values_meta?.live;
-  if (meta?.source !== "ma2" || meta.freshness !== "fresh") return null;
+  const expectedSource = state.status?.driver === "artnet" ? "artnet" : "ma2";
+  if (meta?.source !== expectedSource || meta.freshness !== "fresh") return null;
   const liveTtlMs = Math.max(6000, Math.round((state.status?.dmx_ttl || 6) * 1000));
   const values = state.selected.map((id) => {
     const entry = state.history?.[id]?.dim;
@@ -451,7 +452,11 @@ export function sceneRunning(state, id) {
 }
 
 export function sceneRunningSource(state, id) {
-  if (sceneActive(state, id) !== null) return "ma2";
+  if (sceneActive(state, id) !== null) {
+    return state.running_meta?.[id]?.source === "artnet" || state.status?.driver === "artnet"
+      ? "artnet"
+      : "ma2";
+  }
   if (state.panel_running?.[id] === true) return "panel";
   return "unknown";
 }

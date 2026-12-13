@@ -1,0 +1,468 @@
+"""LUMA WebSocket/HTTP frontend for a standalone Art-Net or sACN show."""
+import argparse
+import asyncio
+from contextlib import asynccontextmanager, suppress
+import json
+from pathlib import Path
+import time
+from urllib.parse import urlsplit
+import uuid
+
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from .artnet_driver import ArtNetTransport, DMXEngine, SCENE_KINDS, number
+from .commands import FULL, READINESS_ACTIONS, SIMPLE
+
+
+EDITS = {"group_save", "group_delete", "fixture_pos", "fixture_update", "layout_save", "plan_save",
+         "scene_create", "scene_delete", "scene_rename", "scene_reorder", "scene_kind_set", "scene_fade_set", "scene_fade"}
+OUTPUT_ACTIONS = {"programmer_clear", "dim", "color", "zoom", "focus", "strobe", "master",
+                  "blackout", "blackout_clear", "scene_go", "scene_off", "scene_fader",
+                  "scene_flash_start", "scene_flash_stop", "scene_delete"}
+SUPPORTED = EDITS | OUTPUT_ACTIONS | {"select_fixtures", "select_group", "clear", "bpm_set",
+                                     "scene_flash_ping", "plan_editing", "edit_begin", "edit_end"}
+ACTIONS = {category: dict.fromkeys(sorted(names)) for category, names in READINESS_ACTIONS.items()}
+ACTIONS["plan"].update(dict.fromkeys(["fixture_pos", "fixture_update", "plan_save", "scene_fade_set"]))
+ACTIONS["general"].update(dict.fromkeys(sorted((FULL | SIMPLE) - set().union(*ACTIONS.values()))))
+
+for actions in ACTIONS.values():
+    for name in actions.keys() - SUPPORTED:
+        actions[name] = {"code": "unsupported", "message": "Не поддерживается в режиме Art-Net"}
+
+
+def _origin_allowed(headers):
+    origins = headers.getlist("origin")
+    if not origins:
+        return True
+    hosts = headers.getlist("host")
+    if len(origins) != 1 or len(hosts) != 1:
+        return False
+    try:
+        origin = urlsplit(origins[0])
+        host = urlsplit("//" + hosts[0])
+        if origin.scheme not in {"http", "https"}:
+            return False
+        for url in (origin, host):
+            if (not url.hostname or url.username is not None or url.path or url.query or url.fragment
+                    or url.netloc.endswith(":")):
+                return False
+        local = {"localhost", "127.0.0.1"}
+        return ((origin.hostname, origin.port) == (host.hostname, host.port)
+                or (origin.hostname in local and host.hostname in local))
+    except ValueError:
+        return False
+
+
+def _label(msg):
+    label = msg.get("label")
+    if not isinstance(label, str) or not label.strip():
+        raise ValueError("Missing label")
+    return label.strip()
+
+
+def _ids(engine, ids):
+    if not isinstance(ids, list) or not ids or any(type(i) is not int or i not in engine.patch for i in ids):
+        raise ValueError("Expected known fixture IDs")
+    return list(dict.fromkeys(ids))
+
+
+def _positions(engine, msg):
+    positions = msg.get("pos", msg.get("fixtures", msg.get("positions")))
+    if positions is None and msg["a"] in {"fixture_pos", "fixture_update"}:
+        positions = [msg.get("fixture", msg)]
+    if not isinstance(positions, list) or not positions:
+        raise ValueError("Expected fixture positions")
+    updates = {}
+    for item in positions:
+        fid = item["id"]
+        if type(fid) is not int or fid not in engine.fixtures:
+            raise ValueError("Unknown fixture")
+        coords = {k: item[k] for k in ("x", "y", "rot", "z") if k in item}
+        if not coords or (("x" in coords) != ("y" in coords)) or ((coords.get("x") is None) != (coords.get("y") is None)):
+            raise ValueError("Invalid fixture position")
+        for key, value in coords.items():
+            if value is not None:
+                low, high = {"rot": (-360, 360), "z": (-1000, 1000)}.get(key, (0, 1))
+                number(value, low, high)
+        updates[fid] = coords
+    before = {fid: dict(engine.fixtures[fid]) for fid in updates}
+    for fid, coords in updates.items():
+        engine.fixtures[fid].update(coords)
+    try:
+        engine.save()
+    except Exception:
+        for fid, original in before.items():
+            engine.fixtures[fid].clear()
+            engine.fixtures[fid].update(original)
+        raise
+
+
+def _edit(engine, msg, selected):
+    a, sid = msg["a"], msg.get("id")
+    plan = engine.plan
+    if a == "scene_create":
+        engine.capture_scene(_label(msg), msg.get("scope", "all"), selected, msg.get("kind", "scene"))
+    elif a == "scene_delete":
+        engine.delete_scene(sid)
+    elif a in {"fixture_pos", "fixture_update", "plan_save", "layout_save"}:
+        _positions(engine, msg)
+    else:
+        if a in {"scene_fade", "scene_fade_set"}:
+            obj, key, value = plan, "scene_fade", number(msg.get("fade", msg.get("v")), 0, 3600)
+        elif a == "scene_rename":
+            obj, key, value = engine.scenes[sid], "label", _label(msg)
+        elif a == "scene_kind_set":
+            if msg.get("kind") not in SCENE_KINDS:
+                raise ValueError("Invalid scene kind")
+            obj, key, value = engine.scenes[sid], "kind", msg["kind"]
+        elif a == "scene_reorder":
+            ids = msg["ids"]
+            if not isinstance(ids, list) or len(ids) != len(engine.scenes) or set(ids) != engine.scenes.keys():
+                raise ValueError("Expected a permutation of scene IDs")
+            obj, key, value = plan, "scenes", [engine.scenes[i] for i in ids]
+        else:
+            groups = list(plan["groups"])
+            index = next((i for i, g in enumerate(groups) if g["id"] == sid), None)
+            if a == "group_delete":
+                if index is None:
+                    raise ValueError("Unknown group")
+                groups.pop(index)
+            else:
+                if sid is not None and index is None:
+                    raise ValueError("Unknown group")
+                group = dict(groups[index]) if index is not None else {"id": uuid.uuid4().hex}
+                group.update(label=_label(msg), fixtures=_ids(engine, msg.get("ids", msg.get("fixtures"))))
+                for k in ("color", "icon"):
+                    if k in msg:
+                        if msg[k] is not None and not isinstance(msg[k], str):
+                            raise ValueError("Invalid group style")
+                        group[k] = msg[k]
+                if index is None:
+                    groups.append(group)
+                else:
+                    groups[index] = group
+            obj, key, value = plan, "groups", groups
+        previous = obj[key]
+        obj[key] = value
+        try:
+            engine.save()
+        except Exception:
+            obj[key] = previous
+            raise
+
+
+class _Show:
+    def __init__(self, engine, transport):
+        self.engine, self.transport = engine, transport
+        self.instance = uuid.uuid4().hex
+        self.version = self.values_revision = 1
+        self.nodes = []
+        self.output_error = None
+        self._last_sent_frames = None
+        self._last_send_at = 0
+        self.flash_owners = {}
+        self.clients = set()
+
+    @property
+    def revision(self):
+        return f"{self.instance}:{self.version}"
+
+    def artnet(self):
+        t = self.transport
+        return {"host": t.target_host, "protocol": t.protocol, "dry_run": t.dry_run,
+                "nodes": self.nodes, "error": self.output_error}
+
+    def status(self):
+        e = self.engine
+        return {"status": {"driver": "artnet", "ma2": "logged_in", "mock": False, "live_luma": True,
+                           "hall_trial": False, "halted": False, "recovering": False,
+                           "show": {"name": e.show_name, "source": "artnet"},
+                           "blackout_epoch": e.blackout_epoch,
+                           "blackout": {"phase": "active" if e.blackout else "idle"},
+                           "artnet": self.artnet(),
+                           "capabilities": {"driver": "artnet", "local_faders": True, "local_flash": True,
+                                            "programmer": False, "executors": False},
+                           "readiness": {"connection": "ready", "show": {"state": "matched", "name": e.show_name},
+                                         "actions": ACTIONS}}}
+
+    def config(self):
+        e = self.engine
+        plan = e.plan
+        return {"config": {"fixtures": plan["fixtures"], "groups": plan["groups"], "scenes": plan["scenes"],
+                           "hall": plan.get("hall", {}), "dmx_map": plan.get("dmx_map", {}),
+                           "revision": self.revision, "show": e.show_name, "plan": plan.get("plan", {}),
+                           "attrs": {"pan": {"min": -270, "max": 270}, "tilt": {"min": -135, "max": 135}},
+                           "presets": [], "pages": [1], "scene_order_version": 1, "scene_fade": plan["scene_fade"],
+                           "plans": [], "focus_markers": [], "trusses": []}}
+
+    def light(self, frames=None):
+        e = self.engine
+        values, meta = e.build_live_values(frames)
+        if self.output_error:
+            for entry in meta.values():
+                entry["freshness"] = "stale"
+        self.values_revision += 1
+        return {"values_revision": self.values_revision, "master": e.master, "bpm": e.bpm, "speed_master": 1.0,
+                "shown": values, "tracked": {}, "page": 1, "live": values, "values_meta": meta}
+
+    def scenes(self):
+        e = self.engine
+        running = {sid: on or sid in e.flashing for sid, on in e.scene_running.items()}
+        meta = {"source": "artnet", "freshness": "stale" if self.output_error else "fresh",
+                "updated_at": time.time()}
+        return {"running": running, "running_meta": dict.fromkeys(running, meta),
+                "panel_running": {sid: True for sid, on in running.items() if on},
+                "flashing": sorted(e.flashing), "faders": e.scene_faders}
+
+    def broadcast(self, message):
+        if not self.clients:
+            return
+        text = json.dumps(message, separators=(",", ":"), allow_nan=False)
+        for queue in tuple(self.clients):
+            if queue.full():
+                # Never let a stalled tablet delay DMX or the flash watchdog.
+                self.clients.remove(queue)
+                queue.get_nowait()
+                queue.put_nowait(None)
+            else:
+                queue.put_nowait(text)
+
+    def command(self, msg, selected, owner):
+        e = self.engine
+        a, sid = msg["a"], msg.get("id")
+        if not isinstance(a, str):
+            raise ValueError("Invalid action")
+        if a in EDITS and msg.get("config_revision", self.revision) != self.revision:
+            raise ValueError("Stale configuration")
+        if a.startswith("scene_") and sid is not None and a != "scene_create":
+            if sid not in e.scenes or msg.get("scene_identity", e.scenes[sid]["identity"]) != e.scenes[sid]["identity"]:
+                raise ValueError("Unknown or stale scene")
+        if a == "select_fixtures":
+            selected[:] = _ids(e, msg["ids"])
+        elif a == "select_group":
+            group = next((g for g in e.plan["groups"] if g["id"] == sid), None)
+            if not group:
+                raise ValueError("Unknown group")
+            selected[:] = _ids(e, group["fixtures"])
+        elif a == "clear":
+            selected.clear()
+        elif a == "programmer_clear":
+            e.programmer_clear()
+        elif a in {"dim", "color", "zoom", "focus", "strobe"}:
+            if a == "color":
+                rgb = msg.get("rgb", [msg.get(k) for k in "rgb"])
+                e.set_manual(selected, "rgb", rgb, msg.get("fade", 0))
+            else:
+                e.set_manual(selected, a, msg["v"], msg.get("fade", 0))
+        elif a == "master":
+            e.master = number(msg["v"])
+        elif a == "bpm_set":
+            e.bpm = number(msg.get("bpm", msg.get("v")), 1, 1000)
+        elif a in {"blackout", "blackout_clear"}:
+            target = msg.get("target", "restore" if msg.get("release") is True else "blackout")
+            if target not in {"restore", "blackout"}:
+                raise ValueError("Invalid blackout target")
+            active = a == "blackout" and target == "blackout"
+            if not active and msg.get("blackout_epoch", e.blackout_epoch) != e.blackout_epoch:
+                raise ValueError("Stale blackout restore")
+            e.set_blackout(active)
+            if active:
+                self.flash_owners.clear()
+        elif a in {"scene_go", "scene_off"}:
+            method = e.scene_go if a == "scene_go" else e.scene_off
+            method(sid, msg.get("fade"))
+        elif a == "scene_fader":
+            e.scene_fader(sid, msg["v"])
+        elif a in {"scene_flash_start", "scene_flash_ping", "scene_flash_stop"}:
+            if e.blackout and a == "scene_flash_ping":
+                raise ValueError("Flash disabled during blackout")
+            token = (owner, msg.get("flash_token"))
+            if a == "scene_flash_start":
+                e.scene_flash_start(sid)
+                self.flash_owners[sid] = token
+            elif self.flash_owners.get(sid) == token:
+                if a == "scene_flash_ping":
+                    e.scene_flash_ping(sid)
+                else:
+                    self.flash_owners.pop(sid)
+                    e.scene_flash_stop(sid)
+        elif a in EDITS:
+            _edit(e, msg, selected)
+            self.version += 1
+        elif a not in {"plan_editing", "edit_begin", "edit_end"}:
+            raise ValueError("Unsupported Art-Net action")
+
+    def flush(self, frames, now, *, force=False):
+        if (not force and not self.output_error and frames == self._last_sent_frames
+                and now - self._last_send_at < 1):
+            return True
+        sent = self.transport.send_frame(frames)
+        if sent:
+            self._last_sent_frames, self._last_send_at = frames, now
+        error = None if sent else "UDP send failed"
+        if error != self.output_error:
+            self.output_error = error
+            self.broadcast(self.status())
+            self.broadcast(self.light(frames))
+            self.broadcast(self.scenes())
+        return sent
+
+    async def output_loop(self):
+        e = self.engine
+        previous, last_update = None, 0
+        scene_state = None
+        while True:
+            now = time.monotonic()
+            e.tick(now)
+            for sid in self.flash_owners.keys() - e.flashing.keys():
+                self.flash_owners.pop(sid)
+            frames = e.render_universes()
+            self.flush(frames, now)
+            changed = previous != frames
+            previous = frames
+            state = (dict(e.scene_faders), dict(e.scene_running), set(e.flashing), e.master, e.bpm, e.blackout)
+            if changed or scene_state != state or now - last_update >= 1:
+                if self.clients:
+                    self.broadcast(self.light(frames))
+                    self.broadcast(self.scenes())
+                scene_state, last_update = state, now
+            await asyncio.sleep(max(0, 1 / self.transport.fps - (time.monotonic() - now)))
+
+
+async def _write(ws, queue):
+    while (text := await queue.get()) is not None:
+        await ws.send_text(text)
+    await ws.close(code=1013)
+
+
+def create_artnet_app(plan: dict, *, target_host: str = "127.0.0.1", protocol: str = "artnet",
+                      dry_run: bool = False, state_path: Path | None = None,
+                      static_dir: Path | None = None) -> FastAPI:
+    engine = DMXEngine(plan, state_path)
+    if protocol != "sacn" and any(u > 32768 for u, *_ in engine.patch.values()):
+        raise ValueError("Art-Net universe out of range")
+    transport = ArtNetTransport(target_host, protocol=protocol, fps=30, dry_run=dry_run,
+                                broadcast=target_host.endswith(".255"))
+    show = _Show(engine, transport)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        task = asyncio.create_task(show.output_loop())
+        try:
+            yield
+        finally:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+            transport.close()
+
+    app = FastAPI(lifespan=lifespan)
+    app.state.engine, app.state.transport = engine, transport
+
+    @app.websocket("/ws")
+    async def websocket(ws: WebSocket):
+        if not _origin_allowed(ws.headers):
+            await ws.close(code=1008)
+            return
+        await ws.accept()
+        selected, queue = [], asyncio.Queue(maxsize=64)
+        for frame in (show.status(), show.config(), show.light(), {"history": []}, show.scenes(), {"chaser_draft": None}):
+            queue.put_nowait(json.dumps(frame))
+        show.clients.add(queue)
+        writer = asyncio.create_task(_write(ws, queue))
+        try:
+            while queue in show.clients:
+                try:
+                    msg = await ws.receive_json()
+                except ValueError:
+                    msg = {}
+                if not isinstance(msg, dict):
+                    msg = {}
+                ack = {"a": msg.get("a"), "request_id": msg.get("request_id")}
+                try:
+                    show.command(msg, selected, queue)
+                    sent = (msg["a"] not in OUTPUT_ACTIONS
+                            or show.flush(engine.render_universes(), time.monotonic(), force=True))
+                except (KeyError, ValueError, TypeError, OSError, OverflowError) as exc:
+                    ack.update(ok=False, outcome="failed", err=str(exc), code="action_failed")
+                    await queue.put(json.dumps(ack))
+                    continue
+                if sent:
+                    ack.update(ok=True, outcome="sent", command_evidence=["sent"])
+                else:
+                    ack.update(ok=False, outcome="failed", command_evidence=["failed"],
+                               err=show.output_error, code="action_failed")
+                await queue.put(json.dumps(ack))
+                # Local state changes survive a failed send and will be retried on the next tick.
+                if msg["a"] in EDITS:
+                    show.broadcast(show.config())
+                if msg["a"] in {"blackout", "blackout_clear"}:
+                    show.broadcast(show.status())
+        except WebSocketDisconnect:
+            pass
+        finally:
+            show.clients.discard(queue)
+            for sid, (owner, _) in list(show.flash_owners.items()):
+                if owner is queue:
+                    engine.scene_flash_stop(sid)
+                    show.flash_owners.pop(sid)
+            writer.cancel()
+            with suppress(asyncio.CancelledError, WebSocketDisconnect, RuntimeError):
+                await writer
+
+    @app.get("/api/settings")
+    async def settings():
+        return {"driver": "artnet", "settings": {"ma2": {"host": target_host}, "driver": "artnet"}}
+
+    @app.get("/api/artnet/status")
+    async def status():
+        return {**show.artnet(), "universes": {str(u): list(data) for u, data in engine.render_universes().items()}}
+
+    @app.post("/api/artnet/discover")
+    async def discover():
+        try:
+            show.nodes = await asyncio.to_thread(transport.discover_nodes)
+        except OSError as exc:
+            raise HTTPException(503, str(exc)) from exc
+        show.broadcast(show.status())
+        return await status()
+
+    root = Path(static_dir) if static_dir else Path(__file__).resolve().parents[1] / "static"
+    ui = root / "luma" if (root / "luma").is_dir() else root
+
+    @app.get("/")
+    @app.get("/luma/")
+    async def home():
+        if not (ui / "index.html").is_file():
+            raise HTTPException(404, "LUMA UI is not built")
+        return FileResponse(ui / "index.html", headers={"Cache-Control": "no-cache"})
+
+    app.mount("/luma", StaticFiles(directory=ui, check_dir=False))
+    return app
+
+
+def run_artnet_server(argv):
+    import uvicorn
+
+    parser = argparse.ArgumentParser(description="LUMA standalone Art-Net / sACN server")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--anzhee-show", type=Path)
+    source.add_argument("--plan", type=Path)
+    parser.add_argument("--artnet-host", "--artnet-target", default="127.0.0.1")
+    parser.add_argument("--artnet-protocol", choices=("artnet", "sacn", "both"), default="artnet")
+    parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--max-scenes", type=int, default=16)
+    parser.add_argument("--state", type=Path)
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args(argv)
+    if args.anzhee_show:
+        from .anzhee_import import parse_anzhee_show
+        plan = parse_anzhee_show(args.anzhee_show, max_scenes=args.max_scenes)
+    else:
+        plan = json.loads(args.plan.read_text(encoding="utf-8-sig"))
+    app = create_artnet_app(plan, target_host=args.artnet_host, protocol=args.artnet_protocol,
+                            dry_run=args.dry_run, state_path=args.state)
+    uvicorn.run(app, host=args.host, port=args.port)

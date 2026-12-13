@@ -40,6 +40,7 @@ export default function useHotkeys(options) {
           bridge
             .action({
               a: "scene_flash_stop",
+              flash_token: held.token,
               id: held.scene.id,
               mode: held.mode,
               scene_identity: held.scene.identity,
@@ -58,7 +59,9 @@ export default function useHotkeys(options) {
     };
     // Keep opening order for non-modal layers, even when their DOM order differs.
     let layers = [];
+    const reordering = () => document.querySelector('[data-scenes-reordering="true"]');
     function syncLayers() {
+      if (flashHeld.current.size && reordering()) releaseFlash();
       const visible = [...document.querySelectorAll(layerSelector)];
       const opened = visible.filter(layer => !layers.includes(layer));
       layers = [...layers.filter(layer => visible.includes(layer)), ...opened];
@@ -73,7 +76,7 @@ export default function useHotkeys(options) {
       subtree: true,
       childList: true,
       attributes: true,
-      attributeFilter: ["open", "data-shortcut-layer"],
+      attributeFilter: ["open", "data-shortcut-layer", "data-scenes-reordering"],
     });
     const unavailable = () => !latest.current.enabled || document.hidden || !document.hasFocus();
     const act = (a) => bridge.action(a).catch((e) => bridge.report(e));
@@ -128,7 +131,7 @@ export default function useHotkeys(options) {
         armed.current = result.armedAt;
         onArm(result.armedAt !== null);
         clearTimeout(armTimer.current);
-        if (result.send) act({ a: "blackout", release: true });
+        if (result.send) act({ a: "blackout", target: phase === "active" ? "restore" : "blackout", release: true });
         else
           armTimer.current = setTimeout(() => {
             armed.current = null;
@@ -140,6 +143,10 @@ export default function useHotkeys(options) {
           e.preventDefault();
           latest.current.onTapTempo();
         }
+        return;
+      }
+      if ((/^[1-9]$/.test(e.key) || /^Digit[1-9]$/.test(e.code)) && reordering()) {
+        e.preventDefault();
         return;
       }
       if (e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
@@ -154,14 +161,16 @@ export default function useHotkeys(options) {
               return;
             }
             const mode = scene.flash_mode || "temp";
+            const token = bridge.nextFlashToken();
             const ping = setInterval(() => {
               if (bridge.state.connected && !bridge.blockReason("scene_flash_ping")) {
-                bridge.action({ a: "scene_flash_ping", id: scene.id }).catch(() => {});
+                bridge.action({ a: "scene_flash_ping", id: scene.id, flash_token: token }).catch(() => {});
               }
             }, 1000);
-            flashHeld.current.set(e.code, { scene, mode, ping });
+            flashHeld.current.set(e.code, { scene, mode, ping, token });
             act({
               a: "scene_flash_start",
+              flash_token: token,
               id: scene.id,
               mode,
               scene_identity: scene.identity,
@@ -187,14 +196,16 @@ export default function useHotkeys(options) {
                 return;
               }
               const mode = scene.flash_mode || "temp";
+              const token = bridge.nextFlashToken();
               const ping = setInterval(() => {
                 if (bridge.state.connected && !bridge.blockReason("scene_flash_ping")) {
-                  bridge.action({ a: "scene_flash_ping", id: scene.id }).catch(() => {});
+                  bridge.action({ a: "scene_flash_ping", id: scene.id, flash_token: token }).catch(() => {});
                 }
               }, 1000);
-              flashHeld.current.set(e.code, { scene, mode, ping });
+              flashHeld.current.set(e.code, { scene, mode, ping, token });
               act({
                 a: "scene_flash_start",
+                flash_token: token,
                 id: scene.id,
                 mode,
                 scene_identity: scene.identity,

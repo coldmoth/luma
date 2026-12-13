@@ -1,18 +1,18 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Card } from "@astryxdesign/core/Card";
 import { useLanguage } from "./Language.jsx";
 import { errorMessage } from "./errors.mjs";
 import { Icon } from "./Icons.jsx";
-import { SnapshotButton, SceneCardSettings, SceneKindSwitcher } from "./Scenes.jsx";
+import { LiveSceneBar, FlashBlockStatus, SnapshotButton, SceneCardSettings, SceneKindSwitcher } from "./Scenes.jsx";
 import { useFlashHold } from "./ChaserBuilderModal.jsx";
 import { bridge, deskBankCount, sliceDeskBank, reorderSceneIds } from "./client.mjs";
 import { isLocalScene, sceneRunning } from "./model.mjs";
 
 function isCardControlTarget(target) {
   return Boolean(
-    target?.closest?.('button, a, input, select, textarea, [role="menu"], [role="dialog"], .desk-flash-button'),
+    target?.closest?.('button, a, input, select, textarea, [role="menu"], [role="dialog"], .desk-fader, .desk-fader-wrap, .desk-flash-button'),
   );
 }
 
@@ -29,18 +29,23 @@ function DeskFader({ scene, label, kind, isOn, value, blocked, goBlock, offBlock
   const lastSentAt = useRef(0);
   const lastSentVal = useRef(displayValue);
   const currentVal = useRef(displayValue);
-  const preTapRef = useRef({ time: 0, value: displayValue });
 
   useEffect(() => () => clearTimeout(settleTimer.current), []);
 
   useEffect(() => {
+    if (blocked) {
+      dragging.current = false;
+      activePointerId.current = null;
+      clearTimeout(settleTimer.current);
+      settleTimer.current = null;
+    }
     if (!dragging.current && !settleTimer.current) {
       setDraft(null);
       activeInGesture.current = isOn;
       currentVal.current = displayValue;
       lastSentVal.current = displayValue;
     }
-  }, [displayValue, isOn]);
+  }, [blocked, displayValue, isOn]);
 
   function holdDraftUntilSettled(ms = 1200) {
     clearTimeout(settleTimer.current);
@@ -65,6 +70,7 @@ function DeskFader({ scene, label, kind, isOn, value, blocked, goBlock, offBlock
   }
 
   function commitValue(v, { force = false } = {}) {
+    if (blocked) return;
     const seq = ++latestSeq.current;
     const now = Date.now();
     const shouldThrottle = !force && now - lastSentAt.current < 70;
@@ -131,13 +137,9 @@ function DeskFader({ scene, label, kind, isOn, value, blocked, goBlock, offBlock
     holdDraftUntilSettled();
   }
 
-  function toggleFull({ fromFader = false } = {}) {
-    if (blocked || isFlash) return;
-    const base =
-      fromFader && Date.now() - preTapRef.current.time <= 450
-        ? preTapRef.current.value
-        : (draft ?? displayValue);
-    const next = base > 0 ? 0 : 100;
+  function toggleFull() {
+    if (blocked || isFlash || dragging.current) return;
+    const next = (draft ?? displayValue) > 0 ? 0 : 100;
     currentVal.current = next;
     setDraft(next);
     commitValue(next, { force: true });
@@ -168,16 +170,12 @@ function DeskFader({ scene, label, kind, isOn, value, blocked, goBlock, offBlock
         aria-valuemax={100}
         aria-valuenow={v}
         aria-label={`${t("scenes.faderLabel")}: ${label}`}
-        title={errorMessage(blocked, t) || undefined}
+        title={blocked === true ? undefined : errorMessage(blocked, t) || undefined}
         onKeyDown={onKeyDown}
         onWheel={(e) => { if (blocked) return; e.preventDefault(); const next = Math.max(0, Math.min(100, currentVal.current + (e.deltaY < 0 ? 1 : -1) * (e.shiftKey ? 1 : 5))); currentVal.current = next; setDraft(next); commitValue(next, { force: true }); holdDraftUntilSettled(); }}
         onPointerDown={(e) => {
           if (blocked || activePointerId.current !== null || (e.button !== 0 && e.pointerType === "mouse")) return;
           e.preventDefault();
-          const now = Date.now();
-          if (now - preTapRef.current.time > 350) {
-            preTapRef.current = { time: now, value: draft ?? displayValue };
-          }
           clearTimeout(settleTimer.current);
           settleTimer.current = null;
           dragging.current = true;
@@ -214,6 +212,7 @@ function DeskFader({ scene, label, kind, isOn, value, blocked, goBlock, offBlock
 }
 
 function DeskChannel({
+  status,
   scene,
   num,
   label,
@@ -227,6 +226,7 @@ function DeskChannel({
   goBlock,
   offBlock,
   flashBlock,
+  flashReasonId,
   configRevision,
   startFlash,
   stopFlash,
@@ -238,11 +238,16 @@ function DeskChannel({
   const lastTouchToggleAtRef = useRef(0);
   const local = isLocalScene(scene);
   const localBlocked = on ? offBlock : goBlock;
+  useEffect(() => {
+    if (!reordering) return;
+    touchStartsRef.current.clear();
+    lastTapRef.current = null;
+  }, [reordering]);
   const canToggleCard = !reordering && (local ? !localBlocked : kind !== "flash" && !faderBlock);
 
-  function toggle(options) {
-    if (!local) return toggleRef.current?.(options);
+  function toggle() {
     if (!canToggleCard) return;
+    if (!local) return toggleRef.current?.();
     bridge.action({ a: on ? "scene_off" : "scene_go", id: scene.id,
       scene_identity: scene.identity, config_revision: configRevision }).catch((e) => bridge.report(e));
   }
@@ -250,7 +255,7 @@ function DeskChannel({
   function onDoubleClick(e) {
     if (!canToggleCard || isCardControlTarget(e.target)) return;
     if (Date.now() - lastTouchToggleAtRef.current < 450) return;
-    toggle({ fromFader: Boolean(e.target?.closest?.(".desk-fader")) });
+    toggle();
   }
 
   function onPointerDown(e) {
@@ -259,7 +264,6 @@ function DeskChannel({
       x: e.clientX,
       y: e.clientY,
       time: Date.now(),
-      fromFader: Boolean(e.target?.closest?.(".desk-fader")),
     });
   }
 
@@ -277,9 +281,9 @@ function DeskChannel({
     if (prev && now - prev.time <= 320 && Math.hypot(e.clientX - prev.x, e.clientY - prev.y) <= 28) {
       lastTapRef.current = null;
       lastTouchToggleAtRef.current = now;
-      toggle({ fromFader: prev.fromFader || start.fromFader });
+      toggle();
     } else {
-      lastTapRef.current = { x: e.clientX, y: e.clientY, time: now, fromFader: start.fromFader };
+      lastTapRef.current = { x: e.clientX, y: e.clientY, time: now };
     }
   }
 
@@ -319,7 +323,7 @@ function DeskChannel({
         <Badge variant="neutral" label={t("scenes.localBadge")} />
         <Button size="lg" variant="primary" label={t(on ? "scenes.localOff" : "scenes.localOn")}
           isDisabled={!canToggleCard} onClick={() => toggle()} />
-        <SnapshotButton scene={scene} />
+        <SnapshotButton scene={scene} disabled={reordering} />
       </div> : <>
       <DeskFader
         scene={scene}
@@ -327,7 +331,7 @@ function DeskChannel({
         kind={kind}
         isOn={on}
         value={faderValue}
-        blocked={faderBlock}
+        blocked={reordering || faderBlock}
         goBlock={goBlock}
         offBlock={offBlock}
         configRevision={configRevision}
@@ -339,17 +343,19 @@ function DeskChannel({
         <button
           type="button"
           className={`desk-flash-button is-primary ${flashing ? "active" : ""}`}
-          disabled={!!flashBlock}
+          disabled={reordering || !!flashBlock}
+          aria-describedby={flashReasonId}
           title={errorMessage(flashBlock, t) || "Flash"}
           onPointerDown={(e) => {
+            if (reordering || flashBlock) return;
             if (e.button !== 0 && e.pointerType === "mouse") return;
             e.preventDefault();
             e.currentTarget.setPointerCapture?.(e.pointerId);
-            startFlash(scene, flashMode);
+            startFlash(scene, flashMode, e.pointerId);
           }}
-          onPointerUp={() => stopFlash(scene.id)}
-          onPointerCancel={() => stopFlash(scene.id)}
-          onLostPointerCapture={() => stopFlash(scene.id)}
+          onPointerUp={(e) => stopFlash(scene.id, e.pointerId)}
+          onPointerCancel={(e) => stopFlash(scene.id, e.pointerId)}
+          onLostPointerCapture={(e) => stopFlash(scene.id, e.pointerId)}
         >
           {kind === "flash" ? "FLASH" : <><Icon name="zap" size={12} /> <span>FLASH</span></>}
         </button>
@@ -364,7 +370,7 @@ export default function ScenesDesk({ state, filter }) {
   const [bank, setBank] = useState(0);
   const [reordering, setReordering] = useState(false);
   const dragged = useRef(null);
-  const { startFlash, stopFlash, isFlashing } = useFlashHold(state);
+  const { startFlash, stopFlash, stopAll, isFlashing } = useFlashHold(state);
 
   const all = state.config?.scenes || [];
   const scenes = all.filter((s) => filter === "all" || (s.kind || "scene") === filter);
@@ -374,14 +380,21 @@ export default function ScenesDesk({ state, filter }) {
   const count = deskBankCount(scenes.length);
   const index = Math.min(bank, count - 1);
 
+  useEffect(() => {
+    if (reordering) stopAll();
+  }, [reordering, stopAll]);
   useEffect(() => setBank(0), [filter]);
   useEffect(() => setBank((b) => Math.min(b, count - 1)), [count]);
 
+  const bankScenes = sliceDeskBank(scenes, index);
   const active = all.filter((s) => sceneRunning(state, s.id) === true);
   const offBlock = bridge.blockReason("scene_off");
   const goBlock = bridge.blockReason("scene_go");
   const faderBlock = bridge.blockReason("scene_fader");
   const flashBlock = bridge.blockReason("scene_flash_start");
+
+  const statusId = useId();
+  const flashReasonId = !reordering && flashBlock && bankScenes.some((s) => s && !isLocalScene(s)) ? statusId : undefined;
 
   function stopOne(scene) {
     bridge
@@ -402,10 +415,11 @@ export default function ScenesDesk({ state, filter }) {
   }
 
   return (
-    <div className="scenes-desk" data-scenes-desk="">
+    <div className="scenes-desk" data-scenes-desk="" data-scenes-reordering={reordering}>
+      <LiveSceneBar state={state} />
       <div className="desk-banks">
         <div className="desk-banks-group">
-          <Button size="sm" variant="secondary" label={t(reordering ? "common.done" : "scenes.reorder")} isDisabled={!!reorderBlock || all.length < 2} onClick={() => setReordering(!reordering)} />
+          <Button size="sm" variant="secondary" label={t(reordering ? "common.done" : "scenes.reorder")} isDisabled={!reordering && (!!reorderBlock || all.length < 2)} onClick={() => setReordering(!reordering)} />
           {count > 1 ? (
             <>
               <Button size="sm" variant="secondary" label="‹" isDisabled={index === 0} onClick={() => setBank(index - 1)} />
@@ -437,8 +451,9 @@ export default function ScenesDesk({ state, filter }) {
         </div>
       </div>
 
+      {flashReasonId && <FlashBlockStatus id={flashReasonId} reason={flashBlock} />}
       <div className="desk-grid">
-        {sliceDeskBank(scenes, index).map((scene, i) => {
+        {bankScenes.map((scene, i) => {
           const num = String(index * 8 + i + 1).padStart(2, "0");
           if (!scene) {
             return (
@@ -459,6 +474,7 @@ export default function ScenesDesk({ state, filter }) {
 
           return (
             <DeskChannel
+              status={state.status}
               key={scene.id}
               scene={scene}
               num={num}
@@ -473,13 +489,14 @@ export default function ScenesDesk({ state, filter }) {
               goBlock={goBlock}
               offBlock={offBlock}
               flashBlock={flashBlock}
+              flashReasonId={flashReasonId}
               configRevision={state.config?.revision}
               startFlash={startFlash}
               stopFlash={stopFlash}
               t={t}
-              reordering={reordering && !reorderBlock}
-              canLeft={visibleIds.indexOf(scene.id) > 0}
-              canRight={visibleIds.indexOf(scene.id) < visibleIds.length - 1}
+              reordering={reordering}
+              canLeft={!reorderBlock && visibleIds.indexOf(scene.id) > 0}
+              canRight={!reorderBlock && visibleIds.indexOf(scene.id) < visibleIds.length - 1}
               move={(delta) => moveScene(scene.id, delta)}
               onDragStart={(e) => { dragged.current = scene.id; e.dataTransfer.effectAllowed = "move"; }}
               onDrop={(e) => { e.preventDefault(); const from = visibleIds.indexOf(dragged.current); const to = visibleIds.indexOf(scene.id); if (from >= 0 && to >= 0) moveScene(dragged.current, to - from); dragged.current = null; }}

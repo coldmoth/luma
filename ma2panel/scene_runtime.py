@@ -238,6 +238,7 @@ class GrandMasterBlackout:
     """
     def __init__(self, journal, save):
         self.journal, self.save = journal, save
+        self.busy = False
         self.state = {'phase': 'unknown', 'reason': 'осталась запись затемнения; проверьте Grand Master на MA2'} if journal.exists() else {'phase': 'idle'}
         self.context = None
         self.previous = None
@@ -258,7 +259,26 @@ class GrandMasterBlackout:
             raise ActionError('Grand Master не прочитан в процентах: затемнение/восстановление отменено; проверьте MA2')
         return float(match[1])
 
-    async def toggle(self, send, context):
+    def check_target(self, target):
+        if target not in ("blackout", "restore"):
+            raise ActionError("target: нужен blackout или restore")
+        if target == "blackout" and self.state["phase"] == "active":
+            raise ActionError("затемнение уже включено")
+        if target == "restore" and self.state["phase"] == "idle":
+            raise ActionError("затемнение уже снято")
+
+    async def toggle(self, send, context, target=None):
+        if target is not None:
+            self.check_target(target)
+        if self.busy:
+            raise ActionError("уже выполняется операция затемнения")
+        self.busy = True
+        try:
+            await self._toggle(send, context)
+        finally:
+            self.busy = False
+
+    async def _toggle(self, send, context):
         if self.state['phase'] == 'unknown':
             raise ActionError(self.state.get('reason', 'исход затемнения неизвестен; проверьте MA2'))
         restoring = self.state['phase'] == 'active'

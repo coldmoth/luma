@@ -67,6 +67,7 @@ export class BridgeClient {
     this.pending = new Map();
     this.observations = new Map();
     this.serial = 0;
+    this.flashSerial = 0;
     this.context = 0;
     this.selectionSerial = 0;
     this.needsSelectionSync = false;
@@ -320,6 +321,7 @@ export class BridgeClient {
     for (const key of ["values_meta", "running_meta"])
       if (patch[key])
         for (const [id, meta] of Object.entries(patch[key])) {
+          if (key === "values_meta" && (id === "live_at" || id === "live_age")) continue;
           const old = this.receipts[key].get(id);
           if (!old || old.updated_at !== meta.updated_at)
             this.receipts[key].set(id, {
@@ -373,16 +375,32 @@ export class BridgeClient {
       }
     }
     if (patch.live && merged.values_meta?.live?.source === "ma2") {
-      const liveMeta = merged.values_meta.live;
+      const { live: sharedMeta, live_at: liveAt, live_age: liveAge } = merged.values_meta;
+      const receiptAt = this.receipts.values_meta.get("live")?.at ?? Date.now();
       const liveTtlMs = Math.max(6000, Math.round((merged.status?.dmx_ttl || 6) * 1000));
       const cycleMs = Math.round((merged.status?.dmx_cycle_seconds || 0) * 1000);
-      for (const [id,attrs] of Object.entries(patch.live))
+      for (const [id,attrs] of Object.entries(patch.live)) {
+        // Only old servers omit live_at. A missing fixture in a new map has no evidence.
+        const liveMeta = liveAt == null ? sharedMeta : { ...sharedMeta, updated_at: liveAt[id] };
+        // Server timestamps order samples. Only elapsed time crosses the clock boundary.
+        const stamp = liveMeta.updated_at;
+        const shared = sharedMeta.updated_at;
+        const sameScale = Number.isFinite(stamp) && Number.isFinite(shared) && (stamp >= 1e9) === (shared >= 1e9);
+        const age = liveAge == null ? (sameScale ? shared - stamp : 0) : liveAge[id];
+        const at = receiptAt - Math.max(0, age * 1000);
+        const fresh = online && liveMeta.freshness === "fresh" && Number.isFinite(liveMeta.updated_at)
+          && Date.now() - at <= liveTtlMs;
         for (const [key,value] of Object.entries(attrs)) {
-          if (key === "dim" && !(liveMeta.updated_at > this.dimReadbackFloor)) continue;
+          const observation = `live:${id}:${key}`;
           const cur = patch.history[id]?.[key];
+          if (!fresh && cur?.quality === "confirmed") cur.quality = "last";
+          if (!Number.isFinite(liveMeta.updated_at) ||
+              liveMeta.updated_at <= (this.observations.get(observation)?.updated_at ?? -Infinity)) continue;
+          // A sample seen during the ACK/grace interval cannot become evidence on replay.
+          this.observations.set(observation, { updated_at: liveMeta.updated_at });
+          if (key === "dim" && !(liveMeta.updated_at > this.dimReadbackFloor)) continue;
           if (cur?.quality === "pending") {
-            const at = this.receipts.values_meta.get("live")?.at ?? 0;
-            if (!online || liveMeta.freshness !== "fresh" || Date.now() - at > liveTtlMs) continue;
+            if (!fresh) continue;
             // Ignore readback captured before our in-flight command was ACKed.
             if (cur.requestId && this.pending.has(cur.requestId)) continue;
             if (Number.isFinite(cur.ackReadbackAt) && !(liveMeta.updated_at > cur.ackReadbackAt)) continue;
@@ -399,10 +417,9 @@ export class BridgeClient {
               if (!matches) continue;
             }
           }
-          if (!this.newObservation(`live:${id}:${key}`, liveMeta, value)) continue;
-          const at=this.receipts.values_meta.get("live")?.at ?? 0;
-          patch.history[id] = {...patch.history[id], [key]: {value, quality:online && liveMeta.freshness === "fresh" && Date.now()-at<=liveTtlMs ? "confirmed" : "last",confirmedAt:at}};
+          patch.history[id] = {...patch.history[id], [key]: {value, quality:fresh ? "confirmed" : "last",confirmedAt:at}};
         }
+      }
     }
     const masterMeta = merged.values_meta?.master;
     if (typeof patch.master === "number" && this.newObservation("master",masterMeta,patch.master)) patch.masterEvidence = {value:patch.master, quality:online && masterMeta?.freshness === "fresh" ? (masterMeta.source === "ma2" ? "confirmed" : "pending") : "last"};
@@ -453,6 +470,9 @@ export class BridgeClient {
       }
     }
   }
+  nextFlashToken() {
+    return `${this.prefix}:flash:${++this.flashSerial}`;
+  }
   action(action) {
     const blocked = this.blockReason(action.a);
     if (blocked) return Promise.reject(new BridgeError(blocked));
@@ -462,6 +482,8 @@ export class BridgeClient {
       config_revision: action.config_revision ?? this.state.config?.revision,
       blackout_epoch: this.state.status.blackout_epoch,
     };
+    if (action.a === "blackout" && action.target === undefined)
+      request.target = this.state.status?.blackout?.phase === "active" ? "restore" : "blackout";
     const categories = this.state.status.readiness?.actions;
     const planBound = !["show_open_plan", "show_bind", "show_new"].includes(action.a) &&
       (Object.hasOwn(categories?.light || {}, action.a) ||
@@ -600,9 +622,10 @@ export class BridgeClient {
       let changed = false;
       const next = { ...this.state[key] };
       for (const [id, meta] of Object.entries(next)) {
+        if (key === "values_meta" && (id === "live_at" || id === "live_age")) continue;
         const ttlMs = key === "values_meta" && id === "live" ? liveTtlMs : 6000;
         if (
-          meta.freshness === "fresh" &&
+          meta?.freshness === "fresh" &&
           now - (this.receipts[key].get(id)?.at ?? now) > ttlMs
         ) {
           next[id] = { ...meta, freshness: "stale" };

@@ -23,9 +23,9 @@ export function useFlashHold(state) {
   }, []);
 
   const stopFlash = useCallback(
-    (sceneId) => {
+    (sceneId, pointerId = null) => {
       const entry = heldRef.current.get(sceneId);
-      if (!entry) return;
+      if (!entry || entry.pointerId !== pointerId) return;
       clearInterval(entry.pingTimer);
       heldRef.current.delete(sceneId);
       syncLocal();
@@ -33,6 +33,7 @@ export function useFlashHold(state) {
         bridge
           .action({
             a: "scene_flash_stop",
+            flash_token: entry.token,
             id: entry.scene.id,
             mode: entry.mode,
             scene_identity: entry.scene.identity,
@@ -45,13 +46,13 @@ export function useFlashHold(state) {
   );
 
   const stopAll = useCallback(() => {
-    for (const id of [...heldRef.current.keys()]) {
-      stopFlash(id);
+    for (const [id, entry] of heldRef.current) {
+      stopFlash(id, entry.pointerId);
     }
   }, [stopFlash]);
 
   const startFlash = useCallback(
-    (scene, modeOverride = null) => {
+    (scene, modeOverride = null, pointerId = null) => {
       if (!scene || heldRef.current.has(scene.id)) return;
       const reason = bridge.blockReason("scene_flash_start");
       if (reason) {
@@ -59,15 +60,17 @@ export function useFlashHold(state) {
         return;
       }
       const mode = modeOverride || scene.flash_mode || "temp";
+      const token = bridge.nextFlashToken();
       const pingTimer = setInterval(() => {
         if (!bridge.state.connected || bridge.blockReason("scene_flash_ping")) return;
-        bridge.action({ a: "scene_flash_ping", id: scene.id }).catch(() => {});
+        bridge.action({ a: "scene_flash_ping", id: scene.id, flash_token: token }).catch(() => {});
       }, 1000);
-      heldRef.current.set(scene.id, { scene, mode, pingTimer });
+      heldRef.current.set(scene.id, { scene, mode, pingTimer, token, pointerId });
       syncLocal();
       bridge
         .action({
           a: "scene_flash_start",
+          flash_token: token,
           id: scene.id,
           mode,
           scene_identity: scene.identity,
@@ -75,7 +78,7 @@ export function useFlashHold(state) {
         })
         .catch((e) => {
           clearInterval(pingTimer);
-          heldRef.current.delete(scene.id);
+          if (heldRef.current.get(scene.id)?.token === token) heldRef.current.delete(scene.id);
           syncLocal();
           bridge.report(e);
         });
@@ -88,7 +91,11 @@ export function useFlashHold(state) {
     const onVis = () => {
       if (document.hidden) stopAll();
     };
-    const onUp = () => stopAll();
+    const onUp = (e) => {
+      for (const [id, entry] of heldRef.current) {
+        if (entry.pointerId === e.pointerId) stopFlash(id, e.pointerId);
+      }
+    };
     window.addEventListener("blur", onBlur);
     document.addEventListener("visibilitychange", onVis);
     window.addEventListener("pointerup", onUp);
@@ -100,7 +107,7 @@ export function useFlashHold(state) {
       window.removeEventListener("pointercancel", onUp);
       stopAll();
     };
-  }, [stopAll]);
+  }, [stopAll, stopFlash]);
 
   useEffect(() => {
     stopAll();

@@ -1803,12 +1803,19 @@ export default function Settings({
                 {["dim", "color", "pos", "zoom", "focus", "strobe"].map(key => (
                   <div className="settings-row" key={key}>
                     <b>{t(`tool.${key}`)}</b>
-                    <Switch
-                      value={tools[key] !== false}
-                      label={t(`tool.${key}`)}
-                      isLabelHidden
-                      onChange={(v) => setTools({ ...tools, [key]: v })}
-                    />
+                    {key === "dim" ? (
+                      <>
+                        <Badge variant="neutral" label={t("settings.alwaysOn")} />
+                        <Switch value={true} isDisabled label={t("tool.dim")} isLabelHidden />
+                      </>
+                    ) : (
+                      <Switch
+                        value={tools[key] !== false}
+                        label={t(`tool.${key}`)}
+                        isLabelHidden
+                        onChange={(v) => setTools({ ...tools, [key]: v })}
+                      />
+                    )}
                   </div>
                 ))}
               </div>

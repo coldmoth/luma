@@ -779,7 +779,7 @@ export default function App() {
             className={`blackout ${blackoutActive ? "active" : ""} ${armed ? "armed" : ""}`}
             disabled={!!blackoutBlock}
             title={errorMessage(blackoutBlock, t)}
-            onClick={() => action({ a: "blackout", release: true })}
+            onClick={() => action({ a: "blackout", target: blackoutActive ? "restore" : "blackout", release: true })}
           >
             <Icon name="power" size={16} />
             <span>

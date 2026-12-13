@@ -297,12 +297,13 @@ export function SceneKindSwitcher({ scene }) {
   </span>;
 }
 
-export function SnapshotButton({ scene }) {
+export function SnapshotButton({ scene, disabled = false }) {
   const { t } = useLanguage();
   const [saved, setSaved] = useState(false);
   const timer = useRef(null);
   useEffect(() => () => clearTimeout(timer.current), []);
   async function update() {
+    if (disabled) return;
     try {
       await bridge.action({ a: "scene_local_update", id: scene.id });
       setSaved(true);
@@ -313,7 +314,16 @@ export function SnapshotButton({ scene }) {
     }
   }
   return <Button size="sm" label={t(saved ? "scenes.snapshotSaved" : "scenes.snapshotUpdate")}
-    isDisabled={!!bridge.blockReason("scene_local_update")} onClick={update} />;
+    isDisabled={disabled || !!bridge.blockReason("scene_local_update")} onClick={update} />;
+}
+
+export function FlashBlockStatus({ id, reason }) {
+  const { t } = useLanguage();
+  return (
+    <div id={id} role="status" className="flash-block-status">
+      {t("scenes.flashBlocked", { reason: errorMessage(reason, t) })}
+    </div>
+  );
 }
 
 export function SceneCards({ state, slots, full = false, filter = "all", deleteMode = false, selectedDeleteIds = null, onToggleDeleteSelect = null, onQuickDelete = null }) {
@@ -363,6 +373,8 @@ export function SceneCards({ state, slots, full = false, filter = "all", deleteM
     filter === "all"
       ? allScenes
       : allScenes.filter((sc) => (sc.kind || "scene") === filter);
+  const statusId = useId();
+  const flashReasonId = flashBlock && scenes.some((scene) => !isLocalScene(scene)) ? statusId : undefined;
   if (!allScenes.length)
     return (
       <Empty title={t("scenes.empty")}>
@@ -371,6 +383,7 @@ export function SceneCards({ state, slots, full = false, filter = "all", deleteM
     );
   return (
     <div className={`scene-grid ${full ? "full" : ""}`}>
+      {flashReasonId && <FlashBlockStatus id={flashReasonId} reason={flashBlock} />}
       {scenes.map((scene) => {
         const i = allScenes.indexOf(scene);
         const kind = scene.kind || "scene";
@@ -405,6 +418,7 @@ export function SceneCards({ state, slots, full = false, filter = "all", deleteM
                 type="button"
                 className="scene-launch scene-flash-pad"
                 disabled={!!flashBlock}
+                aria-describedby={flashReasonId}
                 aria-pressed={flashing}
                 aria-label={`${label} · ${t("scenes.flashHold")}`}
                 title={
@@ -418,11 +432,11 @@ export function SceneCards({ state, slots, full = false, filter = "all", deleteM
                   if (e.button !== 0 && e.pointerType === "mouse") return;
                   e.preventDefault();
                   e.currentTarget.setPointerCapture?.(e.pointerId);
-                  startFlash(scene, flashMode);
+                  startFlash(scene, flashMode, e.pointerId);
                 }}
-                onPointerUp={() => stopFlash(scene.id)}
-                onPointerCancel={() => stopFlash(scene.id)}
-                onLostPointerCapture={() => stopFlash(scene.id)}
+                onPointerUp={(e) => stopFlash(scene.id, e.pointerId)}
+                onPointerCancel={(e) => stopFlash(scene.id, e.pointerId)}
+                onLostPointerCapture={(e) => stopFlash(scene.id, e.pointerId)}
                 onKeyDown={(e) => {
                   if ((e.key === " " || e.key === "Enter") && !e.repeat) {
                     e.preventDefault();
@@ -564,6 +578,7 @@ export function SceneCards({ state, slots, full = false, filter = "all", deleteM
                   className={`scene-flash-bolt ${flashing ? "active" : ""}`}
                   data-scene-flash={scene.id}
                   disabled={!!flashBlock}
+                  aria-describedby={flashReasonId}
                   aria-pressed={flashing}
                   title={
                     errorMessage(flashBlock, t) ??
@@ -581,17 +596,17 @@ export function SceneCards({ state, slots, full = false, filter = "all", deleteM
                     e.preventDefault();
                     e.stopPropagation();
                     e.currentTarget.setPointerCapture?.(e.pointerId);
-                    startFlash(scene, flashMode);
+                    startFlash(scene, flashMode, e.pointerId);
                   }}
                   onPointerUp={(e) => {
                     e.stopPropagation();
-                    stopFlash(scene.id);
+                    stopFlash(scene.id, e.pointerId);
                   }}
                   onPointerCancel={(e) => {
                     e.stopPropagation();
-                    stopFlash(scene.id);
+                    stopFlash(scene.id, e.pointerId);
                   }}
-                  onLostPointerCapture={() => stopFlash(scene.id)}
+                  onLostPointerCapture={(e) => stopFlash(scene.id, e.pointerId)}
                   onClick={(e) => e.stopPropagation()}
                 >
                   <Icon name="zap" size={12} />
@@ -639,6 +654,8 @@ export function HallScenesPanel({
   const flashBlock = bridge.blockReason("scene_flash_start");
   const scenes = state.config?.scenes || [];
 
+  const statusId = useId();
+  const flashReasonId = flashBlock && scenes.some((scene) => !isLocalScene(scene)) ? statusId : undefined;
   const liveScenes = scenes.filter(
     (scene) => sceneRunning(state, scene.id) === true || stopping.has(scene.id),
   );
@@ -697,11 +714,13 @@ export function HallScenesPanel({
           </span>
           {!compact && <Badge variant="neutral" label={String(scenes.length)} />}
           {compact && displayLive.length > 0 && (
-            <span className="hall-scenes-live-pill" role="status">
-              <i className="live-pulse" aria-hidden="true" />
-              <span>
-                {displayLive[0].label || t("scenes.unnamed", { index: scenes.indexOf(displayLive[0]) + 1 })}
-              </span>
+            <span className="hall-scenes-live-list" role="status">
+              {displayLive.map((scene) => (
+                <span className="hall-scenes-live-pill" key={scene.id}>
+                  <i className="live-pulse" aria-hidden="true" />
+                  <span>{scene.label || t("scenes.unnamed", { index: scenes.indexOf(scene) + 1 })}</span>
+                </span>
+              ))}
             </span>
           )}
         </div>
@@ -722,6 +741,7 @@ export function HallScenesPanel({
         )}
       </div>
 
+      {flashReasonId && <FlashBlockStatus id={flashReasonId} reason={flashBlock} />}
       {!scenes.length ? (
         <div className="hall-scenes-empty">
           <strong>{t("scenes.empty")}</strong>
@@ -748,7 +768,7 @@ export function HallScenesPanel({
             const slot = slots.indexOf(scene.id) + 1;
             const label = scene.label || t("scenes.unnamed", { index: i + 1 });
 
-            if (kind === "flash") {
+            if (kind === "flash" && !isLocalScene(scene)) {
               return (
                 <button
                   key={scene.id}
@@ -758,6 +778,7 @@ export function HallScenesPanel({
                   className={`hall-scene-tile is-flash ${flashing ? "active is-flashing" : ""}`}
                   style={{ "--scene-a": palette[0], "--scene-b": palette[1], ...(scene.color ? { "--scene-accent": scene.color } : {}) }}
                   disabled={Boolean(flashBlock)}
+                  aria-describedby={flashReasonId}
                   aria-pressed={flashing}
                   aria-label={`${label} · ${t("scenes.flashHold")}`}
                   title={
@@ -771,11 +792,11 @@ export function HallScenesPanel({
                     if (e.button !== 0 && e.pointerType === "mouse") return;
                     e.preventDefault();
                     e.currentTarget.setPointerCapture?.(e.pointerId);
-                    startFlash(scene, flashMode);
+                    startFlash(scene, flashMode, e.pointerId);
                   }}
-                  onPointerUp={() => stopFlash(scene.id)}
-                  onPointerCancel={() => stopFlash(scene.id)}
-                  onLostPointerCapture={() => stopFlash(scene.id)}
+                  onPointerUp={(e) => stopFlash(scene.id, e.pointerId)}
+                  onPointerCancel={(e) => stopFlash(scene.id, e.pointerId)}
+                  onLostPointerCapture={(e) => stopFlash(scene.id, e.pointerId)}
                   onKeyDown={(e) => {
                     if ((e.key === " " || e.key === "Enter") && !e.repeat) {
                       e.preventDefault();
@@ -875,11 +896,12 @@ export function HallScenesPanel({
                     )}
                   </div>
                 </button>
-                <button
+                {!isLocalScene(scene) && <button
                   type="button"
                   className={`hall-scene-flash-btn ${flashing ? "active" : ""}`}
                   data-hall-flash={scene.id}
                   disabled={Boolean(flashBlock)}
+                  aria-describedby={flashReasonId}
                   aria-pressed={flashing}
                   title={
                     errorMessage(flashBlock, t) ??
@@ -897,21 +919,21 @@ export function HallScenesPanel({
                     e.preventDefault();
                     e.stopPropagation();
                     e.currentTarget.setPointerCapture?.(e.pointerId);
-                    startFlash(scene, flashMode);
+                    startFlash(scene, flashMode, e.pointerId);
                   }}
                   onPointerUp={(e) => {
                     e.stopPropagation();
-                    stopFlash(scene.id);
+                    stopFlash(scene.id, e.pointerId);
                   }}
                   onPointerCancel={(e) => {
                     e.stopPropagation();
-                    stopFlash(scene.id);
+                    stopFlash(scene.id, e.pointerId);
                   }}
-                  onLostPointerCapture={() => stopFlash(scene.id)}
+                  onLostPointerCapture={(e) => stopFlash(scene.id, e.pointerId)}
                   onClick={(e) => e.stopPropagation()}
                 >
                   <Icon name="zap" size={14} />
-                </button>
+                </button>}
               </div>
             );
           })}

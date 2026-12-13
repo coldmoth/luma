@@ -381,28 +381,26 @@ export function TactileCapsule({
         </div>
       </div>
 
-      {tools.dim !== false && (
-        <section
-          className="dimmer-control capsule-dimmer"
-          aria-label={t("tool.dim")}
-          title={errorMessage(bridge.blockReason("dim"), t)}
-        >
-          {dim.count !== dim.total && (
-            <p className="capability-note compact">
-              {t("inspector.dimUnavailable", { count: dim.count, total: dim.total })}
-            </p>
-          )}
-          <FatDimmerFader
-            label={t("tool.dim")}
-            value={dim.sliderValue}
-            evidence={dim.evidence}
-            accentColor={primaryColor}
-            disabled={dim.disabled}
-            keyboardBasis={dim.keyboardBasis}
-            onCommit={(value, basis) => dim.apply(Math.round(value), basis)}
-          />
-        </section>
-      )}
+      <section
+        className="dimmer-control capsule-dimmer"
+        aria-label={t("tool.dim")}
+        title={errorMessage(bridge.blockReason("dim"), t)}
+      >
+        {dim.count !== dim.total && (
+          <p className="capability-note compact">
+            {t("inspector.dimUnavailable", { count: dim.count, total: dim.total })}
+          </p>
+        )}
+        <FatDimmerFader
+          label={t("tool.dim")}
+          value={dim.sliderValue}
+          evidence={dim.evidence}
+          accentColor={primaryColor}
+          disabled={dim.disabled}
+          keyboardBasis={dim.keyboardBasis}
+          onCommit={(value, basis) => dim.apply(Math.round(value), basis)}
+        />
+      </section>
 
       <div className="capsule-bottom-row">
         {tools.color !== false && common("color") ? (
@@ -422,26 +420,24 @@ export function TactileCapsule({
         ) : (
           <span className="capsule-color-muted">{t("inspector.colorUnavailable")}</span>
         )}
-        {tools.dim !== false && (
-          <div className="capsule-quick-dim">
-            <button
-              type="button"
-              className={`capsule-dim-btn ${dim.shownDim === 0 ? "active" : ""}`}
-              disabled={dim.disabled}
-              onClick={() => dim.apply(0)}
-            >
-              0%
-            </button>
-            <button
-              type="button"
-              className={`capsule-dim-btn ${dim.shownDim === 100 ? "active" : ""}`}
-              disabled={dim.disabled}
-              onClick={() => dim.apply(100)}
-            >
-              100%
-            </button>
-          </div>
-        )}
+        <div className="capsule-quick-dim">
+          <button
+            type="button"
+            className={`capsule-dim-btn ${dim.shownDim === 0 ? "active" : ""}`}
+            disabled={dim.disabled}
+            onClick={() => dim.apply(0)}
+          >
+            0%
+          </button>
+          <button
+            type="button"
+            className={`capsule-dim-btn ${dim.shownDim === 100 ? "active" : ""}`}
+            disabled={dim.disabled}
+            onClick={() => dim.apply(100)}
+          >
+            100%
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -832,16 +828,14 @@ export default function Inspector({
         </p>
       )}
       <div className="inspect-controls">
-        {tools.dim !== false && (
-          <DimmerControl
-            key={bridge.selectionSerial}
-            selectionSerial={bridge.selectionSerial}
-            state={state}
-            values={values}
-            send={send}
-            accentColor={hex || "#b49cfa"}
-          />
-        )}
+        <DimmerControl
+          key={bridge.selectionSerial}
+          selectionSerial={bridge.selectionSerial}
+          state={state}
+          values={values}
+          send={send}
+          accentColor={hex || "#b49cfa"}
+        />
         {tools.color !== false &&
           (common("color") ? (
             <ColorControl

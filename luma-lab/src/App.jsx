@@ -83,6 +83,7 @@ export default function App() {
   const calibratingHead = useRef(null);
   const [calibratingMarkerId, setCalibratingMarkerId] = useState(null);
   const [chaserStudioOpen, setChaserStudioOpen] = useState(false);
+  const [editingEffectScene, setEditingEffectScene] = useState(null);
   const [chaserOverlay, setChaserOverlay] = useState(null);
   const [followActive, setFollowActive] = useState(false);
   const [followTarget, setFollowTarget] = useState(null);
@@ -185,6 +186,7 @@ export default function App() {
     setEditorPlan(null);
     setCalibratingMarkerId(null);
     setChaserStudioOpen(false);
+    setEditingEffectScene(null);
     setChaserOverlay(null);
     setFollowActive(false);
     setFollowTarget(null);
@@ -755,9 +757,34 @@ export default function App() {
               />
             )}
           </span>
+          {isArtNetDriver(state.status) && (
+            <button
+              type="button"
+              className={`artnet-topbar-pill ${state.status?.artnet?.dry_run ? "is-offline" : "is-live"}`}
+              data-artnet-mode-pill=""
+              onClick={() => {
+                setSettingsTab("system");
+                setPage("settings");
+              }}
+              title={t("artnet.outputModeHint")}
+            >
+              <span className="artnet-pill-dot" aria-hidden="true" />
+              <span>
+                {state.status?.artnet?.dry_run ? t("artnet.badgeOffline") : t("artnet.badgeLive")}
+              </span>
+              {state.status?.artnet?.merge_in?.enabled && (
+                <span className="artnet-pill-merge">
+                  · {state.status.artnet.merge_in.active ? t("artnet.mergeShortOn") : t("artnet.mergeShortWait")}
+                </span>
+              )}
+            </button>
+          )}
           <BpmControl
             bpm={state.bpm}
             speedMaster={state.speedMaster || "3.1"}
+            speedFactor={isArtNetDriver(state.status) ? (state.speedMasterFactor ?? 1) : null}
+            onSetSpeedFactor={isArtNetDriver(state.status) ? (v) => action({ a: "speed_master_set", v }) : null}
+            onSyncPhase={isArtNetDriver(state.status) ? () => action({ a: "effect_phase_reset" }) : null}
             disabled={!!bpmBlock || !!draft}
             blockReason={bpmBlock}
             tapFlash={tapFlash}
@@ -1062,10 +1089,12 @@ export default function App() {
               />
               {chaserStudioOpen && (
                 <ChaserStudio
-                  key={show}
+                  key={`${show}:${editingEffectScene?.id || "new"}`}
                   state={state}
+                  editScene={editingEffectScene}
                   onClose={() => {
                     setChaserStudioOpen(false);
+                    setEditingEffectScene(null);
                     setChaserOverlay(null);
                   }}
                   onOverlayChange={setChaserOverlay}
@@ -1097,6 +1126,12 @@ export default function App() {
               slots={slotIds}
               onRecord={() => setModal("recordScene")}
               onCreateChaser={() => {
+                setEditingEffectScene(null);
+                setPage("hall");
+                setChaserStudioOpen(true);
+              }}
+              onEditEffect={(scene) => {
+                setEditingEffectScene(scene);
                 setPage("hall");
                 setChaserStudioOpen(true);
               }}

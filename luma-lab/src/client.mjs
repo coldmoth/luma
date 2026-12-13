@@ -324,6 +324,8 @@ export class BridgeClient {
     if (message.faders && Object.getPrototypeOf(message.faders) === Object.prototype) patch.faders = { ...(patch.faders ?? this.state.faders), ...message.faders };
     if (typeof message.speed_master === "string" && message.speed_master)
       patch.speedMaster = message.speed_master;
+    if (typeof message.speed_master_factor === "number" && Number.isFinite(message.speed_master_factor))
+      patch.speedMasterFactor = message.speed_master_factor;
     if (Array.isArray(message.flashing))
       patch.flashing = message.flashing;
     for (const key of ["running", "running_meta"])

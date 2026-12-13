@@ -9,8 +9,10 @@ import time
 import uuid
 
 
+from .artnet_effects import evaluate_effect, validate_effect
+
 ARTNET = b"Art-Net\0"
-SCENE_KINDS = {"scene", "layer", "flash"}
+SCENE_KINDS = {"scene", "layer", "flash", "chaser"}
 DIMMERS = {"dimmer", "dimmer2"}
 RGB = ("red", "green", "blue")
 INTENSITIES = {*RGB, "white", "amber", "uv"}
@@ -57,14 +59,42 @@ def parse_artpoll_reply(data: bytes, addr: tuple[str, int]) -> dict | None:
 
 class ArtNetTransport:
     def __init__(self, target_host: str, port: int = 6454, protocol: str = "artnet",
-                 fps: float = 35.0, dry_run: bool = False, broadcast: bool = False):
+                 fps: float = 35.0, dry_run: bool = False, broadcast: bool = False,
+                 universe_offset: int = 0):
         if protocol not in {"artnet", "sacn", "both"} or not math.isfinite(fps) or fps <= 0:
             raise ValueError("Invalid output protocol or frame rate")
+        if type(universe_offset) is not int or not -16 <= universe_offset <= 32767:
+            raise ValueError("Invalid universe offset")
         self.target_host, self.port, self.protocol = target_host, port, protocol
         self.fps, self.dry_run, self.broadcast = fps, dry_run, broadcast
+        self.universe_offset = universe_offset
         self.cid = uuid.uuid4().bytes
         self._counter = 0
         self._socket = None
+
+    def configure(self, *, target_host: str | None = None, protocol: str | None = None,
+                  dry_run: bool | None = None, broadcast: bool | None = None,
+                  universe_offset: int | None = None):
+        next_host = self.target_host if target_host is None else str(target_host).strip()
+        if not next_host:
+            raise ValueError("Target host is required")
+        next_proto = self.protocol if protocol is None else protocol
+        if next_proto not in {"artnet", "sacn", "both"}:
+            raise ValueError("Invalid output protocol")
+        next_offset = self.universe_offset if universe_offset is None else universe_offset
+        if type(next_offset) is not int or not -16 <= next_offset <= 32767:
+            raise ValueError("Invalid universe offset")
+        next_dry = self.dry_run if dry_run is None else bool(dry_run)
+        next_bcast = next_host.endswith(".255") if broadcast is None else bool(broadcast)
+        changed_socket = (next_bcast != self.broadcast) or (next_dry and not self.dry_run)
+        self.target_host = next_host
+        self.protocol = next_proto
+        self.dry_run = next_dry
+        self.broadcast = next_bcast
+        self.universe_offset = next_offset
+        if changed_socket:
+            with suppress(OSError):
+                self.close()
 
     def send_frame(self, universes: dict[int, bytes]) -> bool:
         if self.dry_run or not universes:
@@ -88,20 +118,38 @@ class ArtNetTransport:
         self._counter += 1
         for universe, data in universes.items():
             if self.protocol != "sacn":
-                packet = build_artdmx_packet(universe - 1, data, sequence % 255 + 1)
-                self._socket.sendto(packet, (self.target_host, self.port))
+                art_u = universe - 1 + self.universe_offset
+                if 0 <= art_u <= 32767:
+                    packet = build_artdmx_packet(art_u, data, sequence % 255 + 1)
+                    self._socket.sendto(packet, (self.target_host, self.port))
             if self.protocol != "artnet":
-                packet = build_sacn_packet(universe, data, sequence % 256, self.cid)
-                self._socket.sendto(packet, (self.target_host, 5568))
+                sacn_u = universe + self.universe_offset
+                if 1 <= sacn_u <= 63999:
+                    packet = build_sacn_packet(sacn_u, data, sequence % 256, self.cid)
+                    self._socket.sendto(packet, (self.target_host, 5568))
 
-    def discover_nodes(self, timeout: float = 1.5) -> list[dict]:
-        if self.dry_run:
+    def discover_nodes(self, timeout: float = 1.5, *, force: bool = False) -> list[dict]:
+        if self.dry_run and not force:
             return []
         nodes = {}
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as poll:
             poll.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-            poll.bind(("", self.port))
-            poll.sendto(build_artpoll_packet(), (self.target_host, self.port))
+            with suppress(OSError):
+                poll.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            if hasattr(socket, "SO_REUSEPORT"):
+                with suppress(OSError):
+                    poll.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+            try:
+                poll.bind(("", self.port))
+            except OSError:
+                poll.bind(("", 0))
+            targets = [self.target_host]
+            if force and "255.255.255.255" not in targets:
+                targets.append("255.255.255.255")
+            pkt = build_artpoll_packet()
+            for host in targets:
+                with suppress(OSError):
+                    poll.sendto(pkt, (host, self.port))
             deadline = time.monotonic() + timeout
             while (remaining := deadline - time.monotonic()) > 0:
                 poll.settimeout(remaining)
@@ -168,6 +216,11 @@ class DMXEngine:
             for fid, pos in saved["positions"].items():
                 self.fixtures[int(fid)].update(pos)
         self.master, self.bpm = 100.0, 120.0
+        self.speed_master = 1.0
+        self.beat_phase = 0.0
+        self.elapsed_s = 0.0
+        self._last_tick_now = None
+        self._tap_times = []
         self.blackout, self.blackout_epoch = False, 1
         self.manual = {}
         self.scene_faders, self.scene_targets, self.scene_running = {}, {}, {}
@@ -178,6 +231,62 @@ class DMXEngine:
         self.scenes = {}
         for scene in self.plan["scenes"]:
             self._register(scene)
+
+    def load_plan(self, plan: dict, *, persist: bool = True):
+        """Hot-swap the active show plan (patch, 2D layout, groups, scenes, effects)."""
+        next_plan = json.loads(json.dumps(plan, allow_nan=False))
+        next_plan.setdefault("groups", [])
+        next_plan.setdefault("scenes", [])
+        next_plan.setdefault("scene_fade", 1.0)
+        next_fixtures = {int(f["id"]): f for f in next_plan["fixtures"]}
+        next_patch = {fid: _patch(f) for fid, f in next_fixtures.items()}
+        if len(next_patch) != len(next_plan["fixtures"]):
+            raise ValueError("Duplicate fixture ID")
+        # Validate all scenes before committing the swap.
+        seen_ids = set()
+        for scene in next_plan["scenes"]:
+            sid = str(scene["id"])
+            if sid in seen_ids:
+                raise ValueError("Duplicate scene ID")
+            seen_ids.add(sid)
+            if scene.get("effect") is not None:
+                validate_effect(scene["effect"], next_patch, None)
+            else:
+                for fid, data in scene["dmx_channels"].items():
+                    if len(data) != len(next_patch[int(fid)][2]) or any(type(v) is not int or not 0 <= v <= 255 for v in data):
+                        raise ValueError(f"Invalid DMX snapshot for fixture {fid}")
+        self.plan = next_plan
+        self.fixtures = next_fixtures
+        self.patch = next_patch
+        self.manual.clear()
+        self.scene_faders.clear()
+        self.scene_targets.clear()
+        self.scene_running.clear()
+        self.flashing.clear()
+        self._manual_order.clear()
+        self._scene_order.clear()
+        self._flash_order.clear()
+        self._ramps.clear()
+        self.scenes.clear()
+        self.beat_phase = 0.0
+        for scene in self.plan["scenes"]:
+            self._register(scene)
+        if persist:
+            self.save()
+
+    def export_show(self) -> dict:
+        """Return a self-contained portable LUMA show JSON (patch + 2D + groups + scenes + effects)."""
+        return {
+            "format": "luma.show.v1",
+            "show_name": self.show_name,
+            "hall": self.plan.get("hall", {"w": 18, "d": 24, "stage": "top", "stageDepth": 4}),
+            "plan": self.plan.get("plan", {}),
+            "dmx_map": self.plan.get("dmx_map", {}),
+            "scene_fade": self.plan["scene_fade"],
+            "fixtures": json.loads(json.dumps(self.plan["fixtures"])),
+            "groups": json.loads(json.dumps(self.plan["groups"])),
+            "scenes": json.loads(json.dumps(self.plan["scenes"])),
+        }
 
     @property
     def show_name(self):
@@ -205,16 +314,47 @@ class DMXEngine:
         sid = str(scene["id"])
         if sid in self.scenes:
             raise ValueError("Duplicate scene ID")
-        for fid, data in scene["dmx_channels"].items():
-            if len(data) != len(self.patch[int(fid)][2]) or any(type(v) is not int or not 0 <= v <= 255 for v in data):
-                raise ValueError(f"Invalid DMX snapshot for fixture {fid}")
+        if scene.get("effect") is not None:
+            scene["effect"] = validate_effect(scene["effect"], self.patch, None)
+            scene.setdefault("dmx_channels", {})
+            scene.setdefault("snapshot", {})
+        else:
+            for fid, data in scene["dmx_channels"].items():
+                if len(data) != len(self.patch[int(fid)][2]) or any(type(v) is not int or not 0 <= v <= 255 for v in data):
+                    raise ValueError(f"Invalid DMX snapshot for fixture {fid}")
         scene["id"] = sid
         scene.setdefault("label", sid)
-        scene.setdefault("kind", "scene")
+        scene.setdefault("kind", "chaser" if scene.get("effect") else "scene")
         scene.setdefault("identity", uuid.uuid4().hex)
         self.scenes[sid] = scene
         self.scene_targets[sid] = self.scene_faders[sid] = 0.0
         self.scene_running[sid] = False
+
+    def has_active_effects(self) -> bool:
+        for sid, scene in self.scenes.items():
+            if scene.get("effect") is not None and (sid in self.flashing or self.scene_faders.get(sid, 0) > 0):
+                return True
+        return False
+
+    def set_speed_master(self, value: float):
+        self.speed_master = number(value, 0.1, 4.0)
+
+    def reset_effect_phase(self):
+        self.beat_phase = 0.0
+
+    def tap_tempo(self, now=None) -> float:
+        now = time.monotonic() if now is None else now
+        if self._tap_times and now - self._tap_times[-1] > 2.5:
+            self._tap_times.clear()
+        self._tap_times.append(now)
+        if len(self._tap_times) > 6:
+            self._tap_times = self._tap_times[-6:]
+        if len(self._tap_times) >= 2:
+            intervals = [b - a for a, b in zip(self._tap_times, self._tap_times[1:]) if b - a > 0.15]
+            if intervals:
+                avg = sum(intervals) / len(intervals)
+                self.bpm = round(max(30.0, min(300.0, 60.0 / avg)), 1)
+        return self.bpm
 
     def delete_scene(self, sid):
         scene = self.scenes[sid]
@@ -235,9 +375,14 @@ class DMXEngine:
 
     def tick(self, now=None):
         now = time.monotonic() if now is None else now
+        if self._last_tick_now is not None:
+            dt = max(0.0, now - self._last_tick_now)
+            self.elapsed_s += dt
+            self.beat_phase += dt * (self.bpm / 60.0) * self.speed_master
+        self._last_tick_now = now
         for sid, expiry in list(self.flashing.items()):
             if now >= expiry:
-                self.scene_flash_stop(sid)
+                self.scene_flash_stop(sid, now=now)
         for key, (begin, duration, start, end) in list(self._ramps.items()):
             ident, attr = key
             t = min(1., max(0., (now - begin) / duration)) if duration else 1.
@@ -268,10 +413,18 @@ class DMXEngine:
 
     def scene_go(self, sid, fade=None, now=None):
         if fade is None:
-            fade = self.scenes[sid].get("fade_s")
+            effect = self.scenes[sid].get("effect")
+            if effect and effect.get("type") == "blinder":
+                fade = effect.get("attack_s", 0.05)
+            else:
+                fade = self.scenes[sid].get("fade_s")
         self._level(sid, 100, self.plan["scene_fade"] if fade is None else fade, now, True)
 
     def scene_off(self, sid, fade=None, now=None):
+        if fade is None:
+            effect = self.scenes[sid].get("effect")
+            if effect and effect.get("type") == "blinder":
+                fade = effect.get("release_s", 0.35)
         self._level(sid, 0, self.plan["scene_fade"] if fade is None else fade, now, False)
 
     def scene_fader(self, sid, level, now=None):
@@ -301,9 +454,19 @@ class DMXEngine:
         if self.flashing.get(sid, -1) > now:
             self.flashing[sid] = now + 3
 
-    def scene_flash_stop(self, sid):
-        self.flashing.pop(sid, None)
+    def scene_flash_stop(self, sid, now=None):
+        was_flashing = self.flashing.pop(sid, None) is not None
         self._flash_order.pop(sid, None)
+        if was_flashing and sid in self.scenes:
+            effect = self.scenes[sid].get("effect")
+            if effect and effect.get("type") == "blinder" and effect.get("release_s", 0) > 0 and self.scene_faders.get(sid, 0) == 0:
+                t = time.monotonic() if now is None else now
+                self._order += 1
+                self._scene_order[sid] = self._order
+                self.scene_faders[sid] = 100.0
+                self.scene_running[sid] = True
+                self.scene_targets[sid] = 0.0
+                self._ramp((sid, "scene"), 100.0, 0.0, float(effect["release_s"]), t)
 
     def set_manual(self, ids, attr, value, fade=0, now=None):
         now = time.monotonic() if now is None else now
@@ -341,22 +504,60 @@ class DMXEngine:
             level = 100 if sid in self.flashing else self.scene_faders[sid]
             if level > 0:
                 order = self._flash_order.get(sid, self._scene_order.get(sid, 0))
-                active.append((order, level / 100, scene["dmx_channels"]))
+                if scene.get("effect") is not None:
+                    layer_map = evaluate_effect(
+                        scene["effect"],
+                        beat_phase=self.beat_phase,
+                        elapsed_s=self.elapsed_s,
+                        patch=self.patch,
+                        scenes=self.scenes,
+                    )
+                    active.append((order, level / 100, layer_map, True))
+                else:
+                    active.append((order, level / 100, scene["dmx_channels"], False))
         active.sort(key=lambda item: item[0])
         master = (0 if self.blackout else self.master / 100) if output else 1
         for fid, (universe, start, roles, has_dim) in self.patch.items():
             manual = self.manual.get(fid, {})
             key = str(fid)
-            layers = [(order, scale, data[key]) for order, scale, data in active if key in data]
-            order, level, raw = layers[-1] if layers else (-1, 1, None)
+            fixture_layers = []
+            for order, scale, data, is_effect in active:
+                if key not in data:
+                    continue
+                if is_effect:
+                    entry = data[key]
+                    fixture_layers.append((order, scale, entry["channels"], entry.get("dim_override")))
+                else:
+                    fixture_layers.append((order, scale, data[key], None))
+
+            # Track active dim_override (e.g. software strobe cutting through active scenes).
+            last_dim_override = None
+            for order, scale, _, dim_ov in fixture_layers:
+                if dim_ov is not None:
+                    last_dim_override = (order, scale, dim_ov)
+
             for i, role in enumerate(roles):
                 if role in DIMMERS:
-                    htp = max((data[i] * scale for _, scale, data in layers), default=0)
-                    value = max(htp, manual.get("dim", 0) * 255 / 100) * master
+                    htp = 0.0
+                    for _, scale, ch, dim_ov in fixture_layers:
+                        if dim_ov is not None:
+                            htp = htp * (1.0 - scale) + (dim_ov * 255.0) * scale
+                        elif ch[i] is not None:
+                            htp = max(htp, ch[i] * scale)
+                    manual_dim = manual.get("dim", 0) * 255 / 100
+                    if last_dim_override is not None and self._manual_order.get((fid, "dim"), -1) < last_dim_override[0]:
+                        value = htp * master
+                    else:
+                        value = max(htp, manual_dim) * master
                 else:
-                    value = raw[i] if raw else 0
+                    # LTP among layers that explicitly touch channel i.
+                    ch_order, ch_scale, ch_val = -1, 1.0, 0
+                    for order, scale, ch, _ in fixture_layers:
+                        if ch[i] is not None:
+                            ch_order, ch_scale, ch_val = order, scale, ch[i]
+                    value = ch_val
                     attr = "rgb" if role in RGB else ATTRS.get(role)
-                    override = attr in manual and self._manual_order.get((fid, attr), self._order + 1) > order
+                    override = attr in manual and self._manual_order.get((fid, attr), self._order + 1) > ch_order
                     if override:
                         v = manual[attr]
                         if attr == "rgb":
@@ -366,13 +567,18 @@ class DMXEngine:
                         value = _byte(v)
                     if role in INTENSITIES:
                         if not has_dim:
-                            scale = 1 if override else level
-                            if "dim" in manual and self._manual_order.get((fid, "dim"), self._order + 1) > order:
+                            scale = 1 if override else ch_scale
+                            if "dim" in manual and self._manual_order.get((fid, "dim"), self._order + 1) > ch_order:
                                 scale = manual["dim"] / 100
-                            value *= scale * master
+                            value *= scale
+                            if last_dim_override is not None and self._manual_order.get((fid, "dim"), -1) < last_dim_override[0]:
+                                _, ov_scale, dim_ov = last_dim_override
+                                base_col = value if value > 0 else 255.0
+                                value = value * (1.0 - ov_scale) + (base_col * dim_ov) * ov_scale
+                            value *= master
                         elif output and self.blackout:
                             value = 0
-                frames[universe][start + i] = round(value)
+                frames[universe][start + i] = max(0, min(255, round(value)))
         return frames
 
     def render_universes(self, now=None) -> dict[int, bytearray]:
@@ -385,10 +591,15 @@ class DMXEngine:
         for fid, (universe, start, roles, has_dim) in self.patch.items():
             data = dict(zip(roles, frames[universe][start:start + len(roles)]))
             rgb = [_percent(data.get(k, 0)) for k in RGB]
-            dim = max((data.get(k, 0) for k in DIMMERS)) if has_dim else max(data.get(k, 0) for k in INTENSITIES)
-            values[str(fid)] = {"dim": _percent(dim), "rgb": rgb, "w": _percent(data.get("white", 0)),
-                                "focus": _percent(data.get("focus", 0)), "zoom": _percent(data.get("zoom", 0)),
-                                "strobe": _percent(data.get("strobe", data.get("shutter", 0)))}
+            dim = max((data.get(k, 0) for k in DIMMERS), default=0) if has_dim else max((data.get(k, 0) for k in INTENSITIES), default=0)
+            entry = {"dim": _percent(dim), "rgb": rgb, "w": _percent(data.get("white", 0)),
+                     "focus": _percent(data.get("focus", 0)), "zoom": _percent(data.get("zoom", 0)),
+                     "strobe": _percent(data.get("strobe", data.get("shutter", 0)))}
+            if "pan" in data:
+                entry["pan"] = round((data["pan"] / 255.0 - 0.5) * 540.0, 1)
+            if "tilt" in data:
+                entry["tilt"] = round((data["tilt"] / 255.0 - 0.5) * 270.0, 1)
+            values[str(fid)] = entry
         return values
 
     def build_live_values(self, frames=None) -> tuple[dict, dict]:
@@ -421,4 +632,104 @@ class DMXEngine:
             self.plan["scenes"].pop()
             raise
         self._register(scene)
+        return scene
+
+    def update_local_scene(self, sid: str) -> dict:
+        if sid not in self.scenes:
+            raise ValueError("Unknown scene")
+        scene = self.scenes[sid]
+        if scene.get("effect") is not None:
+            raise ValueError("Cannot capture snapshot onto an effect scene")
+        ids = [int(k) for k in scene.get("dmx_channels", {}) if int(k) in self.patch] or list(self.fixtures)
+        frames = self._render(False)
+        values = self._values(frames)
+        raw = {}
+        for fid in ids:
+            universe, start, roles, _ = self.patch[fid]
+            raw[str(fid)] = list(frames[universe][start:start + len(roles)])
+            values[str(fid)]["rgb"] = [_byte(v) for v in values[str(fid)]["rgb"]]
+        prev_dmx, prev_snap = scene["dmx_channels"], scene.get("snapshot", {})
+        scene["dmx_channels"] = raw
+        scene["snapshot"] = {k: values[k] for k in raw}
+        try:
+            self.save()
+        except Exception:
+            scene["dmx_channels"], scene["snapshot"] = prev_dmx, prev_snap
+            raise
+        return scene
+
+    def _chaser_meta(self, effect: dict) -> dict | None:
+        if effect["type"] == "step_chaser":
+            steps = effect.get("source_scene_ids") or effect.get("steps") or []
+            return {
+                "direction": effect["direction"],
+                "step_fade": effect["step_fade"],
+                "speed_mult": effect["speed_mult"],
+                "steps": len(steps),
+            }
+        return None
+
+    def create_effect_scene(self, label: str, effect: dict, kind: str = "chaser",
+                            fade_s: float | None = None) -> dict:
+        if kind not in SCENE_KINDS or not isinstance(label, str) or not label.strip():
+            raise ValueError("Invalid effect scene")
+        norm = validate_effect(effect, self.patch, self.scenes)
+        fade = self.plan["scene_fade"] if fade_s is None else number(fade_s, 0, 3600)
+        scene = {
+            "id": uuid.uuid4().hex,
+            "identity": uuid.uuid4().hex,
+            "label": label.strip(),
+            "kind": kind,
+            "storage": "local",
+            "exec": None,
+            "fade_s": fade,
+            "snapshot": {},
+            "dmx_channels": {},
+            "effect": norm,
+        }
+        chaser_meta = self._chaser_meta(norm)
+        if chaser_meta is not None:
+            scene["chaser"] = chaser_meta
+        self.plan["scenes"].append(scene)
+        try:
+            self.save()
+        except Exception:
+            self.plan["scenes"].pop()
+            raise
+        self._register(scene)
+        return scene
+
+    def update_effect_scene(self, sid: str, *, label: str | None = None,
+                            effect: dict | None = None, kind: str | None = None,
+                            fade_s: float | None = None) -> dict:
+        if sid not in self.scenes:
+            raise ValueError("Unknown scene")
+        scene = self.scenes[sid]
+        if scene.get("effect") is None and effect is None:
+            raise ValueError("Scene is not an effect")
+        snapshot_before = json.loads(json.dumps(scene))
+        if label is not None:
+            if not isinstance(label, str) or not label.strip():
+                raise ValueError("Missing label")
+            scene["label"] = label.strip()
+        if kind is not None:
+            if kind not in SCENE_KINDS:
+                raise ValueError("Invalid scene kind")
+            scene["kind"] = kind
+        if fade_s is not None:
+            scene["fade_s"] = number(fade_s, 0, 3600)
+        if effect is not None:
+            norm = validate_effect(effect, self.patch, self.scenes)
+            scene["effect"] = norm
+            chaser_meta = self._chaser_meta(norm)
+            if chaser_meta is not None:
+                scene["chaser"] = chaser_meta
+            else:
+                scene.pop("chaser", None)
+        try:
+            self.save()
+        except Exception:
+            scene.clear()
+            scene.update(snapshot_before)
+            raise
         return scene

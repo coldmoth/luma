@@ -7,6 +7,7 @@ import "@astryxdesign/theme-neutral/theme.css";
 import { lumaTheme } from "./theme/luma.js";
 import "./theme/luma.css";
 import "./styles.css";
+import "./artnet.css";
 import App from "./App.jsx";
 import { initializeLanguage, LanguageProvider, useLanguage } from "./Language.jsx";
 const designLab = !__LUMA_HALL_VERSION__ && location.pathname.replace(/\/$/, "") === "/design-lab";

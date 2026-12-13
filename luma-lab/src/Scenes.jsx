@@ -14,6 +14,7 @@ import { Icon } from "./Icons.jsx";
 import { bridge, isArtNetDriver, supportsLocalFlash, sceneLaunchAction, groupPlaybackScenes } from "./client.mjs";
 import { isLocalScene, sceneRunning, sceneRunningSource } from "./model.mjs";
 import { ChaserBuilderModal, useFlashHold } from "./ChaserBuilderModal.jsx";
+import { effectTypeLabel } from "./ArtNetEffectStudio.jsx";
 export { ChaserBuilderModal };
 const colors = [
   ["#f6b76c", "#ac5779"],
@@ -302,6 +303,7 @@ export function SnapshotButton({ scene, disabled = false }) {
   const [saved, setSaved] = useState(false);
   const timer = useRef(null);
   useEffect(() => () => clearTimeout(timer.current), []);
+  if (scene?.effect) return null;
   async function update() {
     if (disabled) return;
     try {
@@ -326,7 +328,7 @@ export function FlashBlockStatus({ id, reason }) {
   );
 }
 
-export function SceneCards({ state, slots, full = false, filter = "all", deleteMode = false, selectedDeleteIds = null, onToggleDeleteSelect = null, onQuickDelete = null }) {
+export function SceneCards({ state, slots, full = false, filter = "all", deleteMode = false, selectedDeleteIds = null, onToggleDeleteSelect = null, onQuickDelete = null, onEditEffect = null }) {
   const { t } = useLanguage();
   const [pending, setPending] = useState(null);
   const { stopping } = useSceneTransitions(state);
@@ -570,10 +572,15 @@ export function SceneCards({ state, slots, full = false, filter = "all", deleteM
               </div>
             )}
             <div className={`scene-detail ${!full ? "compact" : ""} ${active === true || isStopping || flashing ? "is-live" : ""}`}>
-              <span className="scene-detail-meta" title={local ? t("scenes.localBadgeHint") : t("scenes.executorHint", { executor: scene.exec })}>{local ? t("scenes.localBadge") : scene.exec}</span>
+              <span className="scene-detail-meta" title={local ? t("scenes.localBadgeHint") : t("scenes.executorHint", { executor: scene.exec })}>
+                {scene.effect ? effectTypeLabel(scene.effect.type, t) : local ? t("scenes.localBadge") : scene.exec}
+              </span>
               <SceneKindSwitcher scene={scene} />
               <div className="scene-detail-actions">
-                {local && <SnapshotButton scene={scene} />}
+                {local && !scene.effect && <SnapshotButton scene={scene} />}
+                {scene.effect && onEditEffect && (
+                  <Button size="sm" variant="secondary" label={t("artnet.editEffect")} onClick={() => onEditEffect(scene)} />
+                )}
                 {canFlash && <button
                   type="button"
                   className={`scene-flash-bolt ${flashing ? "active" : ""}`}
@@ -1277,16 +1284,17 @@ export function RecordSceneModal({ state, onClose }) {
   );
 }
 
-export default function Scenes({ state, slots, onRecord, onCreateChaser, onClassicEditor, onShortcuts }) {
+export default function Scenes({ state, slots, onRecord, onCreateChaser, onEditEffect, onClassicEditor, onShortcuts }) {
   const { t } = useLanguage();
   const [filter, setFilter] = useState("all");
   const [viewMode, setViewMode] = useStored("scenesViewMode", "cards");
   const [deleteMode, setDeleteMode] = useState(false);
   const [selectedDeleteIds, setSelectedDeleteIds] = useState(() => new Set());
   const [batchDeleting, setBatchDeleting] = useState(false);
-  const protectDesk = isArtNetDriver(state.status) || state.status?.safety?.protect_desk === true;
+  const artNet = isArtNetDriver(state.status);
+  const protectDesk = artNet || state.status?.safety?.protect_desk === true;
   const recordBlock = protectDesk ? bridge.blockReason("scene_create") : (bridge.blockReason("scene_slot_find") || bridge.blockReason("scene_create"));
-  const chaserBlock = bridge.blockReason("scene_slot_find") || bridge.blockReason("chaser_create");
+  const chaserBlock = artNet ? bridge.blockReason("chaser_create") : (bridge.blockReason("scene_slot_find") || bridge.blockReason("chaser_create"));
   const deleteBlock = bridge.blockReason("scene_delete");
   const allScenes = state.config?.scenes || [];
   const filteredScenes = filter === "all" ? allScenes : allScenes.filter((sc) => (sc.kind || "scene") === filter);
@@ -1375,7 +1383,7 @@ export default function Scenes({ state, slots, onRecord, onCreateChaser, onClass
             <Icon name="keyboard" />
             {t("scenes.assignKeys")}
           </Action>
-          {onCreateChaser && !protectDesk && (
+          {onCreateChaser && (!protectDesk || artNet) && (
             <Action
               title={errorMessage(chaserBlock, t)}
               onClick={onCreateChaser}
@@ -1445,7 +1453,7 @@ export default function Scenes({ state, slots, onRecord, onCreateChaser, onClass
         </SegmentedControl>
         <SegmentedControl value={viewMode} onChange={setViewMode} label={t("scenes.viewLabel")} size="sm"><SegmentedControlItem value="cards" label={t("scenes.viewCards")} /><SegmentedControlItem value="desk" label={t("scenes.viewDesk")} /></SegmentedControl>
       </div>
-      {viewMode === "desk" ? <ScenesDesk state={state} filter={filter} /> : <>
+      {viewMode === "desk" ? <ScenesDesk state={state} filter={filter} onEditEffect={onEditEffect} /> : <>
       <div className="scene-fade">
         <Range
           label={t("scenes.fade")}
@@ -1464,7 +1472,7 @@ export default function Scenes({ state, slots, onRecord, onCreateChaser, onClass
           {t("scenes.fadeHint")}
         </p>
       </div>
-      {filter === "all" && groupPlaybackScenes(allScenes).length > 1 ? groupPlaybackScenes(allScenes).map(group => <section className="scenes-group" key={group.key}><div className="scenes-group-head"><h3>{t({ scene: "scenes.filterScenes", layer: "scenes.filterLayers", flash: "scenes.filterFlash", chaser: "scenes.filterChasers" }[group.kind])}</h3><Badge variant="neutral" label={String(group.scenes.length)} /></div><SceneCards state={state} slots={slots} filter={group.kind} full deleteMode={deleteMode} selectedDeleteIds={selectedDeleteIds} onToggleDeleteSelect={toggleDeleteSelect} onQuickDelete={quickDeleteScene} /></section>) : <SceneCards state={state} slots={slots} filter={filter} full deleteMode={deleteMode} selectedDeleteIds={selectedDeleteIds} onToggleDeleteSelect={toggleDeleteSelect} onQuickDelete={quickDeleteScene} />}
+      {filter === "all" && groupPlaybackScenes(allScenes).length > 1 ? groupPlaybackScenes(allScenes).map(group => <section className="scenes-group" key={group.key}><div className="scenes-group-head"><h3>{t({ scene: "scenes.filterScenes", layer: "scenes.filterLayers", flash: "scenes.filterFlash", chaser: "scenes.filterChasers" }[group.kind])}</h3><Badge variant="neutral" label={String(group.scenes.length)} /></div><SceneCards state={state} slots={slots} filter={group.kind} full deleteMode={deleteMode} selectedDeleteIds={selectedDeleteIds} onToggleDeleteSelect={toggleDeleteSelect} onQuickDelete={quickDeleteScene} onEditEffect={onEditEffect} /></section>) : <SceneCards state={state} slots={slots} filter={filter} full deleteMode={deleteMode} selectedDeleteIds={selectedDeleteIds} onToggleDeleteSelect={toggleDeleteSelect} onQuickDelete={quickDeleteScene} onEditEffect={onEditEffect} />}
       </>}
     </>
   );

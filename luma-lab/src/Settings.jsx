@@ -14,8 +14,9 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { Action, ErrorDetails } from "./ui.jsx";
 import { Icon } from "./Icons.jsx";
 import { useLanguage } from "./Language.jsx";
-import { bridge } from "./client.mjs";
+import { bridge, isArtNetDriver } from "./client.mjs";
 import ShowsSettings from "./ShowsSettings.jsx";
+import ArtNetSettings from "./ArtNetSettings.jsx";
 import { qrSvgPath } from "./qr.mjs";
 import { errorMessage } from "./errors.mjs";
 import {
@@ -1854,18 +1855,24 @@ export default function Settings({
             </div>
           </>
         ) : section === "system" ? (
-          <ConnectionSafetySection
-            state={state}
-            isMock={mode === "mock"}
-            settingsData={settingsData}
-            settingsError={settingsError}
-            bridgeVersion={bridgeVersion}
-            isLocal={isLocal}
-            onSaved={loadSettings}
-            onOpenWizard={onOpenWizard}
-          />
+          isArtNetDriver(state.status) ? (
+            <ArtNetSettings state={state} section="connection" />
+          ) : (
+            <ConnectionSafetySection
+              state={state}
+              isMock={mode === "mock"}
+              settingsData={settingsData}
+              settingsError={settingsError}
+              bridgeVersion={bridgeVersion}
+              isLocal={isLocal}
+              onSaved={loadSettings}
+              onOpenWizard={onOpenWizard}
+            />
+          )
         ) : section === "diagnostics" ? (
           <DiagnosticsSection state={state} isLocal={isLocal} />
+        ) : isArtNetDriver(state.status) ? (
+          <ArtNetSettings state={state} section="shows" />
         ) : (
           <ShowsSettings state={state} isMock={mode === "mock"} isLocal={isLocal} />
         )}

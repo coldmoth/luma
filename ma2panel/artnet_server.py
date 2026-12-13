@@ -8,23 +8,39 @@ import time
 from urllib.parse import urlsplit
 import uuid
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .artnet_driver import ArtNetTransport, DMXEngine, SCENE_KINDS, number
+from .artnet_merge import ArtNetInMerger
+from .artnet_shows import (
+    default_empty_plan,
+    delete_portable_show,
+    discover_lan_urls,
+    list_saved_shows,
+    load_portable_show,
+    parse_anzhee_bytes,
+    sanitize_show_name,
+    save_portable_show,
+)
 from .commands import FULL, READINESS_ACTIONS, SIMPLE
 
 
 EDITS = {"group_save", "group_delete", "fixture_pos", "fixture_update", "layout_save", "plan_save",
-         "scene_create", "scene_delete", "scene_rename", "scene_reorder", "scene_kind_set", "scene_fade_set", "scene_fade"}
-OUTPUT_ACTIONS = {"programmer_clear", "dim", "color", "zoom", "focus", "strobe", "master",
-                  "blackout", "blackout_clear", "scene_go", "scene_off", "scene_fader",
-                  "scene_flash_start", "scene_flash_stop", "scene_delete"}
+         "scene_create", "scene_local_update", "scene_delete", "scene_rename", "scene_reorder",
+         "scene_kind_set", "scene_fade_set", "scene_fade",
+         "chaser_create", "chaser_generate", "effect_create", "effect_update"}
+OUTPUT_ACTIONS = {"programmer_clear", "dim", "color", "zoom", "focus", "strobe", "pan", "tilt",
+                  "master", "blackout", "blackout_clear", "scene_go", "scene_off", "scene_fader",
+                  "scene_flash_start", "scene_flash_stop", "scene_delete", "effect_phase_reset"}
 SUPPORTED = EDITS | OUTPUT_ACTIONS | {"select_fixtures", "select_group", "clear", "bpm_set",
-                                     "scene_flash_ping", "plan_editing", "edit_begin", "edit_end"}
+                                     "bpm_tap", "speed_master_set", "scene_flash_ping",
+                                     "plan_editing", "edit_begin", "edit_end"}
 ACTIONS = {category: dict.fromkeys(sorted(names)) for category, names in READINESS_ACTIONS.items()}
-ACTIONS["plan"].update(dict.fromkeys(["fixture_pos", "fixture_update", "plan_save", "scene_fade_set"]))
+ACTIONS["plan"].update(dict.fromkeys(["fixture_pos", "fixture_update", "plan_save", "scene_fade_set",
+                                      "effect_create", "effect_update"]))
+ACTIONS["light"].update(dict.fromkeys(["pan", "tilt", "effect_phase_reset", "bpm_tap", "speed_master_set"]))
 ACTIONS["general"].update(dict.fromkeys(sorted((FULL | SIMPLE) - set().union(*ACTIONS.values()))))
 
 for actions in ACTIONS.values():
@@ -104,8 +120,43 @@ def _edit(engine, msg, selected):
     plan = engine.plan
     if a == "scene_create":
         engine.capture_scene(_label(msg), msg.get("scope", "all"), selected, msg.get("kind", "scene"))
+    elif a == "scene_local_update":
+        engine.update_local_scene(sid)
     elif a == "scene_delete":
         engine.delete_scene(sid)
+    elif a == "chaser_create":
+        effect = {
+            "type": "step_chaser",
+            "source_scene_ids": msg.get("source_scene_ids"),
+            "direction": msg.get("direction", "forward"),
+            "step_fade": msg.get("step_fade", 20),
+            "speed_mult": msg.get("speed_mult", 1.0),
+        }
+        engine.create_effect_scene(_label(msg), effect, kind=msg.get("kind", "chaser"), fade_s=msg.get("fade_s"))
+    elif a == "chaser_generate":
+        effect = {
+            "type": "step_chaser",
+            "steps": msg.get("steps"),
+            "direction": msg.get("direction", "forward"),
+            "step_fade": msg.get("step_fade", 20),
+            "speed_mult": msg.get("speed_mult", 1.0),
+        }
+        engine.create_effect_scene(_label(msg), effect, kind=msg.get("kind", "chaser"), fade_s=msg.get("fade_s"))
+    elif a == "effect_create":
+        engine.create_effect_scene(
+            _label(msg),
+            msg.get("effect"),
+            kind=msg.get("kind", "chaser"),
+            fade_s=msg.get("fade_s"),
+        )
+    elif a == "effect_update":
+        engine.update_effect_scene(
+            sid,
+            label=msg.get("label"),
+            effect=msg.get("effect"),
+            kind=msg.get("kind"),
+            fade_s=msg.get("fade_s"),
+        )
     elif a in {"fixture_pos", "fixture_update", "plan_save", "layout_save"}:
         _positions(engine, msg)
     else:
@@ -154,8 +205,10 @@ def _edit(engine, msg, selected):
 
 
 class _Show:
-    def __init__(self, engine, transport):
-        self.engine, self.transport = engine, transport
+    def __init__(self, engine, transport, merger: ArtNetInMerger | None = None):
+        self.engine = engine
+        self.transport = transport
+        self.merger = merger if merger is not None else ArtNetInMerger(enabled=False)
         self.instance = uuid.uuid4().hex
         self.version = self.values_revision = 1
         self.nodes = []
@@ -171,8 +224,16 @@ class _Show:
 
     def artnet(self):
         t = self.transport
-        return {"host": t.target_host, "protocol": t.protocol, "dry_run": t.dry_run,
-                "nodes": self.nodes, "error": self.output_error}
+        return {
+            "host": t.target_host,
+            "port": t.port,
+            "protocol": t.protocol,
+            "dry_run": t.dry_run,
+            "universe_offset": t.universe_offset,
+            "nodes": self.nodes,
+            "error": self.output_error,
+            "merge_in": self.merger.status(),
+        }
 
     def status(self):
         e = self.engine
@@ -183,7 +244,7 @@ class _Show:
                            "blackout": {"phase": "active" if e.blackout else "idle"},
                            "artnet": self.artnet(),
                            "capabilities": {"driver": "artnet", "local_faders": True, "local_flash": True,
-                                            "programmer": False, "executors": False},
+                                            "local_effects": True, "programmer": False, "executors": False},
                            "readiness": {"connection": "ready", "show": {"state": "matched", "name": e.show_name},
                                          "actions": ACTIONS}}}
 
@@ -204,8 +265,30 @@ class _Show:
             for entry in meta.values():
                 entry["freshness"] = "stale"
         self.values_revision += 1
-        return {"values_revision": self.values_revision, "master": e.master, "bpm": e.bpm, "speed_master": 1.0,
+        return {"values_revision": self.values_revision, "master": e.master, "bpm": e.bpm,
+                "speed_master": f"×{round(e.speed_master, 2):g}", "speed_master_factor": round(e.speed_master, 2),
                 "shown": values, "tracked": {}, "page": 1, "live": values, "values_meta": meta}
+
+    def switch_plan(self, plan: dict, *, persist: bool = True):
+        if self.transport.protocol != "sacn":
+            for f in plan.get("fixtures") or []:
+                u = int(f.get("universe", 1))
+                if u - 1 + self.transport.universe_offset > 32767:
+                    raise ValueError("Art-Net universe out of range")
+        self.engine.load_plan(plan, persist=persist)
+        self.flash_owners.clear()
+        self.version += 1
+        self._last_sent_frames = None
+        frames = self.render_merged(time.monotonic())
+        self.flush(frames, time.monotonic(), force=True)
+        self.broadcast(self.status())
+        self.broadcast(self.config())
+        self.broadcast(self.light(frames))
+        self.broadcast(self.scenes())
+
+    def render_merged(self, now: float | None = None):
+        local_frames = self.engine.render_universes(now)
+        return self.merger.apply(local_frames, now)
 
     def scenes(self):
         e = self.engine
@@ -236,7 +319,7 @@ class _Show:
             raise ValueError("Invalid action")
         if a in EDITS and msg.get("config_revision", self.revision) != self.revision:
             raise ValueError("Stale configuration")
-        if a.startswith("scene_") and sid is not None and a != "scene_create":
+        if (a.startswith("scene_") or a == "effect_update") and sid is not None and a != "scene_create":
             if sid not in e.scenes or msg.get("scene_identity", e.scenes[sid]["identity"]) != e.scenes[sid]["identity"]:
                 raise ValueError("Unknown or stale scene")
         if a == "select_fixtures":
@@ -250,7 +333,7 @@ class _Show:
             selected.clear()
         elif a == "programmer_clear":
             e.programmer_clear()
-        elif a in {"dim", "color", "zoom", "focus", "strobe"}:
+        elif a in {"dim", "color", "zoom", "focus", "strobe", "pan", "tilt"}:
             if a == "color":
                 rgb = msg.get("rgb", [msg.get(k) for k in "rgb"])
                 e.set_manual(selected, "rgb", rgb, msg.get("fade", 0))
@@ -260,6 +343,12 @@ class _Show:
             e.master = number(msg["v"])
         elif a == "bpm_set":
             e.bpm = number(msg.get("bpm", msg.get("v")), 1, 1000)
+        elif a == "bpm_tap":
+            e.tap_tempo()
+        elif a == "speed_master_set":
+            e.set_speed_master(msg.get("v", msg.get("factor", 1.0)))
+        elif a == "effect_phase_reset":
+            e.reset_effect_phase()
         elif a in {"blackout", "blackout_clear"}:
             target = msg.get("target", "restore" if msg.get("release") is True else "blackout")
             if target not in {"restore", "blackout"}:
@@ -313,16 +402,23 @@ class _Show:
         e = self.engine
         previous, last_update = None, 0
         scene_state = None
+        merge_summary = None
         while True:
             now = time.monotonic()
             e.tick(now)
             for sid in self.flash_owners.keys() - e.flashing.keys():
                 self.flash_owners.pop(sid)
-            frames = e.render_universes()
+            frames = self.render_merged(now)
             self.flush(frames, now)
             changed = previous != frames
             previous = frames
-            state = (dict(e.scene_faders), dict(e.scene_running), set(e.flashing), e.master, e.bpm, e.blackout)
+            state = (dict(e.scene_faders), dict(e.scene_running), set(e.flashing), e.master, e.bpm, e.speed_master, e.blackout)
+            mstat = self.merger.status(now)
+            msig = (mstat["enabled"], mstat["active"], tuple(mstat["sources"]), mstat["error"])
+            if msig != merge_summary:
+                merge_summary = msig
+                if self.clients:
+                    self.broadcast(self.status())
             if changed or scene_state != state or now - last_update >= 1:
                 if self.clients:
                     self.broadcast(self.light(frames))
@@ -337,15 +433,23 @@ async def _write(ws, queue):
     await ws.close(code=1013)
 
 
-def create_artnet_app(plan: dict, *, target_host: str = "127.0.0.1", protocol: str = "artnet",
-                      dry_run: bool = False, state_path: Path | None = None,
+def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1", protocol: str = "artnet",
+                      dry_run: bool = False, universe_offset: int = 0,
+                      merge_in: bool = False, merge_mode: str = "htp", merge_port: int = 6454,
+                      state_path: Path | None = None, shows_dir: Path | None = None,
                       static_dir: Path | None = None) -> FastAPI:
-    engine = DMXEngine(plan, state_path)
-    if protocol != "sacn" and any(u > 32768 for u, *_ in engine.patch.values()):
+    active_plan = plan if plan is not None else default_empty_plan()
+    engine = DMXEngine(active_plan, state_path)
+    if protocol != "sacn" and any(u - 1 + universe_offset > 32767 for u, *_ in engine.patch.values()):
         raise ValueError("Art-Net universe out of range")
     transport = ArtNetTransport(target_host, protocol=protocol, fps=30, dry_run=dry_run,
-                                broadcast=target_host.endswith(".255"))
-    show = _Show(engine, transport)
+                                broadcast=target_host.endswith(".255"), universe_offset=universe_offset)
+    merger = ArtNetInMerger(enabled=merge_in, mode=merge_mode, listen_port=merge_port,
+                            universe_offset=universe_offset)
+    show = _Show(engine, transport, merger)
+    library_dir = Path(shows_dir) if shows_dir else (
+        Path(state_path).parent / "shows" if state_path else Path.home() / ".luma" / "artnet-shows"
+    )
 
     @asynccontextmanager
     async def lifespan(app):
@@ -356,10 +460,11 @@ def create_artnet_app(plan: dict, *, target_host: str = "127.0.0.1", protocol: s
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
+            merger.close()
             transport.close()
 
     app = FastAPI(lifespan=lifespan)
-    app.state.engine, app.state.transport = engine, transport
+    app.state.engine, app.state.transport, app.state.merger, app.state.show = engine, transport, merger, show
 
     @app.websocket("/ws")
     async def websocket(ws: WebSocket):
@@ -384,7 +489,7 @@ def create_artnet_app(plan: dict, *, target_host: str = "127.0.0.1", protocol: s
                 try:
                     show.command(msg, selected, queue)
                     sent = (msg["a"] not in OUTPUT_ACTIONS
-                            or show.flush(engine.render_universes(), time.monotonic(), force=True))
+                            or show.flush(show.render_merged(time.monotonic()), time.monotonic(), force=True))
                 except (KeyError, ValueError, TypeError, OSError, OverflowError) as exc:
                     ack.update(ok=False, outcome="failed", err=str(exc), code="action_failed")
                     await queue.put(json.dumps(ack))
@@ -414,20 +519,172 @@ def create_artnet_app(plan: dict, *, target_host: str = "127.0.0.1", protocol: s
 
     @app.get("/api/settings")
     async def settings():
-        return {"driver": "artnet", "settings": {"ma2": {"host": target_host}, "driver": "artnet"}}
+        return {"driver": "artnet", "settings": {"ma2": {"host": transport.target_host}, "driver": "artnet",
+                                                 "artnet": show.artnet()}}
 
     @app.get("/api/artnet/status")
     async def status():
-        return {**show.artnet(), "universes": {str(u): list(data) for u, data in engine.render_universes().items()}}
+        frames = show.render_merged(time.monotonic())
+        return {**show.artnet(), "universes": {str(u): list(data) for u, data in frames.items()}}
+
+    @app.post("/api/artnet/config")
+    async def configure_artnet(request: Request):
+        try:
+            body = await request.json()
+        except ValueError as exc:
+            raise HTTPException(400, "Invalid JSON") from exc
+        if not isinstance(body, dict):
+            raise HTTPException(400, "Expected JSON object")
+        try:
+            host = body.get("host", body.get("target_host"))
+            proto = body.get("protocol")
+            dry = body.get("dry_run")
+            offset = body.get("universe_offset")
+            if offset is not None:
+                offset = int(offset)
+            if any(v is not None for v in (host, proto, dry, offset)):
+                transport.configure(
+                    target_host=host,
+                    protocol=proto,
+                    dry_run=dry,
+                    universe_offset=offset,
+                )
+                if offset is not None:
+                    merger.configure(universe_offset=offset)
+            merge_cfg = body.get("merge_in")
+            if isinstance(merge_cfg, dict):
+                merger.configure(
+                    enabled=merge_cfg.get("enabled"),
+                    mode=merge_cfg.get("mode"),
+                    listen_port=int(merge_cfg["listen_port"]) if merge_cfg.get("listen_port") is not None else None,
+                    timeout_s=float(merge_cfg["timeout_s"]) if merge_cfg.get("timeout_s") is not None else None,
+                    source_filter=merge_cfg.get("source_filter"),
+                )
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+        show.output_error = None
+        show._last_sent_frames = None
+        now = time.monotonic()
+        frames = show.render_merged(now)
+        show.flush(frames, now, force=True)
+        show.broadcast(show.status())
+        show.broadcast(show.light(frames))
+        return await status()
 
     @app.post("/api/artnet/discover")
-    async def discover():
+    async def discover(request: Request):
+        force = request.query_params.get("force") in {"1", "true", "yes"}
+        with suppress(ValueError, TypeError):
+            body = await request.json()
+            if isinstance(body, dict) and body.get("force"):
+                force = True
         try:
-            show.nodes = await asyncio.to_thread(transport.discover_nodes)
+            show.nodes = await asyncio.to_thread(transport.discover_nodes, 1.5, force=force)
         except OSError as exc:
             raise HTTPException(503, str(exc)) from exc
         show.broadcast(show.status())
         return await status()
+
+    @app.get("/api/artnet/network")
+    async def network(request: Request):
+        port = request.url.port or (443 if request.url.scheme == "https" else 80)
+        return discover_lan_urls(port)
+
+    @app.get("/api/artnet/shows")
+    async def shows_list():
+        return {"current": engine.show_name, "shows": list_saved_shows(library_dir)}
+
+    @app.get("/api/artnet/shows/export")
+    async def shows_export():
+        data = engine.export_show()
+        safe = sanitize_show_name(engine.show_name)
+        return JSONResponse(
+            content=data,
+            headers={"Content-Disposition": f'attachment; filename="{safe}.luma.json"'},
+        )
+
+    @app.post("/api/artnet/shows/save")
+    async def shows_save(request: Request):
+        body = {}
+        with suppress(ValueError, TypeError):
+            raw = await request.json()
+            if isinstance(raw, dict):
+                body = raw
+        try:
+            name = sanitize_show_name(body.get("name") or engine.show_name)
+            engine.plan["show_name"] = name
+            data = engine.export_show()
+            save_portable_show(library_dir, name, data)
+            engine.save()
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+        show.version += 1
+        show.broadcast(show.status())
+        show.broadcast(show.config())
+        return {"ok": True, "name": name, "shows": list_saved_shows(library_dir)}
+
+    @app.post("/api/artnet/shows/switch")
+    async def shows_switch(request: Request):
+        try:
+            body = await request.json()
+            name = sanitize_show_name((body or {}).get("name"))
+            plan_data = load_portable_show(library_dir, name)
+            show.switch_plan(plan_data)
+        except FileNotFoundError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"ok": True, "current": engine.show_name, "fixtures": len(engine.fixtures),
+                "scenes": len(engine.scenes), "shows": list_saved_shows(library_dir)}
+
+    @app.delete("/api/artnet/shows/{name}")
+    async def shows_delete(name: str):
+        try:
+            safe = sanitize_show_name(name)
+            if safe == engine.show_name:
+                raise HTTPException(400, "Cannot delete the active show")
+            removed = delete_portable_show(library_dir, safe)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        if not removed:
+            raise HTTPException(404, "Show not found")
+        return {"ok": True, "shows": list_saved_shows(library_dir)}
+
+    @app.post("/api/artnet/shows/import-anzhee")
+    async def shows_import_anzhee(request: Request):
+        raw = await request.body()
+        filename = request.query_params.get("name") or "anzhee.pro"
+        save_copy = request.query_params.get("save", "1") not in {"0", "false"}
+        max_scenes = min(64, max(1, int(request.query_params.get("max_scenes", "24"))))
+        try:
+            plan_data = await asyncio.to_thread(parse_anzhee_bytes, raw, filename, max_scenes=max_scenes)
+            show.switch_plan(plan_data)
+            if save_copy:
+                save_portable_show(library_dir, engine.show_name, engine.export_show())
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"ok": True, "current": engine.show_name, "fixtures": len(engine.fixtures),
+                "groups": len(engine.plan["groups"]), "scenes": len(engine.scenes),
+                "shows": list_saved_shows(library_dir)}
+
+    @app.post("/api/artnet/shows/import-luma")
+    async def shows_import_luma(request: Request):
+        raw = await request.body()
+        save_copy = request.query_params.get("save", "1") not in {"0", "false"}
+        try:
+            plan_data = json.loads(raw.decode("utf-8-sig"))
+            if not isinstance(plan_data, dict) or not isinstance(plan_data.get("fixtures"), list):
+                raise ValueError("Invalid .luma.json show file")
+            if request.query_params.get("name") and not plan_data.get("show_name"):
+                plan_data["show_name"] = sanitize_show_name(request.query_params["name"])
+            show.switch_plan(plan_data)
+            if save_copy:
+                save_portable_show(library_dir, engine.show_name, engine.export_show())
+        except (ValueError, UnicodeDecodeError, KeyError, TypeError, OSError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"ok": True, "current": engine.show_name, "fixtures": len(engine.fixtures),
+                "groups": len(engine.plan["groups"]), "scenes": len(engine.scenes),
+                "shows": list_saved_shows(library_dir)}
 
     root = Path(static_dir) if static_dir else Path(__file__).resolve().parents[1] / "static"
     ui = root / "luma" if (root / "luma").is_dir() else root
@@ -439,6 +696,7 @@ def create_artnet_app(plan: dict, *, target_host: str = "127.0.0.1", protocol: s
             raise HTTPException(404, "LUMA UI is not built")
         return FileResponse(ui / "index.html", headers={"Cache-Control": "no-cache"})
 
+    app.mount("/assets", StaticFiles(directory=ui / "assets", check_dir=False))
     app.mount("/luma", StaticFiles(directory=ui, check_dir=False))
     return app
 
@@ -447,22 +705,39 @@ def run_artnet_server(argv):
     import uvicorn
 
     parser = argparse.ArgumentParser(description="LUMA standalone Art-Net / sACN server")
-    source = parser.add_mutually_exclusive_group(required=True)
+    source = parser.add_mutually_exclusive_group(required=False)
     source.add_argument("--anzhee-show", type=Path)
     source.add_argument("--plan", type=Path)
     parser.add_argument("--artnet-host", "--artnet-target", default="127.0.0.1")
     parser.add_argument("--artnet-protocol", choices=("artnet", "sacn", "both"), default="artnet")
+    parser.add_argument("--universe-offset", type=int, default=0)
+    parser.add_argument("--merge-in", action="store_true")
+    parser.add_argument("--merge-mode", choices=("htp", "ltp_luma", "ltp_external"), default="htp")
+    parser.add_argument("--merge-port", type=int, default=6454)
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--host", default="0.0.0.0")
-    parser.add_argument("--max-scenes", type=int, default=16)
+    parser.add_argument("--max-scenes", type=int, default=24)
     parser.add_argument("--state", type=Path)
+    parser.add_argument("--shows-dir", type=Path)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     if args.anzhee_show:
         from .anzhee_import import parse_anzhee_show
         plan = parse_anzhee_show(args.anzhee_show, max_scenes=args.max_scenes)
-    else:
+    elif args.plan:
         plan = json.loads(args.plan.read_text(encoding="utf-8-sig"))
-    app = create_artnet_app(plan, target_host=args.artnet_host, protocol=args.artnet_protocol,
-                            dry_run=args.dry_run, state_path=args.state)
+    else:
+        plan = default_empty_plan()
+    app = create_artnet_app(
+        plan,
+        target_host=args.artnet_host,
+        protocol=args.artnet_protocol,
+        dry_run=args.dry_run,
+        universe_offset=args.universe_offset,
+        merge_in=args.merge_in,
+        merge_mode=args.merge_mode,
+        merge_port=args.merge_port,
+        state_path=args.state,
+        shows_dir=args.shows_dir,
+    )
     uvicorn.run(app, host=args.host, port=args.port)

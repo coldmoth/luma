@@ -9,6 +9,7 @@ import { LiveSceneBar, FlashBlockStatus, SnapshotButton, SceneCardSettings, Scen
 import { useFlashHold } from "./ChaserBuilderModal.jsx";
 import { bridge, isArtNetDriver, supportsLocalFlash, deskBankCount, sliceDeskBank, reorderSceneIds } from "./client.mjs";
 import { isLocalScene, sceneRunning } from "./model.mjs";
+import { effectTypeLabel } from "./ArtNetEffectStudio.jsx";
 
 function isCardControlTarget(target) {
   return Boolean(
@@ -232,6 +233,7 @@ function DeskChannel({
   configRevision,
   startFlash,
   stopFlash,
+  onEditEffect,
   t, reordering, move, canLeft, canRight, onDragStart, onDrop,
 }) {
   const toggleRef = useRef(null);
@@ -324,10 +326,13 @@ function DeskChannel({
       </small>
 
       {local && <div className="desk-local-controls">
-        <Badge variant="neutral" label={t("scenes.localBadge")} />
+        <Badge variant="neutral" label={scene.effect ? effectTypeLabel(scene.effect.type, t) : t("scenes.localBadge")} />
         <Button size="lg" variant="primary" label={t(on ? "scenes.localOff" : "scenes.localOn")}
           isDisabled={!canToggleCard} onClick={() => toggle()} />
-        <SnapshotButton scene={scene} disabled={reordering} />
+        {!scene.effect && <SnapshotButton scene={scene} disabled={reordering} />}
+        {scene.effect && onEditEffect && (
+          <Button size="sm" variant="secondary" label={t("artnet.editEffect")} isDisabled={reordering} onClick={() => onEditEffect(scene)} />
+        )}
       </div>}
       {showFader && <DeskFader
         scene={scene}
@@ -369,7 +374,7 @@ function DeskChannel({
   );
 }
 
-export default function ScenesDesk({ state, filter }) {
+export default function ScenesDesk({ state, filter, onEditEffect = null }) {
   const { t } = useLanguage();
   const [bank, setBank] = useState(0);
   const [reordering, setReordering] = useState(false);
@@ -497,6 +502,7 @@ export default function ScenesDesk({ state, filter }) {
               configRevision={state.config?.revision}
               startFlash={startFlash}
               stopFlash={stopFlash}
+              onEditEffect={onEditEffect}
               t={t}
               reordering={reordering}
               canLeft={!reorderBlock && visibleIds.indexOf(scene.id) > 0}

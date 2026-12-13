@@ -10,10 +10,14 @@ import { errorMessage } from "./errors.mjs";
 import { BPM_MAX, BPM_MIN, beatPeriodMs, clampBpm, formatBpm, scaleBpm } from "./bpm.mjs";
 
 const BPM_PRESETS = [80, 100, 110, 120, 128, 140, 160];
+const SPEED_FACTORS = [0.25, 0.5, 1, 2, 4];
 
 export default function BpmControl({
   bpm,
   speedMaster = "3.1",
+  speedFactor = null,
+  onSetSpeedFactor = null,
+  onSyncPhase = null,
   disabled = false,
   blockReason = null,
   tapFlash = false,
@@ -156,6 +160,36 @@ export default function BpmControl({
                     </button>
                   ))}
                 </div>
+                {onSetSpeedFactor && (
+                  <div className="artnet-bpm-extra">
+                    <div className="artnet-effect-head">
+                      <small>{t("artnet.speedMaster")}</small>
+                      <Badge variant="neutral" label={`×${speedFactor ?? 1}`} />
+                    </div>
+                    <div className="bpm-presets" role="group" aria-label={t("artnet.speedMaster")}>
+                      {SPEED_FACTORS.map((f) => (
+                        <button
+                          key={f}
+                          type="button"
+                          className={`bpm-preset-chip ${Math.abs((speedFactor ?? 1) - f) < 0.01 ? "active" : ""}`}
+                          disabled={disabled}
+                          onClick={() => onSetSpeedFactor(f)}
+                        >
+                          ×{f}
+                        </button>
+                      ))}
+                    </div>
+                    {onSyncPhase && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        label={t("artnet.syncPhase")}
+                        isDisabled={disabled}
+                        onClick={onSyncPhase}
+                      />
+                    )}
+                  </div>
+                )}
                 <p className="bpm-menu-hint">{t("bpm.hint")}</p>
               </div>
             </InternationalizationProvider>

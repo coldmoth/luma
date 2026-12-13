@@ -190,10 +190,12 @@ def test_luma_ws_and_http(plan, tmp_path):
             allowed = {name for group in actions.values() for name, block in group.items() if block is None}
             assert allowed == {
                 "select_fixtures", "select_group", "clear", "programmer_clear", "dim", "color", "zoom",
-                "focus", "strobe", "master", "bpm_set", "blackout", "blackout_clear", "scene_go",
+                "focus", "strobe", "pan", "tilt", "master", "bpm_set", "bpm_tap", "speed_master_set",
+                "effect_phase_reset", "blackout", "blackout_clear", "scene_go",
                 "scene_off", "scene_fader", "scene_flash_start", "scene_flash_stop", "scene_flash_ping",
-                "scene_create", "scene_rename", "scene_delete", "scene_fade_set", "scene_fade",
-                "scene_reorder", "scene_kind_set", "group_save", "group_delete", "layout_save",
+                "scene_create", "scene_local_update", "scene_rename", "scene_delete", "scene_fade_set", "scene_fade",
+                "scene_reorder", "scene_kind_set", "chaser_create", "chaser_generate",
+                "effect_create", "effect_update", "group_save", "group_delete", "layout_save",
                 "fixture_pos", "fixture_update", "plan_save", "plan_editing", "edit_begin", "edit_end",
             }
             for group in actions.values():

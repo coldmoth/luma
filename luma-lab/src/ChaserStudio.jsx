@@ -9,7 +9,8 @@ import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { Action, Range } from "./ui.jsx";
 import { Icon } from "./Icons.jsx";
-import { bridge } from "./client.mjs";
+import { bridge, isArtNetDriver } from "./client.mjs";
+import ArtNetEffectStudio from "./ArtNetEffectStudio.jsx";
 import { useLanguage } from "./Language.jsx";
 import { errorMessage } from "./errors.mjs";
 import { rgbToHex } from "./model.mjs";
@@ -32,14 +33,14 @@ import {
 
 let studioSlotSeq = 0;
 
-function useSlotOffer(state, pageInt, validPage, t) {
+function useSlotOffer(state, pageInt, validPage, t, enabled = true) {
   const [requestId, setRequestId] = useState(null);
   const [slotError, setSlotError] = useState("");
   const activeRequest = useRef(null);
   const consumed = useRef(false);
 
   const slot = requestId && state.sceneSlot?.request === requestId ? state.sceneSlot : null;
-  const findBlock = bridge.blockReason("scene_slot_find");
+  const findBlock = enabled ? bridge.blockReason("scene_slot_find") : null;
 
   const cancelOffer = useCallback((req = activeRequest.current) => {
     if (!req || consumed.current) return;
@@ -90,17 +91,19 @@ function useSlotOffer(state, pageInt, validPage, t) {
 
   const autoPage = useRef(null);
   useEffect(() => {
+    if (!enabled) return;
     if (!validPage) { autoPage.current = null; cancelOffer(); return; }
     if (!findBlock && autoPage.current !== pageInt) { autoPage.current = pageInt; findSlot(); }
-  }, [pageInt, validPage, !!findBlock]);
+  }, [enabled, pageInt, validPage, !!findBlock]);
   useEffect(() => () => cancelOffer(), [pageInt]);
-  const searching = slot?.state === "searching";
-  const readyOffer = slot?.state === "ready" && slot.exec && slot.token;
+  const searching = enabled && slot?.state === "searching";
+  const readyOffer = enabled && Boolean(slot?.state === "ready" && slot.exec && slot.token);
   return { slot, searching, readyOffer, findBlock, slotError, findSlot, cancelOffer, resetOffer, consumeOffer };
 }
 
-export default function ChaserStudio({ state, onClose, onOverlayChange }) {
+export default function ChaserStudio({ state, editScene = null, onClose, onOverlayChange }) {
   const { t, language } = useLanguage();
+  const isArtNet = isArtNetDriver(state.status);
   const nameId = useId();
   const config = state.config || {};
   const fixtures = config.fixtures || [];
@@ -108,10 +111,10 @@ export default function ChaserStudio({ state, onClose, onOverlayChange }) {
   const scenes = config.scenes || [];
   const ma2ColorPresets = config.ma2_catalog?.color_presets || [];
   const hallGroups = useMemo(() => selectionGroups(config, t), [config, t]);
-  const hiddenLocal = scenes.some((sc) => sc.kind !== "chaser" && isLocalScene(sc));
+  const hiddenLocal = !isArtNet && scenes.some((sc) => sc.kind !== "chaser" && isLocalScene(sc));
   const sourceCandidates = useMemo(
-    () => scenes.filter((sc) => sc.kind !== "chaser" && !isLocalScene(sc)),
-    [scenes],
+    () => scenes.filter((sc) => sc.kind !== "chaser" && (isArtNet ? !sc.effect : !isLocalScene(sc))),
+    [scenes, isArtNet],
   );
 
   const safetyMode = state.status?.safety?.mode;
@@ -120,9 +123,9 @@ export default function ChaserStudio({ state, onClose, onOverlayChange }) {
   const hallFixtures = useMemo(
     () =>
       fixtures.filter(
-        (f) => !f.missing && !f.service && (safetyMode === "full" || allowedFixtureIds.includes(f.id)),
+        (f) => !f.missing && !f.service && (isArtNet || safetyMode === "full" || allowedFixtureIds.includes(f.id)),
       ),
-    [fixtures, safetyMode, allowedFixtureIds],
+    [fixtures, isArtNet, safetyMode, allowedFixtureIds],
   );
   const storePages = useMemo(
     () =>
@@ -138,7 +141,7 @@ export default function ChaserStudio({ state, onClose, onOverlayChange }) {
   const defaultPage = storePages[0] || Number(config.pages?.[0]?.n) || 1;
 
   const activeDraft = state.chaserDraft?.active ? state.chaserDraft : null;
-  const [mode, setMode] = useState(() => (activeDraft ? "live" : "pattern"));
+  const [mode, setMode] = useState(() => (editScene && isArtNet ? "effects" : activeDraft ? "live" : isArtNet ? "effects" : "pattern"));
 
   // Shared save settings
   const [name, setName] = useState("");
@@ -195,7 +198,7 @@ export default function ChaserStudio({ state, onClose, onOverlayChange }) {
 
   const pageInt = Number(page);
   const validPage = Number.isInteger(pageInt) && pageInt >= 1 && pageInt <= 999;
-  const slotOffer = useSlotOffer(state, pageInt, validPage, t);
+  const slotOffer = useSlotOffer(state, pageInt, validPage, t, !isArtNet);
 
   // If a draft becomes active from server, switch to live tab
   useEffect(() => {
@@ -456,25 +459,29 @@ export default function ChaserStudio({ state, onClose, onOverlayChange }) {
       );
       return;
     }
-    if (!slotOffer.readyOffer) {
+    if (!isArtNet && !slotOffer.readyOffer) {
       setLocalError(t("scenes.recordFindFirst"));
       return;
     }
     setSaving(true);
-    const offerPage = Number(String(slotOffer.slot.exec).split(".")[0]) || pageInt;
+    const offerPage = !isArtNet ? (Number(String(slotOffer.slot.exec).split(".")[0]) || pageInt) : 1;
     try {
       await bridge.action({
         a: "chaser_generate",
         label: trimmedName,
-        page: offerPage,
-        exec: slotOffer.slot.exec,
-        confirm: slotOffer.slot.exec,
-        token: slotOffer.slot.token,
+        ...(isArtNet
+          ? {}
+          : {
+              page: offerPage,
+              exec: slotOffer.slot.exec,
+              confirm: slotOffer.slot.exec,
+              token: slotOffer.slot.token,
+              speed_master: speedMaster,
+              ...(state.status?.safety?.allow_show_save === true && localStorage.getItem("luma.autoSaveShow") !== "false" ? { save_show: true } : {}),
+            }),
         steps: generated.steps,
         direction,
         step_fade: stepFade,
-        speed_master: speedMaster,
-        ...(state.status?.safety?.allow_show_save === true && localStorage.getItem("luma.autoSaveShow") !== "false" ? { save_show: true } : {}),
       });
       slotOffer.consumeOffer();
       onClose();
@@ -628,25 +635,29 @@ export default function ChaserStudio({ state, onClose, onOverlayChange }) {
       setLocalError(t("scenes.chaserNeedTwo"));
       return;
     }
-    if (!slotOffer.readyOffer) {
+    if (!isArtNet && !slotOffer.readyOffer) {
       setLocalError(t("scenes.recordFindFirst"));
       return;
     }
     setSaving(true);
-    const offerPage = Number(String(slotOffer.slot.exec).split(".")[0]) || pageInt;
+    const offerPage = !isArtNet ? (Number(String(slotOffer.slot.exec).split(".")[0]) || pageInt) : 1;
     try {
       await bridge.action({
         a: "chaser_create",
         label: trimmedName,
-        page: offerPage,
-        exec: slotOffer.slot.exec,
-        confirm: slotOffer.slot.exec,
-        token: slotOffer.slot.token,
+        ...(isArtNet
+          ? {}
+          : {
+              page: offerPage,
+              exec: slotOffer.slot.exec,
+              confirm: slotOffer.slot.exec,
+              token: slotOffer.slot.token,
+              speed_master: speedMaster,
+              ...(state.status?.safety?.allow_show_save === true && localStorage.getItem("luma.autoSaveShow") !== "false" ? { save_show: true } : {}),
+            }),
         source_scene_ids: sceneSteps,
         direction,
         step_fade: stepFade,
-        speed_master: speedMaster,
-        ...(state.status?.safety?.allow_show_save === true && localStorage.getItem("luma.autoSaveShow") !== "false" ? { save_show: true } : {}),
       });
       slotOffer.consumeOffer();
       onClose();
@@ -797,9 +808,20 @@ export default function ChaserStudio({ state, onClose, onOverlayChange }) {
             size="sm"
             isDisabled={saving || liveBusy}
           >
-            <SegmentedControlItem value="pattern" label={t("chaser.modePattern")} />
-            <SegmentedControlItem value="live" label={t("chaser.modeLive")} />
-            <SegmentedControlItem value="scenes" label={t("chaser.modeScenes")} />
+            {(isArtNet
+              ? [
+                  { value: "effects", label: t("artnet.modeEffects") },
+                  { value: "pattern", label: t("chaser.modePattern") },
+                  { value: "scenes", label: t("chaser.modeScenes") },
+                ]
+              : [
+                  { value: "pattern", label: t("chaser.modePattern") },
+                  { value: "live", label: t("chaser.modeLive") },
+                  { value: "scenes", label: t("chaser.modeScenes") },
+                ]
+            ).map((item) => (
+              <SegmentedControlItem key={item.value} value={item.value} label={item.label} />
+            ))}
           </SegmentedControl>
           <button
             type="button"
@@ -820,6 +842,18 @@ export default function ChaserStudio({ state, onClose, onOverlayChange }) {
                 mode === "pattern" ? genBlock : mode === "live" ? draftStartBlock : createBlock,
                 t,
               )}
+          </div>
+        )}
+
+        {/* TAB 0: ART-NET PROCEDURAL EFFECTS & ROCK ACCENTS */}
+        {mode === "effects" && isArtNet && (
+          <div className="chaser-studio-body">
+            <ArtNetEffectStudio
+              state={state}
+              editScene={editScene}
+              onClose={handleClose}
+              onOverlayChange={onOverlayChange}
+            />
           </div>
         )}
 
@@ -1207,7 +1241,7 @@ export default function ChaserStudio({ state, onClose, onOverlayChange }) {
               </div>
             )}
 
-            {slotBox}
+            {!isArtNet && slotBox}
             {saveBar(
               t("scenes.chaserConfirm"),
               !saving &&
@@ -1216,7 +1250,7 @@ export default function ChaserStudio({ state, onClose, onOverlayChange }) {
                 Boolean(trimmedName) &&
                 !hasQuotes &&
                 generated.steps.length >= 2 &&
-                Boolean(slotOffer.readyOffer),
+                (isArtNet || Boolean(slotOffer.readyOffer)),
             )}
           </form>
         )}
@@ -1471,7 +1505,7 @@ export default function ChaserStudio({ state, onClose, onOverlayChange }) {
                 </div>
               )}
             </div>
-            {slotBox}
+            {!isArtNet && slotBox}
             {saveBar(
               t("scenes.chaserConfirm"),
               !saving &&
@@ -1479,7 +1513,7 @@ export default function ChaserStudio({ state, onClose, onOverlayChange }) {
                 Boolean(trimmedName) &&
                 !hasQuotes &&
                 sceneSteps.length >= 2 &&
-                Boolean(slotOffer.readyOffer),
+                (isArtNet || Boolean(slotOffer.readyOffer)),
             )}
           </form>
         )}

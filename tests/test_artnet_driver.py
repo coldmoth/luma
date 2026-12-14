@@ -443,8 +443,41 @@ def test_flash_scene_kind_create_change_and_reload(plan, tmp_path):
             send(ws, "scene_kind_set", id="red", kind=kind)
             assert app.state.engine.scenes["red"]["kind"] == kind
         send(ws, "scene_kind_set", ok=False, id="red", kind="unknown")
+        send(ws, "scene_kind_set", ok=False, id="red")
+        # Color and flash_mode updates work without passing kind
+        send(ws, "scene_kind_set", id="red", color="#4AD97B")
+        assert app.state.engine.scenes["red"]["color"] == "#4ad97b"
+        send(ws, "scene_kind_set", id="red", flash_mode="flash")
+        assert app.state.engine.scenes["red"]["flash_mode"] == "flash"
+        send(ws, "scene_kind_set", ok=False, id="red", color="green")
+        send(ws, "scene_kind_set", ok=False, id="red", flash_mode="bogus")
+        # Atomic validation: invalid field in compound request does not mutate valid fields
+        send(ws, "scene_kind_set", ok=False, id="red", kind="scene", color="green")
+        send(ws, "scene_kind_set", ok=False, id="red", kind="layer", flash_mode="bogus")
+        assert app.state.engine.scenes["red"]["kind"] == "flash"
+        assert app.state.engine.scenes["red"]["color"] == "#4ad97b"
+        assert app.state.engine.scenes["red"]["flash_mode"] == "flash"
+        # Rollback on persist failure
+        orig_save = app.state.engine.save
+        def fail_save():
+            raise OSError("disk full")
+        app.state.engine.save = fail_save
+        try:
+            send(ws, "scene_kind_set", ok=False, id="red", kind="layer", color="#112233", flash_mode="temp")
+        finally:
+            app.state.engine.save = orig_save
+        assert app.state.engine.scenes["red"]["kind"] == "flash"
+        assert app.state.engine.scenes["red"]["color"] == "#4ad97b"
+        assert app.state.engine.scenes["red"]["flash_mode"] == "flash"
+        send(ws, "scene_kind_set", id="red", color="")
+        assert "color" not in app.state.engine.scenes["red"]
+        send(ws, "scene_kind_set", id="red", kind="flash", color="#6e91ff", flash_mode="temp")
+        assert app.state.engine.scenes["red"]["color"] == "#6e91ff"
+        assert app.state.engine.scenes["red"]["flash_mode"] == "temp"
     e = DMXEngine(plan, path)
     assert e.scenes[scene["id"]]["kind"] == e.scenes["red"]["kind"] == "flash"
+    assert e.scenes["red"]["color"] == "#6e91ff"
+    assert e.scenes["red"]["flash_mode"] == "temp"
     assert len(e.scenes) == 3
 
 

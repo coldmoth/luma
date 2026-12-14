@@ -303,4 +303,10 @@ export default function useHotkeys(options) {
       document.removeEventListener("visibilitychange", clear);
     };
   }, []);
+  const disarm = () => {
+    armed.current = null;
+    clearTimeout(armTimer.current);
+    latest.current.onArm(false);
+  };
+  return { disarm };
 }

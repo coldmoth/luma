@@ -446,7 +446,20 @@ export function TactileCapsule({
   );
 }
 
-function ColorControl({ value, rgbValue, wPct, hasWhite, whiteDisabled, disabled, send, fade, evidence, title }) {
+function ColorControl({
+  value,
+  rgbValue,
+  wPct,
+  hasWhite,
+  whiteDisabled,
+  disabled,
+  send,
+  fade,
+  evidence,
+  title,
+  showPalette = true,
+  showExact = true,
+}) {
   const { t } = useLanguage();
   const [draft, setDraft] = useState(value || "#aa87ff");
   const [recent, setRecent] = useStored("recentColors", []);
@@ -544,99 +557,111 @@ function ColorControl({ value, rgbValue, wPct, hasWhite, whiteDisabled, disabled
             }}
           />
         </div>
-        <div className="color-entry">
-          <span>HEX</span>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              apply(draft);
-            }}
-          >
-            <input
-              aria-label={t("inspector.colorHex")}
-              value={draft.toUpperCase()}
-              maxLength={7}
-              disabled={disabled}
-              onChange={(e) => setDraft(e.target.value)}
-            />
-            <button
-              aria-label={t("inspector.applyColor")}
-              disabled={disabled || !/^#[0-9a-f]{6}$/i.test(draft)}
-            >
-              <Icon name="check" size={15} />
-            </button>
-          </form>
-          <button
-            type="button"
-            className="text-button"
-            disabled={disabled || !/^#[0-9a-f]{6}$/i.test(draft)}
-            onClick={() => setSaved((v) => [...new Set([...v, draft])].slice(-14))}
-          >
-            {t("inspector.saveColor")}
-          </button>
-        </div>
-      </div>
-      <Collapsible
-        className="color-advanced"
-        data-rgbw-collapsible=""
-        trigger={<>{t(hasWhite ? "inspector.rgbw.channelsRgbw" : "inspector.rgbw.channelsRgb")} <span>{hasWhite ? "RGBW %" : "RGB %"}</span></>}
-        defaultIsOpen={false}
-      >
-        <RgbwSliders
-          rgb={Array.isArray(rgbValue) ? rgbValue : rgb}
-          wPct={wPct}
-          hasWhite={hasWhite}
-          disabled={disabled}
-          whiteDisabled={whiteDisabled}
-          onRgbChange={(nextRgb, channelIndex, channelValue) => {
-            let target = nextRgb;
-            if (followColorFade && Number.isInteger(channelIndex)) {
-              const base = fadeTargetRgb.current || (Array.isArray(rgbValue) ? rgbValue : rgb);
-              target = base.map((component, i) => (i === channelIndex ? channelValue : component));
-              fadeTargetRgb.current = target;
-            } else {
-              fadeTargetRgb.current = null;
-              setDraft(rgbToHex(target));
-            }
-            send({ a: "color", r: target[0], g: target[1], b: target[2], fade });
-          }}
-          onWhiteChange={(v) => send({ a: "white", v, fade })}
-        />
-      </Collapsible>
-      <Collapsible className="color-advanced" trigger={<>{t("inspector.exactValues")} <span>{mode} / HSV</span></>} defaultIsOpen={false}>
-        <div className="segments">
-          <button type="button" className={mode === "RGB" ? "active" : ""} onClick={() => setMode("RGB")}>
-            RGB
-          </button>
-          <button type="button" className={mode === "HSV" ? "active" : ""} onClick={() => setMode("HSV")}>
-            HSV
-          </button>
-        </div>
-        <div className="color-numbers">
-          {(mode === "RGB" ? ["R", "G", "B"] : ["H", "S", "V"]).map((name, i) => (
-            <label key={name}>
-              {name}
-              <input
-                aria-label={name}
-                type="number"
-                min="0"
-                max={mode === "HSV" && i === 0 ? 359 : 100}
-                value={(mode === "RGB" ? rgb : hsv)[i]}
+        {(showExact || showPalette) && (
+          <div className="color-entry">
+            {showExact && (
+              <>
+                <span>HEX</span>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    apply(draft);
+                  }}
+                >
+                  <input
+                    aria-label={t("inspector.colorHex")}
+                    value={draft.toUpperCase()}
+                    maxLength={7}
+                    disabled={disabled}
+                    onChange={(e) => setDraft(e.target.value)}
+                  />
+                  <button
+                    aria-label={t("inspector.applyColor")}
+                    disabled={disabled || !/^#[0-9a-f]{6}$/i.test(draft)}
+                  >
+                    <Icon name="check" size={15} />
+                  </button>
+                </form>
+              </>
+            )}
+            {showPalette && (
+              <button
+                type="button"
+                className="text-button"
                 disabled={disabled || !/^#[0-9a-f]{6}$/i.test(draft)}
-                onChange={(e) => {
-                  const v = [...(mode === "RGB" ? rgb : hsv)];
-                  v[i] = clamp(Number(e.target.value), 0, mode === "HSV" && i === 0 ? 359 : 100);
-                  setDraft(mode === "RGB" ? rgbToHex(v) : hsvToHex(...v));
-                }}
-              />
-            </label>
-          ))}
-        </div>
-        <Action disabled={disabled} onClick={() => apply(draft)}>
-          {t("common.apply")}
-        </Action>
-      </Collapsible>
-      {(saved.length > 0 || recent.length > 0) && (
+                onClick={() => setSaved((v) => [...new Set([...v, draft])].slice(-14))}
+              >
+                {t("inspector.saveColor")}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+      {showExact && (
+        <>
+          <Collapsible
+            className="color-advanced"
+            data-rgbw-collapsible=""
+            trigger={<>{t(hasWhite ? "inspector.rgbw.channelsRgbw" : "inspector.rgbw.channelsRgb")} <span>{hasWhite ? "RGBW %" : "RGB %"}</span></>}
+            defaultIsOpen={false}
+          >
+            <RgbwSliders
+              rgb={Array.isArray(rgbValue) ? rgbValue : rgb}
+              wPct={wPct}
+              hasWhite={hasWhite}
+              disabled={disabled}
+              whiteDisabled={whiteDisabled}
+              onRgbChange={(nextRgb, channelIndex, channelValue) => {
+                let target = nextRgb;
+                if (followColorFade && Number.isInteger(channelIndex)) {
+                  const base = fadeTargetRgb.current || (Array.isArray(rgbValue) ? rgbValue : rgb);
+                  target = base.map((component, i) => (i === channelIndex ? channelValue : component));
+                  fadeTargetRgb.current = target;
+                } else {
+                  fadeTargetRgb.current = null;
+                  setDraft(rgbToHex(target));
+                }
+                send({ a: "color", r: target[0], g: target[1], b: target[2], fade });
+              }}
+              onWhiteChange={(v) => send({ a: "white", v, fade })}
+            />
+          </Collapsible>
+          <Collapsible className="color-advanced" trigger={<>{t("inspector.exactValues")} <span>{mode} / HSV</span></>} defaultIsOpen={false}>
+            <div className="segments">
+              <button type="button" className={mode === "RGB" ? "active" : ""} onClick={() => setMode("RGB")}>
+                RGB
+              </button>
+              <button type="button" className={mode === "HSV" ? "active" : ""} onClick={() => setMode("HSV")}>
+                HSV
+              </button>
+            </div>
+            <div className="color-numbers">
+              {(mode === "RGB" ? ["R", "G", "B"] : ["H", "S", "V"]).map((name, i) => (
+                <label key={name}>
+                  {name}
+                  <input
+                    aria-label={name}
+                    type="number"
+                    min="0"
+                    max={mode === "HSV" && i === 0 ? 359 : 100}
+                    value={(mode === "RGB" ? rgb : hsv)[i]}
+                    disabled={disabled || !/^#[0-9a-f]{6}$/i.test(draft)}
+                    onChange={(e) => {
+                      const v = [...(mode === "RGB" ? rgb : hsv)];
+                      v[i] = clamp(Number(e.target.value), 0, mode === "HSV" && i === 0 ? 359 : 100);
+                      setDraft(mode === "RGB" ? rgbToHex(v) : hsvToHex(...v));
+                    }}
+                  />
+                </label>
+              ))}
+            </div>
+            <Action disabled={disabled} onClick={() => apply(draft)}>
+              {t("common.apply")}
+            </Action>
+          </Collapsible>
+        </>
+      )}
+      {showPalette && (saved.length > 0 || recent.length > 0) && (
         <Collapsible className="color-advanced" trigger={t("inspector.savedRecentColors")} defaultIsOpen={false}>
           {[
             [t("inspector.savedColors"), saved],
@@ -786,6 +811,10 @@ export default function Inspector({
   onSetupFollow,
   followBlockedTitle,
   hideHeader = false,
+  showColorPalette = true,
+  showExactColor = true,
+  showFixtureLock = true,
+  showFollowButton = true,
 }) {
   const { t } = useLanguage();
   const values = selected.map((f) => displayValues(state, f.id));
@@ -915,7 +944,7 @@ export default function Inspector({
           fixtureEditingBlocked={fixtureEditingBlocked}
           accentColor={hex || "#b49cfa"}
         />
-        {isArtNet && selectedIds.length > 0 && <FixtureLockControls
+        {showFixtureLock && isArtNet && selectedIds.length > 0 && <FixtureLockControls
           ids={selectedIds} lockedIds={lockedIds} allLocked={allLocked}
           disabled={selectionEditing || state.selecting || !canLock} send={send}
         />}
@@ -943,6 +972,8 @@ export default function Inspector({
               title={errorMessage(bridge.blockReason("color"), t)}
               send={send}
               fade={fade}
+              showPalette={showColorPalette}
+              showExact={showExactColor}
             />
           ) : (
             <p className="capability-note">{t("inspector.colorUnavailable")}</p>
@@ -956,7 +987,7 @@ export default function Inspector({
                 {t("inspector.degreesPerStep")}
               </span>
             </div>
-            {onStartFollow && (
+            {showFollowButton && onStartFollow && (
               <div className="inspector-follow">
                 <Button variant="primary" label={t("focus.startFollow")}
                   icon={<Icon name="target" size={16} />}

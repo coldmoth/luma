@@ -106,6 +106,9 @@ export default function Stage({
   followPanWrapIds = [],
   followDisabled = false,
   followDisabledTitle = "",
+  showMultiSelect = true,
+  showFollowButton = true,
+  showStatusBadges = true,
   chaserOverlay = null,
 }) {
   const { t } = useLanguage();
@@ -1796,7 +1799,7 @@ export default function Stage({
                           />
                         )}
                         <g transform={`rotate(${angle}) translate(${-w / 2} ${-h / 2})`}>{glyph(f)}</g>
-                        {locked && (
+                        {showStatusBadges && locked && (
                           <g className="fixture-lock-marker" role="img" aria-label={t("fixtureLock.locked")}
                             transform={`translate(${-w / 2} ${-h / 2})`}>
                             <title>{t("fixtureLock.locked")}</title>
@@ -1804,7 +1807,7 @@ export default function Stage({
                             <Icon name="lock" size={9} x={-4.5} y={-4.5} />
                           </g>
                         )}
-                        {liveVal?.muted ? (
+                        {showStatusBadges && (liveVal?.muted ? (
                           <g className="fixture-override-marker" data-fixture-muted="1" transform={`translate(${w / 2} ${-h / 2})`}>
                             <title>{t("inspector.fixtureMuted")}</title>
                             <circle r="5" />
@@ -1814,7 +1817,7 @@ export default function Stage({
                           <circle className="fixture-override-marker" data-fixture-manual="1" cx={w / 2} cy={-h / 2} r="4">
                             <title>{t("inspector.fixtureManual")}</title>
                           </circle>
-                        )}
+                        ))}
                         {ids && (
                           <text
                             x="0"
@@ -2375,7 +2378,7 @@ export default function Stage({
                 <span>{t("hall.orbit3d")}</span>
               </button>
             )}
-            {setFollowActive && (
+            {showFollowButton && setFollowActive && (
               <button
                 type="button"
                 data-follow-toggle
@@ -2424,7 +2427,7 @@ export default function Stage({
                 <span>{t("layout.marquee")}</span>
               </button>
             )}
-            {onStartDraft && (
+            {showMultiSelect && onStartDraft && (
               <button
                 ref={multiToggle}
                 type="button"

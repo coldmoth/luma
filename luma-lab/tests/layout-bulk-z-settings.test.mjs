@@ -75,6 +75,8 @@ test("Interface settings and bulk fixture height controls", async (t) => {
       for (const [language, messages] of Object.entries({ en, ru })) {
         await page.waitForFunction(() => typeof window.renderSettings === "function");
         await page.evaluate((lang) => window.renderSettings(lang), language);
+        assert.equal(await page.locator(".settings-mode-badge").textContent(), "MOCK");
+        await page.locator("[data-interface-subtabs]").getByText(messages["settings.interfaceTabView"], { exact: true }).click();
         const tools = page.locator(".tool-settings");
         for (const key of ["color", "pos", "zoom", "focus", "strobe"]) {
           const toggle = tools.getByRole("switch", { name: messages[`tool.${key}`], exact: true });
@@ -86,7 +88,7 @@ test("Interface settings and bulk fixture height controls", async (t) => {
         assert.equal(await tools.getByText(messages["settings.alwaysOn"], { exact: true }).count(), 0);
         assert.equal(await page.locator(".settings-classic-link").count(), 0);
         assert.equal(await page.getByText(messages["shell.classic"], { exact: true }).count(), 0);
-        assert.equal(await page.locator(".settings-mode-badge").textContent(), "MOCK");
+        await page.locator("[data-interface-subtabs]").getByText(messages["settings.interfaceTabGeneral"], { exact: true }).click();
       }
     });
 

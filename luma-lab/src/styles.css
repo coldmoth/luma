@@ -1006,6 +1006,10 @@ h1 {
     background 0.2s ease,
     box-shadow 0.2s ease;
 }
+.live-scenes-bar.persistent {
+  height: 54px;
+  box-sizing: border-box;
+}
 .live-scenes-bar.live {
   border-color: color-mix(in srgb, var(--green) 42%, var(--line));
   background: linear-gradient(
@@ -6360,20 +6364,34 @@ html:has(.page-scenes) { scrollbar-gutter: stable; }
 .scenes-group-head h3 { margin: 0; }
 .dock-pin-btn { border: 0; border-radius: 6px; padding: 7px; color: inherit; background: transparent; cursor: pointer; }
 .dock-pin-btn[aria-pressed="true"] { background: var(--color-background-accent, #514579); }
-.scenes-desk { display: grid; gap: 14px; margin-top: 12px; }
+.scenes-desk {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
 .desk-banks {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
+  flex: 0 0 auto;
 }
 .desk-banks-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .desk-reorder-toggle { min-width: 5.5rem; }
 .desk-stop-slot { display: flex; align-items: center; gap: 8px; }
-.desk-grid { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 8px; }
+.desk-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 8px;
+}
 .desk-channel {
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -6393,20 +6411,42 @@ html:has(.page-scenes) { scrollbar-gutter: stable; }
   background: var(--panel);
 }
 .desk-channel-card {
-  flex: 1;
+  flex: 0 0 auto;
+  min-height: 118px;
   align-content: start;
-  border-top-color: var(--desk-accent);
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  border-top: 3px solid var(--desk-accent);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+.desk-channel-fader {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
 }
 .desk-channel-card[data-toggleable="true"] {
   cursor: pointer;
   touch-action: manipulation;
   user-select: none;
 }
+.desk-channel[data-has-color="true"] .desk-channel-card {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--desk-accent) 24%, var(--panel)) 0%,
+    color-mix(in srgb, var(--desk-accent) 10%, var(--panel)) 100%
+  );
+  border-color: color-mix(in srgb, var(--desk-accent) 42%, var(--line));
+  border-top-color: var(--desk-accent);
+}
 .desk-channel.is-active .desk-channel-card,
 .desk-channel.is-flashing .desk-channel-card {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--desk-accent) 34%, var(--panel)) 0%,
+    color-mix(in srgb, var(--desk-accent) 15%, var(--panel)) 100%
+  );
   border-color: var(--desk-accent);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--desk-accent) 45%, transparent), inset 0 1px 16px color-mix(in srgb, var(--desk-accent) 12%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--desk-accent) 52%, transparent), inset 0 1px 18px color-mix(in srgb, var(--desk-accent) 16%, transparent);
 }
 .desk-channel-top { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
 .desk-channel-top .scene-card-gear { margin-inline-start: auto; }
@@ -6450,7 +6490,7 @@ button.desk-ch-title {
 }
 .desk-empty {
   opacity: 0.35;
-  min-height: 320px;
+  min-height: 100%;
   padding: 8px;
   justify-content: space-between;
   align-items: center;
@@ -6458,25 +6498,27 @@ button.desk-ch-title {
 .desk-empty-label { margin: auto 0; font-size: 12px; opacity: 0.7; }
 .desk-fader-wrap {
   position: relative;
-  height: 180px;
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 210px;
   display: flex;
   justify-content: center;
-  padding: 22px 0 10px;
+  padding: 24px 0 12px;
   user-select: none;
 }
 .desk-fader-value {
   position: absolute;
   top: 0;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  opacity: 0.85;
+  opacity: 0.9;
 }
 .desk-scale {
   position: absolute;
   left: 2px;
-  top: 22px;
-  bottom: 10px;
+  top: 24px;
+  bottom: 12px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -6487,14 +6529,14 @@ button.desk-ch-title {
 }
 .desk-fader {
   position: relative;
-  width: 56px;
+  width: 60px;
   height: 100%;
   touch-action: none;
   cursor: ns-resize;
 }
 .desk-fader-track {
-  position: absolute; left: 50%; transform: translateX(-50%); width: 14px; height: 100%; pointer-events: none;
-  border-radius: 7px;
+  position: absolute; left: 50%; transform: translateX(-50%); width: 16px; height: 100%; pointer-events: none;
+  border-radius: 8px;
   background: rgba(10, 13, 20, 0.85);
   box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.75);
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -6507,16 +6549,16 @@ button.desk-ch-title {
   bottom: 0;
   left: 0;
   width: 100%;
-  border-radius: 6px;
+  border-radius: 7px;
   background: linear-gradient(to top, color-mix(in srgb, var(--desk-accent) 60%, transparent), var(--desk-accent));
 }
 .desk-fader-handle {
   position: absolute;
   left: 50%;
-  width: 38px;
-  height: 20px;
+  width: 42px;
+  height: 24px;
   transform: translate(-50%, 50%);
-  border-radius: 5px;
+  border-radius: 6px;
   background: linear-gradient(180deg, #eef1f7 0%, #aeb5c4 48%, #777e8d 100%);
   border: 1px solid rgba(255, 255, 255, 0.65);
   box-shadow: 0 3px 8px rgba(0, 0, 0, 0.55);
@@ -6564,9 +6606,50 @@ button.desk-ch-title {
   border-color: #ffd3a3;
 }
 .desk-flash-button:disabled { opacity: 0.4; cursor: not-allowed; }
-@media (max-width: 959px) { .desk-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (min-width: 960px) and (min-height: 640px) {
+  .main.page-scenes:has(.scenes-desk) {
+    display: flex;
+    flex-direction: column;
+    height: calc(100dvh - var(--global-bar-height) - var(--bottom-nav-height));
+    padding: 12px 24px 14px;
+    overflow: hidden;
+  }
+  .main.page-scenes:has(.scenes-desk) > .page-heading {
+    display: none;
+  }
+  .main.page-scenes:has(.scenes-desk) > .section-heading {
+    flex: 0 0 auto;
+    margin-bottom: 8px;
+  }
+  .main.page-scenes:has(.scenes-desk) > .scenes-toolbar-row {
+    flex: 0 0 auto;
+    margin-bottom: 8px;
+  }
+  .main.page-scenes:has(.scenes-desk) > .scenes-desk {
+    flex: 1 1 auto;
+    min-height: 0;
+    margin-top: 0;
+    gap: 8px;
+  }
+  .main.page-scenes:has(.scenes-desk) .desk-channel {
+    height: 100%;
+    min-height: 0;
+  }
+  .main.page-scenes:has(.scenes-desk) .desk-fader-wrap {
+    min-height: 140px;
+  }
+  .main.page-scenes:has(.scenes-desk) .desk-buttons {
+    flex: 0 0 auto;
+    margin-top: 0;
+  }
+}
+@media (max-width: 959px) {
+  .desk-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .desk-fader-wrap { min-height: 220px; }
+}
 @media (max-width: 599px) {
   .desk-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .desk-fader-wrap { min-height: 190px; }
   .desk-empty { display: none; }
 }
 
@@ -6743,4 +6826,93 @@ button.scene-kind-chip:hover:not(:disabled) { border-color: rgba(255, 255, 255, 
   .hall-scenes-grid.compact, .hall-scenes-grid.side {
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
   }
+}
+
+/* Stage 2: Interface Settings & Console Density */
+.interface-subtabs {
+  display: flex;
+  align-items: center;
+  margin-bottom: 14px;
+}
+.interface-presets-head {
+  align-items: center;
+}
+.interface-presets-head-copy {
+  flex: 1;
+  min-width: 0;
+}
+.interface-presets-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.interface-preset-card {
+  width: 100%;
+  height: 100%;
+}
+.interface-preset-card-body {
+  display: grid;
+  gap: 4px;
+  text-align: start;
+}
+.interface-preset-card-body b {
+  font-size: 14px;
+}
+.interface-preset-card-body small {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+@media (max-width: 720px) {
+  .interface-presets-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.blackout {
+  min-width: 148px;
+}
+.interface-segmented-row,
+.interface-reset-row {
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.interface-reset-status {
+  margin: 0;
+  min-height: 1.25em;
+  font-size: 12px;
+  color: var(--accent-strong, #c9b5ff);
+}
+.shell[data-ui-density="tablet"] .stage-pill,
+.shell[data-ui-density="tablet"] .group-chip,
+.shell[data-ui-density="tablet"] .scenes-toolbar-row button,
+.shell[data-ui-density="tablet"] .desk-banks button,
+.shell[data-ui-density="tablet"] .inspect-controls button {
+  min-height: 44px;
+}
+.shell[data-ui-density="tablet"] .stage-pill {
+  padding: 8px 12px;
+  font-size: 13px;
+}
+.shell[data-ui-density="tablet"] .desk-channel-card {
+  padding: 10px;
+  gap: 8px;
+}
+.shell[data-ui-density="tablet"] .desk-fader-handle {
+  width: 46px;
+  height: 28px;
+}
+.shell[data-ui-density="tablet"] .scene-grid {
+  gap: 12px;
+}
+.shell[data-ui-density="tablet"] .inspect-controls {
+  gap: 14px;
+}
+.shell[data-ui-density="tablet"] .scene-color-swatches {
+  gap: 8px;
+}
+.shell[data-ui-density="tablet"] .scene-color-swatch {
+  width: 34px;
+  height: 34px;
 }

@@ -17,6 +17,7 @@ const { default: useHotkeys } = await vite.ssrLoadModule("/src/useHotkeys.jsx");
 const { SceneCards, LiveSceneBar, HallScenesPanel } = await vite.ssrLoadModule("/src/Scenes.jsx");
 const { default: Inspector, TactileCapsule } = await vite.ssrLoadModule("/src/Inspector.jsx");
 const { default: Settings } = await vite.ssrLoadModule("/src/Settings.jsx");
+const { default: InterfaceSettings } = await vite.ssrLoadModule("/src/InterfaceSettings.jsx");
 const scenes = ["Amber", "Blue"].map((label, i) => ({ id: label, label, kind: "layer", exec: "1." + (i + 1) }));
 const state = { config: { scenes }, panel_running: { Amber: true, Blue: true } };
 const render = (component, props) => renderToStaticMarkup(
@@ -34,8 +35,10 @@ test("legacy dim:false leaves both inspectors on and Settings describes the fixe
   globalThis.window = { location: { hostname: "localhost" } };
   try {
     const settings = render(Settings, props);
-    assert.match(settings, /Dimmer is always shown\. Choose extra controls in the inspector\./);
-    const controls = settings.split('class="tool-settings"')[1].split('class="settings-section"')[0];
+    assert.match(settings, /data-interface-subtabs/);
+    const viewSettings = render(InterfaceSettings, { ...props, initialSubTab: "view" });
+    assert.match(viewSettings, /Dimmer is always shown\. Choose extra controls in the inspector\./);
+    const controls = viewSettings.split('class="tool-settings"')[1].split('class="settings-section"')[0];
     assert.doesNotMatch(controls, /<b>Dimmer<\/b>/);
     assert.match(controls, /<b>Color<\/b>/);
   } finally { delete globalThis.window; }

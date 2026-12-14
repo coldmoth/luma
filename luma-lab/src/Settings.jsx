@@ -16,6 +16,7 @@ import { Icon } from "./Icons.jsx";
 import { useLanguage } from "./Language.jsx";
 import { bridge, isArtNetDriver } from "./client.mjs";
 import ShowsSettings from "./ShowsSettings.jsx";
+import InterfaceSettings from "./InterfaceSettings.jsx";
 import ArtNetSettings, { DeskSniffCard } from "./ArtNetSettings.jsx";
 import { qrSvgPath } from "./qr.mjs";
 import { errorMessage } from "./errors.mjs";
@@ -1658,6 +1659,9 @@ export default function Settings({
   setBeams,
   ids,
   setIds,
+  uiPrefs,
+  onUpdateUiPrefs,
+  onResetUiPrefs,
   onShortcuts,
   onOpenWizard,
   section: controlledSection,
@@ -1740,105 +1744,23 @@ export default function Settings({
       </nav>
       <div className="settings-content">
         {section === "interface" ? (
-          <>
-            <div className="section-heading">
-              <div>
-                <h2>{t("settings.interface")}</h2>
-              </div>
-              {languagePicker}
-            </div>
-
-            <section className="settings-section hall-view-settings">
-              <div className="settings-section-title">
-                <Icon name="hall" />
-                <div>
-                  <h3>{t("hall.plan")}</h3>
-                  <p>{t("settings.viewsHint")}</p>
-                </div>
-              </div>
-              <div className="settings-row">
-                <div>
-                  <b>{t("settings.defaultPerspective")}</b>
-                  <small>{t("settings.perspectiveHint")}</small>
-                </div>
-                <Switch
-                  value={!top}
-                  onChange={(v) => setTop(!v)}
-                  label={t("settings.perspectiveView")}
-                  isLabelHidden
-                />
-              </div>
-              <div className="settings-row">
-                <div>
-                  <b>{t("settings.lightBeams")}</b>
-                  <small>{t("settings.beamsHint")}</small>
-                </div>
-                <Switch
-                  value={beams}
-                  onChange={setBeams}
-                  label={t("settings.lightBeams")}
-                  isLabelHidden
-                />
-              </div>
-              <div className="settings-row">
-                <div>
-                  <b>{t("settings.fixtureNumbers")}</b>
-                  <small>{t("settings.idsHint")}</small>
-                </div>
-                <Switch
-                  value={ids}
-                  onChange={setIds}
-                  label={t("settings.fixtureNumbers")}
-                  isLabelHidden
-                />
-              </div>
-            </section>
-            <section className="settings-section hall-view-settings">
-              <div className="settings-section-title">
-                <Icon name="sun" />
-                <div>
-                  <h3>{t("settings.controls")}</h3>
-                  <p>{t("settings.controlsHint")}</p>
-                </div>
-              </div>
-              <div className="tool-settings">
-                {["color", "pos", "zoom", "focus", "strobe"].map(key => (
-                  <div className="settings-row" key={key}>
-                    <b>{t(`tool.${key}`)}</b>
-                    <Switch
-                      value={tools[key] !== false}
-                      label={t(`tool.${key}`)}
-                      isLabelHidden
-                      onChange={(v) => setTools({ ...tools, [key]: v })}
-                    />
-                  </div>
-                ))}
-              </div>
-            </section>
-            <section className="settings-section hall-view-settings shortcut-setting">
-              <div className="settings-section-title">
-                <Icon name="keyboard" />
-                <div>
-                  <h3>{t("common.shortcuts")}</h3>
-                  <p>{t("settings.hotkeyHint")}</p>
-                </div>
-              </div>
-              <Action onClick={onShortcuts}>
-                {t("settings.configure")}
-                <Icon name="arrow" size={15} />
-              </Action>
-            </section>
-            <div className="settings-status">
-              <span className="status-led" />
-              <div className="settings-status-copy">
-                <b>{mode === "mock" ? t("settings.isolatedLab") : "grandMA2"}</b>
-                <p>LUMA · ma2-panel v{bridgeVersion || __LUMA_HALL_VERSION__ || "3.4.0"}</p>
-              </div>
-              <div className="settings-status-right">
-                {mode === "mock" && <span className="settings-mode-badge">MOCK</span>}
-              </div>
-            </div>
-          </>
+          <InterfaceSettings
+            languagePicker={languagePicker}
+            top={top}
+            setTop={setTop}
+            beams={beams}
+            setBeams={setBeams}
+            ids={ids}
+            setIds={setIds}
+            tools={tools}
+            setTools={setTools}
+            uiPrefs={uiPrefs}
+            onUpdateUiPrefs={onUpdateUiPrefs}
+            onResetUiPrefs={onResetUiPrefs}
+            onShortcuts={onShortcuts}
+            mode={mode}
+            bridgeVersion={bridgeVersion}
+          />
         ) : section === "system" ? (
           isArtNetDriver(state.status) ? (
             <ArtNetSettings state={state} section="connection" />

@@ -108,6 +108,7 @@ export default function InspectorDock({
   selectionEditing,
   scenesPanel,
   compactScenesPanel,
+  showScenesTab = true,
   renderCapsule,
   renderInspector,
 }) {
@@ -118,6 +119,7 @@ export default function InspectorDock({
   const selectionKey = selected.map((f) => f.id).join(",");
   const [dockPinned, setDockPinned] = useStored("dockTabPinned", false);
   const [sideTab, setSideTab] = useState(hasSelection ? "control" : "scenes");
+  const activeTab = showScenesTab ? sideTab : "control";
   const prevSelectionKey = useRef(selectionKey);
 
   useEffect(() => {
@@ -140,53 +142,55 @@ export default function InspectorDock({
     return (
       <div
         className="inspector-dock side"
-        data-mode={sideTab === "control" && hasSelection ? "inspector" : sideTab}
+        data-mode={activeTab === "control" && hasSelection ? "inspector" : activeTab}
       >
         <InspectorResizer size={size} />
-        <div className="dock-switcher-bar" inert={selectionEditing || undefined}>
-          <div className="dock-switcher-row">
-          <SegmentedControl
-            value={sideTab}
-            onChange={setSideTab}
-            label={t("inspector.panelMode")}
-            size="sm"
-            layout="fill"
-            className="dock-segmented"
-          >
-            <SegmentedControlItem
-              value="control"
-              label={t("inspector.tabControl")}
-              icon={<Icon name="sun" size={14} />}
-            />
-            <SegmentedControlItem
-              value="scenes"
-              label={t("nav.scenes")}
-              icon={<Icon name="scenes" size={14} />}
-            />
-          </SegmentedControl>
-          <IconButton className="dock-pin-btn" variant={dockPinned ? "secondary" : "ghost"} size="sm" aria-pressed={dockPinned} label={t(dockPinned ? "inspector.unpinTab" : "inspector.pinTab")} tooltip={t(dockPinned ? "inspector.unpinTab" : "inspector.pinTab")} icon={<Icon name="pin" size={15} />} onClick={() => setDockPinned(!dockPinned)} />
-          </div>
-          {sideTab === "scenes" && hasSelection && (
-            <button
-              type="button"
-              className="dock-selection-pill"
-              onClick={() => setSideTab("control")}
+        {showScenesTab && (
+          <div className="dock-switcher-bar" inert={selectionEditing || undefined}>
+            <div className="dock-switcher-row">
+            <SegmentedControl
+              value={sideTab}
+              onChange={setSideTab}
+              label={t("inspector.panelMode")}
+              size="sm"
+              layout="fill"
+              className="dock-segmented"
             >
-              <span
-                className="capsule-dot"
-                style={{ background: primaryColor, boxShadow: `0 0 8px ${primaryColor}` }}
+              <SegmentedControlItem
+                value="control"
+                label={t("inspector.tabControl")}
+                icon={<Icon name="sun" size={14} />}
               />
-              <span>{t("inspector.backToControl", { count })}</span>
-              <Icon name="arrow" size={13} />
-            </button>
-          )}
-        </div>
+              <SegmentedControlItem
+                value="scenes"
+                label={t("nav.scenes")}
+                icon={<Icon name="scenes" size={14} />}
+              />
+            </SegmentedControl>
+            <IconButton className="dock-pin-btn" variant={dockPinned ? "secondary" : "ghost"} size="sm" aria-pressed={dockPinned} label={t(dockPinned ? "inspector.unpinTab" : "inspector.pinTab")} tooltip={t(dockPinned ? "inspector.unpinTab" : "inspector.pinTab")} icon={<Icon name="pin" size={15} />} onClick={() => setDockPinned(!dockPinned)} />
+            </div>
+            {sideTab === "scenes" && hasSelection && (
+              <button
+                type="button"
+                className="dock-selection-pill"
+                onClick={() => setSideTab("control")}
+              >
+                <span
+                  className="capsule-dot"
+                  style={{ background: primaryColor, boxShadow: `0 0 8px ${primaryColor}` }}
+                />
+                <span>{t("inspector.backToControl", { count })}</span>
+                <Icon name="arrow" size={13} />
+              </button>
+            )}
+          </div>
+        )}
         <div
           className="inspector-body"
           id="fixture-inspector"
           inert={selectionEditing || undefined}
         >
-          {sideTab === "scenes" ? (
+          {activeTab === "scenes" ? (
             scenesPanel
           ) : hasSelection ? (
             renderInspector({ hideHeader: false })
@@ -206,7 +210,7 @@ export default function InspectorDock({
 
   // Portrait tablet / narrow viewport (< 840px): NEVER crushes Stage!
   if (!hasSelection) {
-    if (page !== "hall") return null;
+    if (page !== "hall" || !showScenesTab) return null;
     return (
       <div className="portrait-deck is-scenes" id="fixture-inspector">
         {compactScenesPanel}

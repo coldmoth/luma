@@ -24,6 +24,7 @@ function DeskFader({ scene, label, kind, isOn, value, blocked, goBlock, offBlock
 
   const [draft, setDraft] = useState(null);
   const dragging = useRef(false);
+  const dragRect = useRef(null);
   const activePointerId = useRef(null);
   const settleTimer = useRef(null);
   const activeInGesture = useRef(isOn);
@@ -37,6 +38,7 @@ function DeskFader({ scene, label, kind, isOn, value, blocked, goBlock, offBlock
   useEffect(() => {
     if (blocked) {
       dragging.current = false;
+      dragRect.current = null;
       activePointerId.current = null;
       clearTimeout(settleTimer.current);
       settleTimer.current = null;
@@ -48,6 +50,18 @@ function DeskFader({ scene, label, kind, isOn, value, blocked, goBlock, offBlock
       lastSentVal.current = displayValue;
     }
   }, [blocked, displayValue, isOn]);
+
+  useEffect(() => {
+    const invalidate = () => {
+      if (dragging.current) dragRect.current = null;
+    };
+    window.addEventListener("resize", invalidate);
+    window.addEventListener("scroll", invalidate, true);
+    return () => {
+      window.removeEventListener("resize", invalidate);
+      window.removeEventListener("scroll", invalidate, true);
+    };
+  }, []);
 
   function holdDraftUntilSettled(ms = 1200) {
     clearTimeout(settleTimer.current);
@@ -117,7 +131,7 @@ function DeskFader({ scene, label, kind, isOn, value, blocked, goBlock, offBlock
   }
 
   function updateFromPointer(e, final = false) {
-    const rect = e.currentTarget.getBoundingClientRect();
+    const rect = dragRect.current || (dragRect.current = e.currentTarget.getBoundingClientRect());
     const raw = rect.height > 0 ? ((rect.bottom - e.clientY) / rect.height) * 100 : 0;
     const v = Math.max(0, Math.min(100, Math.round(raw)));
     currentVal.current = v;
@@ -183,6 +197,7 @@ function DeskFader({ scene, label, kind, isOn, value, blocked, goBlock, offBlock
           clearTimeout(settleTimer.current);
           settleTimer.current = null;
           dragging.current = true;
+          dragRect.current = e.currentTarget.getBoundingClientRect();
           activePointerId.current = e.pointerId;
           activeInGesture.current = isOn;
           e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -196,6 +211,7 @@ function DeskFader({ scene, label, kind, isOn, value, blocked, goBlock, offBlock
             activePointerId.current = null;
             updateFromPointer(e, true);
             dragging.current = false;
+            dragRect.current = null;
             holdDraftUntilSettled();
           }
         }}
@@ -204,6 +220,7 @@ function DeskFader({ scene, label, kind, isOn, value, blocked, goBlock, offBlock
             activePointerId.current = null;
             commitValue(currentVal.current, { force: true });
             dragging.current = false;
+            dragRect.current = null;
             holdDraftUntilSettled();
           }
         }}
@@ -234,6 +251,7 @@ function DeskChannel({
   startFlash,
   stopFlash,
   onEditEffect,
+  showFadeBadge = true,
   t, reordering, move, canLeft, canRight, onDragStart, onDrop,
 }) {
   const toggleRef = useRef(null);
@@ -261,6 +279,7 @@ function DeskChannel({
       onDrop={onDrop}
       data-desk-channel={scene.id}
       data-scene-kind={kind}
+      data-has-color={scene.color ? "true" : undefined}
     >
       <div className="desk-channel-card" data-toggleable={canToggleCard}
         onClick={(event) => {
@@ -289,7 +308,7 @@ function DeskChannel({
           )}
         </small>
 
-        <CueFadeBadge scene={scene} />
+        {showFadeBadge && <CueFadeBadge scene={scene} />}
         {scene.effect && onEditEffect && (
           <Button size="sm" variant="secondary" className="desk-edit-effect"
             label={t("artnet.editEffect")} isDisabled={reordering} onClick={() => onEditEffect(scene)} />
@@ -337,7 +356,7 @@ function DeskChannel({
   );
 }
 
-export default function ScenesDesk({ state, filter, onEditEffect = null }) {
+export default function ScenesDesk({ state, filter, onEditEffect = null, showActiveBar = true, showFadeBadge = true }) {
   const { t } = useLanguage();
   const [bank, setBank] = useState(0);
   const [reordering, setReordering] = useState(false);
@@ -381,7 +400,7 @@ export default function ScenesDesk({ state, filter, onEditEffect = null }) {
 
   return (
     <div className="scenes-desk" data-scenes-desk="" data-scenes-reordering={reordering}>
-      <LiveSceneBar state={state} />
+      {showActiveBar && <LiveSceneBar state={state} persistent />}
       <div className="desk-banks">
         <div className="desk-banks-group">
           <Button size="sm" variant="secondary" className="desk-reorder-toggle" label={t(reordering ? "common.done" : "scenes.reorder")} isDisabled={!reordering && (!!reorderBlock || all.length < 2)} onClick={() => setReordering(!reordering)} />
@@ -458,6 +477,7 @@ export default function ScenesDesk({ state, filter, onEditEffect = null }) {
               startFlash={startFlash}
               stopFlash={stopFlash}
               onEditEffect={onEditEffect}
+              showFadeBadge={showFadeBadge}
               t={t}
               reordering={reordering}
               canLeft={!reorderBlock && visibleIds.indexOf(scene.id) > 0}

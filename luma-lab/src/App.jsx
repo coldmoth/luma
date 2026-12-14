@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
@@ -30,6 +30,7 @@ import { fixtureLockSet, isFixtureLocked } from "./LockedFixturesBanner.jsx";
 import { activeCues, commonValue, displayValues, rgbToHex, resolveFollowTargets, parseNavState, formatNavHash } from "./model.mjs";
 import { useLanguage } from "./Language.jsx";
 import { errorMessage } from "./errors.mjs";
+import { DEFAULT_UI_PREFS, normalizeUiPrefs } from "./uiPrefs.mjs";
 
 const NAV = ["hall", "fixtures", "scenes", "layout", "settings"];
 const PAGE_SUBTITLE = {
@@ -73,12 +74,17 @@ export default function App() {
   const [showTrusses, setShowTrusses] = useStored("showTrusses", true);
   const [compactIcons, setCompactIcons] = useStored("compactIcons", false);
   const [tools, setTools] = useStored("tools", {});
+  const [rawUiPrefs, setRawUiPrefs] = useStored("uiPrefs", DEFAULT_UI_PREFS);
+  const uiPrefs = useMemo(() => normalizeUiPrefs(rawUiPrefs), [rawUiPrefs]);
+  const [scenesViewMode, setScenesViewMode] = useStored("scenesViewMode", uiPrefs.scenesDefaultView);
   const [step, setStep] = useStored("moveStep", 0.15);
   const [fade, setFade] = useStored("colorFade", 0);
   const [visualSettings, setVisualSettings] = useStored("visualOverrides", {});
   const [shortcutSettings, setShortcutSettings] = useStored("sceneShortcuts", {});
   const [modal, setModal] = useState(null);
   const [armed, setArmed] = useState(false);
+  const [clickArmed, setClickArmed] = useState(false);
+  const blackoutArmTimer = useRef(null);
   const [groupLabel, setGroupLabel] = useState("");
   const [groupEditor, setGroupEditor] = useState(null);
   const [editorPlan, setEditorPlan] = useState(null);
@@ -119,6 +125,32 @@ export default function App() {
     bridge.connect();
     return () => bridge.disconnect();
   }, []);
+
+  function updateUiPrefs(patch) {
+    setRawUiPrefs((prev) => normalizeUiPrefs({ ...prev, ...patch }));
+    if (patch && "scenesDefaultView" in patch) {
+      setScenesViewMode(patch.scenesDefaultView);
+    }
+  }
+
+  function resetUiPrefs() {
+    setRawUiPrefs({ ...DEFAULT_UI_PREFS });
+    setTop(false);
+    setBeams(true);
+    setIds(true);
+    setTools({});
+    setScenesViewMode(DEFAULT_UI_PREFS.scenesDefaultView);
+  }
+
+  useEffect(() => {
+    if (!uiPrefs.hallShowFollow && followActive) {
+      setFollowActive(false);
+      setFollowTarget(null);
+      followQueued.current = null;
+    }
+  }, [uiPrefs.hallShowFollow, followActive]);
+
+  useEffect(() => () => clearTimeout(blackoutArmTimer.current), []);
 
   function openSettings(tab = "interface") {
     setSettingsTab(tab);
@@ -321,7 +353,7 @@ export default function App() {
     }
   }
 
-  useHotkeys({
+  const { disarm: disarmHotkeyBlackout } = useHotkeys({
     state,
     step,
     slots,
@@ -480,6 +512,34 @@ export default function App() {
   const blackoutActive = phase === "active";
   const blackoutBlock = bridge.blockReason("blackout");
   const blackoutClearBlock = bridge.blockReason("blackout_clear");
+  const blackoutArmed = armed || clickArmed;
+
+  useEffect(() => {
+    if (blackoutActive || blackoutBlock || !uiPrefs.confirmBlackout) {
+      clearTimeout(blackoutArmTimer.current);
+      setClickArmed(false);
+    }
+  }, [blackoutActive, blackoutBlock, uiPrefs.confirmBlackout]);
+
+  function handleBlackoutClick() {
+    if (blackoutActive) {
+      clearTimeout(blackoutArmTimer.current);
+      setClickArmed(false);
+      disarmHotkeyBlackout();
+      action({ a: "blackout", target: "restore", release: true });
+      return;
+    }
+    if (uiPrefs.confirmBlackout && !blackoutArmed) {
+      setClickArmed(true);
+      clearTimeout(blackoutArmTimer.current);
+      blackoutArmTimer.current = setTimeout(() => setClickArmed(false), 3000);
+      return;
+    }
+    clearTimeout(blackoutArmTimer.current);
+    setClickArmed(false);
+    disarmHotkeyBlackout();
+    action({ a: "blackout", target: "blackout", release: true });
+  }
   const masterBlock = bridge.blockReason("master");
   const bpmBlock = bridge.blockReason("bpm_set");
   const phaseBlock = bridge.blockReason("effect_phase_reset");
@@ -612,6 +672,7 @@ export default function App() {
     <div
       ref={inspectorSize.shell}
       className="shell"
+      data-ui-density={uiPrefs.uiDensity}
     >
       {/* Unified Studio Top Bar (56px, full-width, centered navigation on >= 960px) */}
       <header className="global-bar">
@@ -820,10 +881,10 @@ export default function App() {
             />
           </div>
           <button
-            className={`blackout ${blackoutActive ? "active" : ""} ${armed ? "armed" : ""}`}
+            className={`blackout ${blackoutActive ? "active" : ""} ${blackoutArmed ? "armed" : ""}`}
             disabled={!!blackoutBlock}
             title={errorMessage(blackoutBlock, t)}
-            onClick={() => action({ a: "blackout", target: blackoutActive ? "restore" : "blackout", release: true })}
+            onClick={handleBlackoutClick}
           >
             <Icon name="power" size={16} />
             <span>
@@ -833,7 +894,9 @@ export default function App() {
                   ? t("shell.restore")
                   : armed
                     ? t("shell.pressBAgain")
-                    : "Blackout"}
+                    : clickArmed
+                      ? t("shell.clickBlackoutAgain")
+                      : "Blackout"}
             </span>
             <kbd>B</kbd>
           </button>
@@ -945,9 +1008,9 @@ export default function App() {
             </div>
           )}
 
-          {armed && (
+          {blackoutArmed && (
             <div className="arm-banner" role="status">
-              {t("shell.blackoutArmed")}
+              {armed ? t("shell.blackoutArmed") : t("shell.blackoutClickArmed")}
             </div>
           )}
           </div>
@@ -1102,6 +1165,9 @@ export default function App() {
                 followPanWrapIds={followInfo.panWrapIds}
                 followDisabled={Boolean(followBlock)}
                 followDisabledTitle={errorMessage(followBlock, t) || ""}
+                showMultiSelect={uiPrefs.hallShowMultiSelect}
+                showFollowButton={uiPrefs.hallShowFollow}
+                showStatusBadges={uiPrefs.hallShowStatusBadges}
                 chaserOverlay={chaserStudioOpen ? chaserOverlay : null}
               />
               {chaserStudioOpen && (
@@ -1156,6 +1222,12 @@ export default function App() {
               }}
               onClassicEditor={state.status?.mock === true ? () => setModal("sceneEditor") : undefined}
               onShortcuts={() => setModal("shortcuts")}
+              viewMode={scenesViewMode}
+              onViewModeChange={setScenesViewMode}
+              tileCols={uiPrefs.scenesTileCols}
+              showActiveBar={uiPrefs.scenesShowActiveBar}
+              showFadeBadge={uiPrefs.scenesShowFadeBadge}
+              groupByKind={uiPrefs.scenesGroupByKind}
             />
           )}
 
@@ -1186,6 +1258,9 @@ export default function App() {
               }}
               section={settingsTab}
               onSectionChange={setSettingsTab}
+              uiPrefs={uiPrefs}
+              onUpdateUiPrefs={updateUiPrefs}
+              onResetUiPrefs={resetUiPrefs}
               onShortcuts={() => setModal("shortcuts")}
               onOpenWizard={() => setWizardOpen(true)}
             />
@@ -1201,12 +1276,14 @@ export default function App() {
             groupLabel={inspectorGroup}
             primaryColor={primaryColor}
             selectionEditing={!!draft}
+            showScenesTab={uiPrefs.inspectorScenesTab}
             scenesPanel={
               <HallScenesPanel
                 state={state}
                 slots={slotIds}
                 compact={false}
                 inert={!!draft}
+                showFadeBadge={uiPrefs.scenesShowFadeBadge}
                 onRecord={() => setModal("recordScene")}
                 onCreateChaser={() => {
                   setPage("hall");
@@ -1222,6 +1299,7 @@ export default function App() {
                 slots={slotIds}
                 compact
                 inert={!!draft}
+                showFadeBadge={uiPrefs.scenesShowFadeBadge}
                 onAllScenes={() => setPage("scenes")}
               />
             }
@@ -1260,6 +1338,10 @@ export default function App() {
                 onClear={clearSelection}
                 onCreateGroup={openCreateGroupFromSelection}
                 hideHeader={hideHeader}
+                showColorPalette={uiPrefs.inspectorColorPalette}
+                showExactColor={uiPrefs.inspectorExactColor}
+                showFixtureLock={uiPrefs.inspectorFixtureLock}
+                showFollowButton={uiPrefs.hallShowFollow}
               />
             )}
           />

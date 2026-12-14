@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import json
 import math
 from pathlib import Path
+import re
 import time
 from urllib.parse import urlsplit
 import uuid
@@ -200,15 +201,40 @@ def _edit(engine, msg, selected):
         )
     elif a in {"fixture_pos", "fixture_update", "plan_save", "layout_save"}:
         _positions(engine, msg)
+    elif a == "scene_kind_set":
+        if sid not in engine.scenes:
+            raise ValueError("Unknown scene")
+        if not any(k in msg for k in ("kind", "flash_mode", "color")):
+            raise ValueError("Invalid scene kind")
+        scene = engine.scenes[sid]
+        snapshot = deepcopy(scene)
+        try:
+            if "kind" in msg:
+                if msg["kind"] not in SCENE_KINDS:
+                    raise ValueError("Invalid scene kind")
+                scene["kind"] = msg["kind"]
+            if "flash_mode" in msg:
+                if msg["flash_mode"] not in ("temp", "flash"):
+                    raise ValueError("Invalid flash mode")
+                scene["flash_mode"] = msg["flash_mode"]
+            if "color" in msg:
+                color = msg["color"]
+                if color is None or color == "":
+                    scene.pop("color", None)
+                elif isinstance(color, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+                    scene["color"] = color.lower()
+                else:
+                    raise ValueError("Invalid scene color")
+            engine.save()
+        except Exception:
+            scene.clear()
+            scene.update(snapshot)
+            raise
     else:
         if a in {"scene_fade", "scene_fade_set"}:
             obj, key, value = plan, "scene_fade", number(msg.get("fade", msg.get("v")), 0, 3600)
         elif a == "scene_rename":
             obj, key, value = engine.scenes[sid], "label", _label(msg)
-        elif a == "scene_kind_set":
-            if msg.get("kind") not in SCENE_KINDS:
-                raise ValueError("Invalid scene kind")
-            obj, key, value = engine.scenes[sid], "kind", msg["kind"]
         elif a == "scene_reorder":
             ids = msg["ids"]
             if not isinstance(ids, list) or len(ids) != len(engine.scenes) or set(ids) != engine.scenes.keys():

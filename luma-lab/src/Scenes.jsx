@@ -413,7 +413,19 @@ function SceneEffectBadge({ scene }) {
   );
 }
 
-export function SceneCards({ state, slots, full = false, filter = "all", deleteMode = false, selectedDeleteIds = null, onToggleDeleteSelect = null, onQuickDelete = null, onEditEffect = null }) {
+export function SceneCards({
+  state,
+  slots,
+  full = false,
+  filter = "all",
+  deleteMode = false,
+  selectedDeleteIds = null,
+  onToggleDeleteSelect = null,
+  onQuickDelete = null,
+  onEditEffect = null,
+  tileCols = 8,
+  showFadeBadge = true,
+}) {
   const { t } = useLanguage();
   const [pending, setPending] = useState(null);
   const { stopping } = useSceneTransitions(state);
@@ -461,7 +473,7 @@ export function SceneCards({ state, slots, full = false, filter = "all", deleteM
       </Empty>
     );
   return (
-    <div className={`scene-grid ${full ? "full" : ""}`}>
+    <div className={`scene-grid ${full ? "full" : ""}`} style={{ "--scene-cols": tileCols }}>
       {flashReasonId && <FlashBlockStatus id={flashReasonId} reason={flashBlock} />}
       {scenes.map((scene) => {
         const i = allScenes.indexOf(scene);
@@ -544,7 +556,7 @@ export function SceneCards({ state, slots, full = false, filter = "all", deleteM
               </button>
               <div className={`scene-detail ${!full ? "compact" : ""} ${flashing ? "is-live" : ""}`}>
                 <span className="scene-detail-meta" title={t("scenes.executorHint", { executor: scene.exec })}>{scene.exec}</span>
-                <CueFadeBadge scene={scene} />
+                {showFadeBadge && <CueFadeBadge scene={scene} />}
                 <SceneKindSwitcher scene={scene} />
                 {full && <SceneCardSettings scene={scene} disabled={false} isArtNet={isArtNetDriver(state.status)} onEditEffect={onEditEffect} />}
               </div>
@@ -623,7 +635,7 @@ export function SceneCards({ state, slots, full = false, filter = "all", deleteM
             </button>
             {!deleteMode && <div className={`scene-detail ${!full ? "compact" : ""} ${active === true || isStopping || flashing ? "is-live" : ""}`}>
               {!local && <span className="scene-detail-meta" title={t("scenes.executorHint", { executor: scene.exec })}>{scene.exec}</span>}
-              <CueFadeBadge scene={scene} />
+              {showFadeBadge && <CueFadeBadge scene={scene} />}
               <SceneKindSwitcher scene={scene} />
               <div className="scene-detail-actions">
                 {!full && scene.effect && onEditEffect && (
@@ -700,6 +712,7 @@ export function HallScenesPanel({
   onShortcuts,
   onAllScenes,
   inert = false,
+  showFadeBadge = true,
 }) {
   const { t } = useLanguage();
   const [pending, setPending] = useState(null);
@@ -875,7 +888,7 @@ export function HallScenesPanel({
                       </kbd>
                     )}
                   </div>
-                  <CueFadeBadge scene={scene} />
+                  {showFadeBadge && <CueFadeBadge scene={scene} />}
                   <div className="hall-scene-tile-bottom">
                     <span className={`hall-scene-state ${flashing ? "is-live" : ""}`}>
                       {flashing ? `⚡ ${t("scenes.flashHolding")}` : t("scenes.flashHold")}
@@ -927,7 +940,7 @@ export function HallScenesPanel({
                       </kbd>
                     )}
                   </div>
-                  <CueFadeBadge scene={scene} />
+                  {showFadeBadge && <CueFadeBadge scene={scene} />}
                   <div className="hall-scene-tile-bottom">
                     {flashing ? (
                       <span className="hall-scene-state is-live">⚡ {t("scenes.flashHolding")}</span>
@@ -1359,10 +1372,27 @@ export function RecordSceneModal({ state, onClose }) {
   );
 }
 
-export default function Scenes({ state, slots, onRecord, onCreateChaser, onEditEffect, onClassicEditor, onShortcuts, onNavigate }) {
+export default function Scenes({
+  state,
+  slots,
+  onRecord,
+  onCreateChaser,
+  onEditEffect,
+  onClassicEditor,
+  onShortcuts,
+  onNavigate,
+  viewMode: controlledViewMode,
+  onViewModeChange,
+  tileCols = 8,
+  showActiveBar = true,
+  showFadeBadge = true,
+  groupByKind = true,
+}) {
   const { t } = useLanguage();
   const [filter, setFilter] = useState("all");
-  const [viewMode, setViewMode] = useStored("scenesViewMode", "cards");
+  const [storedViewMode, setStoredViewMode] = useStored("scenesViewMode", "cards");
+  const viewMode = controlledViewMode ?? storedViewMode;
+  const setViewMode = onViewModeChange ?? setStoredViewMode;
   const activeCueCount = activeCues(state).length;
   const activeLabel = t("nav.active");
   const [deleteMode, setDeleteMode] = useState(false);
@@ -1532,7 +1562,7 @@ export default function Scenes({ state, slots, onRecord, onCreateChaser, onEditE
           </div>
         </div>
       )}
-      {viewMode === "cards" && !deleteMode && <LiveSceneBar state={state} slots={slots} persistent />}
+      {showActiveBar && viewMode === "cards" && !deleteMode && <LiveSceneBar state={state} slots={slots} persistent />}
       {viewMode === "active" ? (
         <ActiveCuesView state={state} bridge={bridge} isArtNet={isArtNetDriver(state.status)}
           onNavigate={(target) => {
@@ -1540,7 +1570,7 @@ export default function Scenes({ state, slots, onRecord, onCreateChaser, onEditE
             else onNavigate?.(target);
           }}
         />
-      ) : viewMode === "desk" ? <ScenesDesk state={state} filter={filter} onEditEffect={onEditEffect} /> : <>
+      ) : viewMode === "desk" ? <ScenesDesk state={state} filter={filter} onEditEffect={onEditEffect} showActiveBar={showActiveBar} showFadeBadge={showFadeBadge} /> : <>
       <div className="scene-fade">
         <Range
           label={t("scenes.fade")}
@@ -1559,7 +1589,7 @@ export default function Scenes({ state, slots, onRecord, onCreateChaser, onEditE
           {t("scenes.fadeHint")}
         </p>
       </div>
-      {filter === "all" && groupPlaybackScenes(allScenes).length > 1 ? groupPlaybackScenes(allScenes).map(group => <section className="scenes-group" key={group.key}><div className="scenes-group-head"><h3>{t({ scene: "scenes.filterScenes", layer: "scenes.filterLayers", flash: "scenes.filterFlash", chaser: "scenes.filterChasers" }[group.kind])}</h3><Badge variant="neutral" label={String(group.scenes.length)} /></div><SceneCards state={state} slots={slots} filter={group.kind} full deleteMode={deleteMode} selectedDeleteIds={selectedDeleteIds} onToggleDeleteSelect={toggleDeleteSelect} onQuickDelete={quickDeleteScene} onEditEffect={onEditEffect} /></section>) : <SceneCards state={state} slots={slots} filter={filter} full deleteMode={deleteMode} selectedDeleteIds={selectedDeleteIds} onToggleDeleteSelect={toggleDeleteSelect} onQuickDelete={quickDeleteScene} onEditEffect={onEditEffect} />}
+      {groupByKind && filter === "all" && groupPlaybackScenes(allScenes).length > 1 ? groupPlaybackScenes(allScenes).map(group => <section className="scenes-group" key={group.key}><div className="scenes-group-head"><h3>{t({ scene: "scenes.filterScenes", layer: "scenes.filterLayers", flash: "scenes.filterFlash", chaser: "scenes.filterChasers" }[group.kind])}</h3><Badge variant="neutral" label={String(group.scenes.length)} /></div><SceneCards state={state} slots={slots} filter={group.kind} full deleteMode={deleteMode} selectedDeleteIds={selectedDeleteIds} onToggleDeleteSelect={toggleDeleteSelect} onQuickDelete={quickDeleteScene} onEditEffect={onEditEffect} tileCols={tileCols} showFadeBadge={showFadeBadge} /></section>) : <SceneCards state={state} slots={slots} filter={filter} full deleteMode={deleteMode} selectedDeleteIds={selectedDeleteIds} onToggleDeleteSelect={toggleDeleteSelect} onQuickDelete={quickDeleteScene} onEditEffect={onEditEffect} tileCols={tileCols} showFadeBadge={showFadeBadge} />}
       </>}
     </>
   );

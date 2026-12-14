@@ -1,3 +1,4 @@
+import { CueFadeBadge } from "./CueFadeControl.jsx";
 import React, { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import { Badge } from "@astryxdesign/core/Badge";
@@ -314,7 +315,7 @@ function DeskChannel({
         <span className="desk-ch-num">{num}</span>
         {reordering && <><button type="button" aria-label={t("scenes.moveLeft")} disabled={!canLeft} onClick={() => move(-1)}>←</button><button type="button" aria-label={t("scenes.moveRight")} disabled={!canRight} onClick={() => move(1)}>→</button></>}
         <SceneKindSwitcher scene={scene} />
-        <SceneCardSettings scene={scene} disabled={false} />
+        <SceneCardSettings scene={scene} disabled={false} isArtNet={isArtNetDriver(status)} />
       </div>
 
       <strong className="desk-ch-title" title={label}>{label}</strong>
@@ -325,6 +326,7 @@ function DeskChannel({
         )}
       </small>
 
+      <CueFadeBadge scene={scene} />
       {local && <div className="desk-local-controls">
         <Badge variant="neutral" label={scene.effect ? effectTypeLabel(scene.effect.type, t) : t("scenes.localBadge")} />
         <Button size="lg" variant="primary" label={t(on ? "scenes.localOff" : "scenes.localOn")}

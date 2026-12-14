@@ -1,3 +1,4 @@
+import { CueFadeBadge } from "./CueFadeControl.jsx";
 import React, { useId, useRef, useState } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
@@ -117,6 +118,7 @@ function ActiveCueCard({ scene, state, isArtNet, send, stop, blocks, index }) {
       <div className="active-cue-card-heading">
         <h2>{name}</h2>
         <Badge variant={flashing ? "warning" : "neutral"} label={t(kind)} />
+        <CueFadeBadge scene={scene} />
         <Button className="active-cue-off" variant="secondary" label={t("activeCues.off")}
           aria-label={t("scenes.stopName", { name })} isDisabled={!!blocks.off}
           title={errorMessage(blocks.off, t) || undefined} onClick={() => stop(scene)} />

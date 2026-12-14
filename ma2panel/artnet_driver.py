@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 import socket
 import struct
+from threading import RLock
 import time
 import uuid
 
@@ -16,6 +17,8 @@ SCENE_KINDS = {"scene", "layer", "flash", "chaser"}
 DIMMERS = {"dimmer", "dimmer2"}
 RGB = ("red", "green", "blue")
 INTENSITIES = {*RGB, "white", "amber", "uv"}
+MUTED_ROLES = DIMMERS | INTENSITIES | {"strobe", "shutter"}
+_UNSET = object()
 ATTRS = {"white": "w", "shutter": "strobe", "strobe": "strobe",
          "pan": "pan", "tilt": "tilt", "focus": "focus", "zoom": "zoom"}
 
@@ -187,6 +190,17 @@ def _byte(percent):
     return round(percent * 255 / 100)
 
 
+def _scene_fade_fields(fade_in_s=_UNSET, fade_out_s=_UNSET):
+    changes = {}
+    if fade_in_s is not _UNSET:
+        value = None if fade_in_s is None else number(fade_in_s, 0, 3600)
+        # Clear the legacy fallback too so an explicit reset can reach the show default.
+        changes.update(fade_in_s=value, fade_s=value)
+    if fade_out_s is not _UNSET:
+        changes["fade_out_s"] = None if fade_out_s is None else number(fade_out_s, 0, 3600)
+    return changes
+
+
 def _white_amber(rgb, emitters):
     red, green, blue = rgb
     peak = max(red, green, blue)
@@ -245,7 +259,9 @@ class DMXEngine:
         self._last_tick_now = None
         self._tap_times = []
         self.blackout, self.blackout_epoch = False, 1
+        self._manual_lock = RLock()
         self.manual = {}
+        self._muted: set[str] = set()
         self.scene_faders, self.scene_targets, self.scene_running = {}, {}, {}
         self.flashing = {}
         self._order = 0
@@ -281,13 +297,12 @@ class DMXEngine:
                         raise ValueError(f"Invalid DMX snapshot for fixture {fid}")
         self.plan = next_plan
         self.fixtures = next_fixtures
+        self.programmer_clear()
         self.patch = next_patch
-        self.manual.clear()
         self.scene_faders.clear()
         self.scene_targets.clear()
         self.scene_running.clear()
         self.flashing.clear()
-        self._manual_order.clear()
         self._scene_order.clear()
         self._flash_order.clear()
         self._ramps.clear()
@@ -415,6 +430,10 @@ class DMXEngine:
         for sid, expiry in list(self.flashing.items()):
             if now >= expiry:
                 self.scene_flash_stop(sid, now=now)
+        with self._manual_lock:
+            self._tick_ramps(now)
+
+    def _tick_ramps(self, now):
         for key, (begin, duration, start, end) in list(self._ramps.items()):
             ident, attr = key
             t = min(1., max(0., (now - begin) / duration)) if duration else 1.
@@ -444,17 +463,22 @@ class DMXEngine:
         self.tick(now)
 
     def scene_go(self, sid, fade=None, now=None):
+        scene = self.scenes[sid]
         if fade is None:
-            effect = self.scenes[sid].get("effect")
+            fade = scene.get("fade_in_s")
+        if fade is None:
+            effect = scene.get("effect")
             if effect and effect.get("type") == "blinder":
                 fade = effect.get("attack_s", 0.05)
             else:
-                fade = self.scenes[sid].get("fade_s")
+                fade = scene.get("fade_s")
         self._level(sid, 100, self.plan["scene_fade"] if fade is None else fade, now, True)
 
     def scene_off(self, sid, fade=None, now=None):
         self.flashing.pop(sid, None)
         self._flash_order.pop(sid, None)
+        if fade is None:
+            fade = self.scenes[sid].get("fade_out_s")
         if fade is None:
             effect = self.scenes[sid].get("effect")
             if effect and effect.get("type") == "blinder":
@@ -516,22 +540,76 @@ class DMXEngine:
             raise ValueError("Unknown attribute")
         if not ids or any(fid not in self.fixtures for fid in ids):
             raise ValueError("Select known fixtures")
-        self.tick(now)
-        current = self._values(self._render(False)) if fade else {}
-        self._order += 1
-        for fid in ids:
-            self.manual.setdefault(fid, {})
-            start = current.get(str(fid), {}).get(attr, value)
-            self._manual_order[fid, attr] = self._order
-            self._ramp((fid, attr), start, value, fade, now)
-        self.tick(now)
+        with self._manual_lock:
+            self.tick(now)
+            current = self._values(self._render(False)) if fade else {}
+            self._order += 1
+            for fid in ids:
+                if attr == "dim" and value > 0:
+                    self._muted.discard(str(fid))
+                self.manual.setdefault(fid, {})
+                start = self.manual[fid][attr] if attr in self.manual[fid] else current.get(str(fid), {}).get(attr, value)
+                self._manual_order[fid, attr] = self._order
+                self._ramp((fid, attr), start, value, fade, now)
+            self.tick(now)
+
+    def fixture_ids(self, ids: list[int | str]) -> list[int]:
+        if not isinstance(ids, list) or not ids:
+            raise ValueError("Select known fixtures")
+        known = {str(fid): fid for fid in self.fixtures}
+        if any(type(fid) not in (int, str) or str(fid) not in known for fid in ids):
+            raise ValueError("Expected known fixture IDs")
+        return list(dict.fromkeys(known[str(fid)] for fid in ids))
+
+    def set_fixture_mute(self, ids: list[int | str], muted: bool = True):
+        if type(muted) is not bool:
+            raise ValueError("Expected boolean muted")
+        fids = {str(fid) for fid in self.fixture_ids(ids)}
+        with self._manual_lock:
+            if muted:
+                self._muted.update(fids)
+            else:
+                self._muted.difference_update(fids)
+
+    def release_fixtures(self, ids: list[int | str]) -> int:
+        fids = set(self.fixture_ids(ids))
+        keys = {str(fid) for fid in fids}
+        with self._manual_lock:
+            released = sum(fid in self.manual or str(fid) in self._muted for fid in fids)
+            for fid in fids:
+                self.manual.pop(fid, None)
+            self._muted.difference_update(keys)
+            self._manual_order = {key: order for key, order in self._manual_order.items() if key[0] not in fids}
+            self._ramps = {key: ramp for key, ramp in self._ramps.items()
+                           if key[1] == "scene" or key[0] not in fids}
+        return released
+
+    def manual_override_state(self) -> tuple[list[str], list[str]]:
+        with self._manual_lock:
+            return sorted({str(fid) for fid in self.manual} | self._muted), sorted(self._muted)
 
     def programmer_clear(self):
-        self.manual.clear()
-        self._manual_order.clear()
-        self._ramps = {k: v for k, v in self._ramps.items() if k[1] == "scene"}
+        with self._manual_lock:
+            self.manual.clear()
+            self._muted.clear()
+            self._manual_order.clear()
+            self._ramps = {k: v for k, v in self._ramps.items() if k[1] == "scene"}
+
+    def apply_fixture_mutes(self, frames):
+        with self._manual_lock:
+            for fid in self._muted:
+                universe, start, roles, _ = self.patch[int(fid)]
+                frame = frames[universe]
+                for index, role in enumerate(roles, start):
+                    if role in MUTED_ROLES:
+                        frame[index] = 0
+        return frames
 
     def _render(self, output):
+        with self._manual_lock:
+            return self._render_layers(output)
+
+    def _render_layers(self, output):
         frames = {u: bytearray(512) for u in {p[0] for p in self.patch.values()}}
         active = []
         for sid, scene in self.scenes.items():
@@ -624,15 +702,20 @@ class DMXEngine:
                         elif output and self.blackout:
                             value = 0
                 levels.append(max(0, min(255, round(value))))
-            newer_black = color and not any(color.values()) and (
-                self._manual_order[fid, "rgb"] > self._manual_order.get((fid, "dim"), -1)
+            newer_black = (
+                (color and not any(color.values()) and (
+                    self._manual_order[fid, "rgb"] > self._manual_order.get((fid, "dim"), -1)
+                ))
+                or ("w" in manual and manual["w"] == 0 and (
+                    self._manual_order.get((fid, "w"), -1) > self._manual_order.get((fid, "dim"), -1)
+                ))
             )
             if emitters and manual.get("dim", 0) > 0 and not newer_black and not (output and self.blackout):
                 if not any(value for role, value in zip(roles, levels) if role in emitters):
                     fallback = roles.index("white" if "white" in emitters else "amber")
                     levels[fallback] = 255 if has_dim else round(manual["dim"] * 255 / 100 * master)
             frames[universe][start:start + len(roles)] = bytes(levels)
-        return frames
+        return self.apply_fixture_mutes(frames)
 
     def render_universes(self, now=None) -> dict[int, bytearray]:
         if now is not None:
@@ -658,11 +741,15 @@ class DMXEngine:
         return values
 
     def build_live_values(self, frames=None) -> tuple[dict, dict]:
-        values = self._values(frames if frames is not None else self.render_universes())
+        with self._manual_lock:
+            values = self._values(frames if frames is not None else self.render_universes())
+            for fid, entry in values.items():
+                entry.update(manual=int(fid) in self.manual or fid in self._muted, muted=fid in self._muted)
         meta = {"source": "artnet", "freshness": "fresh", "updated_at": time.time()}
         return values, {"live": meta, "master": meta}
 
-    def capture_scene(self, label: str, scope: str, selected_ids: list[int], kind: str = "scene") -> dict:
+    def capture_scene(self, label: str, scope: str, selected_ids: list[int], kind: str = "scene", *,
+                      fade_in_s=_UNSET, fade_out_s=_UNSET) -> dict:
         if scope not in {"selected", "all"} or kind not in SCENE_KINDS or not label.strip():
             raise ValueError("Invalid scene")
         ids = selected_ids if scope == "selected" else list(self.fixtures)
@@ -680,6 +767,7 @@ class DMXEngine:
         scene = {"id": uuid.uuid4().hex, "identity": uuid.uuid4().hex, "label": label.strip(),
                  "kind": kind, "storage": "local", "exec": None, "fade_s": self.plan["scene_fade"],
                  "snapshot": {k: values[k] for k in raw}, "dmx_channels": raw}
+        scene.update(_scene_fade_fields(fade_in_s, fade_out_s))
         self.plan["scenes"].append(scene)
         try:
             self.save()
@@ -725,7 +813,7 @@ class DMXEngine:
         return None
 
     def create_effect_scene(self, label: str, effect: dict, kind: str = "chaser",
-                            fade_s: float | None = None) -> dict:
+                            fade_s: float | None = None, *, fade_in_s=_UNSET, fade_out_s=_UNSET) -> dict:
         if kind not in SCENE_KINDS or not isinstance(label, str) or not label.strip():
             raise ValueError("Invalid effect scene")
         norm = validate_effect(effect, self.patch, self.scenes)
@@ -742,6 +830,7 @@ class DMXEngine:
             "dmx_channels": {},
             "effect": norm,
         }
+        scene.update(_scene_fade_fields(fade_in_s, fade_out_s))
         chaser_meta = self._chaser_meta(norm)
         if chaser_meta is not None:
             scene["chaser"] = chaser_meta
@@ -756,10 +845,11 @@ class DMXEngine:
 
     def scene_view(self, sid: str) -> dict:
         scene = self.scenes[sid]
+        view = {"fade_s": None, "fade_in_s": None, "fade_out_s": None, **scene}
         live = self._live_effects.get(sid)
         if live is None:
-            return scene
-        view = {**scene, "effect": live}
+            return view
+        view["effect"] = live
         chaser_meta = self._chaser_meta(live)
         if chaser_meta is not None:
             view["chaser"] = chaser_meta
@@ -770,9 +860,25 @@ class DMXEngine:
     def scenes_for_client(self) -> list[dict]:
         return [self.scene_view(scene["id"]) for scene in self.plan["scenes"]]
 
+    def set_scene_fade(self, sid: str, fade_in_s=_UNSET, fade_out_s=_UNSET) -> dict | None:
+        scene = self.scenes.get(sid)
+        if scene is None:
+            return None
+        changes = _scene_fade_fields(fade_in_s, fade_out_s)
+        previous = scene.copy()
+        scene.update(changes)
+        try:
+            self.save()
+        except Exception:
+            scene.clear()
+            scene.update(previous)
+            raise
+        return scene
+
     def update_effect_scene(self, sid: str, *, label: str | None = None,
                             effect: dict | None = None, kind: str | None = None,
-                            fade_s: float | None = None, persist: bool = True) -> dict:
+                            fade_s: float | None = None, fade_in_s=_UNSET, fade_out_s=_UNSET,
+                            persist: bool = True) -> dict:
         if sid not in self.scenes:
             raise ValueError("Unknown scene")
         scene = self.scenes[sid]
@@ -791,6 +897,7 @@ class DMXEngine:
             changes["kind"] = kind
         if fade_s is not None:
             changes["fade_s"] = number(fade_s, 0, 3600)
+        changes.update(_scene_fade_fields(fade_in_s, fade_out_s))
 
         if not persist and not changes and norm is not None:
             new_mult = norm.get("speed_mult", 0.0)

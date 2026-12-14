@@ -1686,6 +1686,7 @@ export default function Stage({
               .map(({ f, shownF, fz, sx, sy, floorX, floorY, on }) => {
                 const kind = visuals[f.id] || fixtureKind(f);
                 const [w, h] = sizes[kind];
+                const liveVal = state.live?.[f.id] ?? state.shown?.[f.id];
                 const v = values(f);
                 const hasZ = Number.isFinite(shownF.z);
                 const rawHit = (touchTarget ? 22 : kind === "par" ? 13 : 16) / editorScale;
@@ -1792,6 +1793,17 @@ export default function Stage({
                           />
                         )}
                         <g transform={`rotate(${angle}) translate(${-w / 2} ${-h / 2})`}>{glyph(f)}</g>
+                        {liveVal?.muted ? (
+                          <g className="fixture-override-marker" data-fixture-muted="1" transform={`translate(${w / 2} ${-h / 2})`}>
+                            <title>{t("inspector.fixtureMuted")}</title>
+                            <circle r="5" />
+                            <path d="M-2 -2 L2 2 M2 -2 L-2 2" />
+                          </g>
+                        ) : liveVal?.manual && (
+                          <circle className="fixture-override-marker" data-fixture-manual="1" cx={w / 2} cy={-h / 2} r="4">
+                            <title>{t("inspector.fixtureManual")}</title>
+                          </circle>
+                        )}
                         {ids && (
                           <text
                             x="0"

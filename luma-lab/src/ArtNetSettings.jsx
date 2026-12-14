@@ -13,10 +13,10 @@ import { Icon } from "./Icons.jsx";
 import { useLanguage } from "./Language.jsx";
 import { qrSvgPath } from "./qr.mjs";
 
-async function postJson(url, payload, failure, headers = {}) {
+async function postJson(url, payload, failure) {
   const res = await fetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...headers },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
   const data = await res.json().catch(() => ({}));
@@ -24,51 +24,12 @@ async function postJson(url, payload, failure, headers = {}) {
   return data;
 }
 
-function reportId() {
-  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
-  // Browsers on HTTP LAN addresses expose getRandomValues but not randomUUID.
-  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
-}
-
-function uploadPending(upload) {
-  return ["queued", "pending", "accepted", "prepared"].includes(upload?.state);
-}
-
-function DeskDiagnostics({ t }) {
+export function DeskSniffCard({ t: translate } = {}) {
+  const { t: defaultTranslate } = useLanguage();
+  const t = translate ?? defaultTranslate;
   const [capture, setCapture] = useState(null);
   const [capturing, setCapturing] = useState(false);
   const [captureError, setCaptureError] = useState("");
-  const [note, setNote] = useState("");
-  const [upload, setUpload] = useState(null);
-  const [uploadError, setUploadError] = useState("");
-  const [sending, setSending] = useState(false);
-
-  useEffect(() => {
-    if (sending) return;
-    const controller = new AbortController();
-    async function refreshUpload() {
-      try {
-        const res = await fetch("/api/diag/upload", { cache: "no-store", signal: controller.signal });
-        const data = await res.json();
-        if (controller.signal.aborted) return;
-        if (!res.ok || data.ok === false) throw new Error();
-        setUpload(data);
-      } catch {
-        if (!controller.signal.aborted) setUploadError((error) => error || t("artnet.diagStatusError"));
-      }
-    }
-    // Let the POST receipt render before re-reading the server after a submission.
-    const timer = uploadPending(upload) ? setTimeout(refreshUpload, 2500) : undefined;
-    if (!upload) refreshUpload();
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
-  }, [sending, t, upload]);
 
   async function sniff() {
     setCapturing(true);
@@ -84,34 +45,12 @@ function DeskDiagnostics({ t }) {
     }
   }
 
-  async function sendReport(event) {
-    event.preventDefault();
-    if (sending) return;
-    setSending(true);
-    setUploadError("");
-    try {
-      const data = await postJson("/api/diag/queue", {
-        report_id: reportId(), description: note.trim(),
-      }, t("artnet.diagSendError"), { "X-Diag-Upload": "1" });
-      setUpload(data);
-    } catch (error) {
-      setUploadError(error.message || t("artnet.diagSendError"));
-    } finally {
-      setSending(false);
-    }
-  }
-
   const nonzero = Object.values(capture?.universes ?? {}).reduce((total, universe) => total + (universe.nonzero_count ?? 0), 0);
-  const rejected = upload?.state === "rejected" || upload?.state === "error";
-  const status = uploadError ||
-    (rejected && t("artnet.diagRejected", { error: upload.err || upload.error || t("artnet.diagSendError") })) ||
-    (upload?.state === "sent" && t("artnet.diagSent", { number: upload.number })) ||
-    (uploadPending(upload) && t("artnet.diagQueued"));
 
   return (
     <Card variant="default" padding={4} className="prep-card" data-artnet-diagnostics-card="">
       <h3>{t("artnet.diagTitle")}</h3>
-      <Button size="sm" label={t("artnet.sniffButton")} isLoading={capturing} isDisabled={capturing} onClick={sniff} />
+      <Button size="sm" variant="secondary" label={t("artnet.sniffButton")} isLoading={capturing} isDisabled={capturing} onClick={sniff} />
       {captureError && <Banner status="error" title={captureError} />}
       {capture?.errors?.length > 0 && <Banner status="warning" title={t("artnet.sniffInputError", { error: capture.errors.join(", ") })} />}
       {capture && (
@@ -128,11 +67,6 @@ function DeskDiagnostics({ t }) {
           </ul>}
         </div>
       )}
-      <form className="artnet-save-row" onSubmit={sendReport}>
-        <TextInput label={t("artnet.diagNote")} value={note} onChange={setNote} isDisabled={sending} />
-        <Button size="sm" type="submit" label={t("artnet.diagSend")} isLoading={sending} isDisabled={sending} />
-      </form>
-      {status && <Banner status={uploadError || rejected ? "error" : upload?.state === "sent" ? "success" : "info"} title={status} />}
     </Card>
   );
 }
@@ -675,7 +609,6 @@ export default function ArtNetSettings({ state, section = "all" }) {
                 </div>
               )}
             </Card>
-            <DeskDiagnostics t={t} />
           </>
         )}
 

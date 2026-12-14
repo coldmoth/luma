@@ -6,7 +6,8 @@ import { Button } from "@astryxdesign/core/Button";
 import { ButtonGroup } from "@astryxdesign/core/ButtonGroup";
 import { Action, EvidenceDot, Range, useStored } from "./ui.jsx";
 import { FixtureGlyph, Icon } from "./Icons.jsx";
-import { bridge } from "./client.mjs";
+import { bridge, isArtNetDriver } from "./client.mjs";
+import RgbwSliders, { FixtureOverrideControls } from "./RgbwSliders.jsx";
 import {
   supports,
   fixtureKind,
@@ -443,7 +444,7 @@ export function TactileCapsule({
   );
 }
 
-function ColorControl({ value, disabled, send, fade, evidence, title }) {
+function ColorControl({ value, rgbValue, wPct, hasWhite, whiteDisabled, disabled, send, fade, evidence, title }) {
   const { t } = useLanguage();
   const [draft, setDraft] = useState(value || "#aa87ff");
   const [recent, setRecent] = useStored("recentColors", []);
@@ -558,6 +559,18 @@ function ColorControl({ value, disabled, send, fade, evidence, title }) {
           </button>
         </div>
       </div>
+      <RgbwSliders
+        rgb={Array.isArray(rgbValue) ? rgbValue : rgb}
+        wPct={wPct}
+        hasWhite={hasWhite}
+        disabled={disabled}
+        whiteDisabled={whiteDisabled}
+        onRgbChange={([r, g, b]) => {
+          setDraft(rgbToHex([r, g, b]));
+          send({ a: "color", r, g, b, fade });
+        }}
+        onWhiteChange={(v) => send({ a: "white", v, fade })}
+      />
       <Collapsible className="color-advanced" trigger={<>{t("inspector.exactValues")} <span>{mode} / HSV</span></>} defaultIsOpen={false}>
         <div className="segments">
           <button type="button" className={mode === "RGB" ? "active" : ""} onClick={() => setMode("RGB")}>
@@ -748,6 +761,11 @@ export default function Inspector({
   }
 
   const val = (key) => commonValue(values, key);
+  const isArtNet = isArtNetDriver(state.status);
+  const selectedIds = selected.map((fixture) => fixture.id);
+  const whiteFixture = selected.find((fixture) =>
+    Array.isArray(fixture.channels) && fixture.channels.some((ch) => ch.role === "white"));
+  const whiteValue = state.live?.[whiteFixture?.id]?.w ?? state.shown?.[whiteFixture?.id]?.w;
   const rgb = val("rgb");
   const hex = val("dim") > 0 ? visibleLitColor(rgb) : Array.isArray(rgb) ? rgbToHex(rgb) : null;
   const kind = visuals[f.id] || fixtureKind(f);
@@ -836,10 +854,19 @@ export default function Inspector({
           send={send}
           accentColor={hex || "#b49cfa"}
         />
+        {isArtNet && selectedIds.length > 0 && <FixtureOverrideControls
+          state={state} ids={selectedIds} disabled={selectionEditing || state.selecting}
+          canMute={bridge.ready("fixture_mute")} canRelease={bridge.ready("fixture_release")} send={send}
+        />}
         {tools.color !== false &&
           (common("color") ? (
             <ColorControl
+              key={selectedIds.join(",")}
               value={hex}
+              rgbValue={rgb}
+              wPct={Math.round(whiteValue ?? 0)}
+              hasWhite={isArtNet && Boolean(whiteFixture)}
+              whiteDisabled={selectionEditing || state.selecting || !bridge.ready("white")}
               evidence={
                 values.every((v) => v.quality.rgb === "confirmed")
                   ? "confirmed"

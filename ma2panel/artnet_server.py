@@ -50,9 +50,10 @@ PLAN_DELETES = {"truss_delete": delete_truss, "focus_marker_delete": delete_focu
 PLAN_EDITS = PLAN_SAVES.keys() | PLAN_DELETES.keys() | {"fixture_add", "fixture_update", "fixture_delete"}
 EDITS = PLAN_EDITS | {"group_save", "group_delete", "fixture_pos", "layout_save", "plan_save",
          "scene_create", "scene_local_update", "scene_delete", "scene_rename", "scene_reorder",
-         "scene_kind_set", "scene_fade_set", "scene_fade",
+         "scene_kind_set", "scene_fade_set", "scene_fade", "scene_set_fade",
          "chaser_create", "chaser_generate", "effect_create", "effect_update"}
 OUTPUT_ACTIONS = {"programmer_clear", "dim", "color", "zoom", "focus", "strobe", "pan", "tilt",
+                  "white", "fixture_mute", "fixture_release",
                   "master", "blackout", "blackout_clear", "scene_go", "scene_off", "scene_fader",
                   "scene_flash_start", "scene_flash_stop", "scene_delete", "effect_phase_reset", "effect_tune"}
 SUPPORTED = EDITS | OUTPUT_ACTIONS | {"select_fixtures", "select_group", "clear", "bpm_set",
@@ -60,9 +61,10 @@ SUPPORTED = EDITS | OUTPUT_ACTIONS | {"select_fixtures", "select_group", "clear"
                                      "plan_editing", "edit_begin", "edit_end"}
 ACTIONS = {category: dict.fromkeys(sorted(names)) for category, names in READINESS_ACTIONS.items()}
 ACTIONS["plan"].update(dict.fromkeys(["fixture_pos", "fixture_update", "plan_save", "scene_fade_set",
-                                      "effect_create", "effect_update"]))
+                                      "scene_set_fade", "effect_create", "effect_update"]))
 ACTIONS["plan"].update(dict.fromkeys(PLAN_EDITS))
 ACTIONS["light"].update(dict.fromkeys(["pan", "tilt", "effect_phase_reset", "bpm_tap", "speed_master_set", "effect_tune"]))
+ACTIONS["light"].update(dict.fromkeys(["white", "fixture_mute", "fixture_release"]))
 ACTIONS["general"].update(dict.fromkeys(sorted((FULL | SIMPLE) - set().union(*ACTIONS.values()))))
 
 for actions in ACTIONS.values():
@@ -106,6 +108,16 @@ def _ids(engine, ids):
     return list(dict.fromkeys(ids))
 
 
+def _white_value(value):
+    if type(value) not in (int, float) or (type(value) is float and not math.isfinite(value)):
+        raise ValueError("Expected a finite white level")
+    return max(0, min(100, value))
+
+
+def _cue_fades(msg):
+    return {key: msg[key] for key in ("fade_in_s", "fade_out_s") if key in msg}
+
+
 def _positions(engine, msg):
     positions = msg.get("pos", msg.get("fixtures", msg.get("positions")))
     if positions is None and msg["a"] in {"fixture_pos", "fixture_update"}:
@@ -141,7 +153,12 @@ def _edit(engine, msg, selected):
     a, sid = msg["a"], msg.get("id")
     plan = engine.plan
     if a == "scene_create":
-        engine.capture_scene(_label(msg), msg.get("scope", "all"), selected, msg.get("kind", "scene"))
+        engine.capture_scene(_label(msg), msg.get("scope", "all"), selected, msg.get("kind", "scene"),
+                             **_cue_fades(msg))
+    elif a == "scene_set_fade":
+        if engine.set_scene_fade(sid, **_cue_fades(msg)) is None:
+            raise ValueError("Unknown scene")
+        return {"scene": engine.scene_view(sid)}
     elif a == "scene_local_update":
         engine.update_local_scene(sid)
     elif a == "scene_delete":
@@ -170,6 +187,7 @@ def _edit(engine, msg, selected):
             msg.get("effect"),
             kind=msg.get("kind", "chaser"),
             fade_s=msg.get("fade_s"),
+            **_cue_fades(msg),
         )
     elif a == "effect_update":
         engine.update_effect_scene(
@@ -178,6 +196,7 @@ def _edit(engine, msg, selected):
             effect=msg.get("effect"),
             kind=msg.get("kind"),
             fade_s=msg.get("fade_s"),
+            **_cue_fades(msg),
         )
     elif a in {"fixture_pos", "fixture_update", "plan_save", "layout_save"}:
         _positions(engine, msg)
@@ -267,13 +286,11 @@ class _ArtNetEngine(DMXEngine):
         discarded = {fid for fid, patch in self.patch.items()
                      if fid not in prepared.patch or patch[2] != prepared.patch[fid][2]}
         prepared.save()
+        if discarded:
+            self.release_fixtures(list(discarded))
         self.plan, self.fixtures, self.patch, self.scenes = (
             prepared.plan, prepared.fixtures, prepared.patch, prepared.scenes
         )
-        for fid in discarded:
-            self.manual.pop(fid, None)
-        self._manual_order = {key: value for key, value in self._manual_order.items() if key[0] not in discarded}
-        self._ramps = {key: value for key, value in self._ramps.items() if key[0] not in discarded}
 
 
 def _edit_plan(plan, msg):
@@ -318,6 +335,7 @@ class _Show:
 
     def artnet(self):
         t = self.transport
+        manual, muted = self.engine.manual_override_state()
         return {
             "host": t.target_host,
             "port": t.port,
@@ -328,6 +346,8 @@ class _Show:
             "error": self.output_error,
             "merge_in": self.merger.status(),
             "fixture_crud": True,
+            "manual_fixtures": manual,
+            "muted_fixtures": muted,
         }
 
     def status(self):
@@ -339,7 +359,8 @@ class _Show:
                            "blackout": {"phase": "active" if e.blackout else "idle"},
                            "artnet": self.artnet(),
                            "capabilities": {"driver": "artnet", "local_faders": True, "local_flash": True,
-                                            "local_effects": True, "programmer": False, "executors": False},
+                                            "local_effects": True, "programmer": False, "executors": False,
+                                            "fixture_release": True, "rgbw": True},
                            "readiness": {"connection": "ready", "show": {"state": "matched", "name": e.show_name},
                                          "actions": ACTIONS}}}
 
@@ -394,7 +415,8 @@ class _Show:
 
     def render_merged(self, now: float | None = None):
         local_frames = self.engine.render_universes(now)
-        return self.merger.apply(local_frames, now)
+        frames = self.merger.apply(local_frames, now)
+        return local_frames if frames is local_frames else self.engine.apply_fixture_mutes(frames)
 
     def scenes(self):
         e = self.engine
@@ -439,12 +461,23 @@ class _Show:
             selected.clear()
         elif a == "programmer_clear":
             e.programmer_clear()
-        elif a in {"dim", "color", "zoom", "focus", "strobe", "pan", "tilt"}:
-            if a == "color":
-                rgb = msg.get("rgb", [msg.get(k) for k in "rgb"])
-                e.set_manual(selected, "rgb", rgb, msg.get("fade", 0))
-            else:
-                e.set_manual(selected, a, msg["v"], msg.get("fade", 0))
+        elif a == "color":
+            ids = e.fixture_ids(msg.get("ids", selected))
+            rgb = msg.get("rgb", [msg.get(k) for k in "rgb"])
+            fade = msg.get("fade", 0)
+            white = _white_value(msg["w"]) if msg.get("w") is not None else None
+            e.set_manual(ids, "rgb", rgb, fade)
+            if white is not None:
+                e.set_manual(ids, "w", white, fade)
+        elif a == "white":
+            e.set_manual(e.fixture_ids(msg.get("ids", selected)), "w",
+                         _white_value(msg.get("v", msg.get("w"))), msg.get("fade", 0))
+        elif a == "fixture_mute":
+            e.set_fixture_mute(msg.get("ids", selected), msg.get("muted", True))
+        elif a == "fixture_release":
+            return {"released": e.release_fixtures(msg.get("ids", selected))}
+        elif a in {"dim", "zoom", "focus", "strobe", "pan", "tilt"}:
+            e.set_manual(selected, a, msg["v"], msg.get("fade", 0))
         elif a == "master":
             e.master = number(msg["v"])
         elif a == "bpm_set":
@@ -507,8 +540,9 @@ class _Show:
             self.version += 1
             return result
         elif a in EDITS:
-            _edit(e, msg, selected)
+            result = _edit(e, msg, selected)
             self.version += 1
+            return result
         elif a not in {"plan_editing", "edit_begin", "edit_end"}:
             raise ValueError("Unsupported Art-Net action")
 
@@ -537,7 +571,7 @@ class _Show:
         e = self.engine
         previous, last_update = None, 0
         scene_state = None
-        merge_summary = None
+        status_state = None
         while True:
             now = time.monotonic()
             e.tick(now)
@@ -549,12 +583,14 @@ class _Show:
             previous = frames
             state = (dict(e.scene_faders), dict(e.scene_running), set(e.flashing), e.master, e.bpm, e.speed_master, e.blackout)
             mstat = self.merger.status(now)
-            msig = (mstat["enabled"], mstat["active"], tuple(mstat["sources"]), mstat["error"])
-            if msig != merge_summary:
-                merge_summary = msig
+            current_status = (mstat["enabled"], mstat["active"], tuple(mstat["sources"]), mstat["error"],
+                              e.manual_override_state())
+            status_changed = current_status != status_state
+            if status_changed:
+                status_state = current_status
                 if self.clients:
                     self.broadcast(self.status())
-            if changed or scene_state != state or now - last_update >= 1:
+            if changed or status_changed or scene_state != state or now - last_update >= 1:
                 if self.clients:
                     self.broadcast(self.light(frames))
                     self.broadcast(self.scenes())
@@ -716,6 +752,22 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
 
     def sniff_status():
         return {"last_sniff_at": last_sniff_at, "sniff_running": sniff_task is not None and not sniff_task.done()}
+
+    @app.get("/api/diag")
+    async def diag_summary():
+        artnet_info = show.artnet()
+        mode_label = "Art-Net (Offline)" if artnet_info.get("dry_run") else f"Art-Net ({artnet_info.get('host', '—')})"
+        return {
+            "ok": True,
+            "version": panel_version(Path(__file__).resolve().parents[1]),
+            "ma2": mode_label,
+            "driver": "artnet",
+            "errors": [],
+        }
+
+    @app.get("/api/log")
+    async def diag_log():
+        return []
 
     @app.get("/api/diag/upload")
     async def diag_status():

@@ -16,7 +16,7 @@ import { Icon } from "./Icons.jsx";
 import { useLanguage } from "./Language.jsx";
 import { bridge, isArtNetDriver } from "./client.mjs";
 import ShowsSettings from "./ShowsSettings.jsx";
-import ArtNetSettings from "./ArtNetSettings.jsx";
+import ArtNetSettings, { DeskSniffCard } from "./ArtNetSettings.jsx";
 import { qrSvgPath } from "./qr.mjs";
 import { errorMessage } from "./errors.mjs";
 import {
@@ -1639,6 +1639,7 @@ function DiagnosticsSection({ state, isLocal }) {
   return <>
     <div className="section-heading"><div><h2>{t("common.diagnostics")}</h2><p>{t("settings.nativeDiagnosticsHint")}</p></div><div className="diag-header-meta"><Badge variant="neutral" label={`${diag?.version || "—"} · ${diag?.ma2 || "—"}`} /></div></div>
     <ErrorDetails error={state.error} />{loadError && <div role="alert">{loadError}</div>}
+    {isArtNetDriver(state.status) && <DeskSniffCard />}
     <DiagnosticsUploadCard isMock={state.status?.mock === true} isLocal={isLocal} />
     <Card variant="default" padding={4} className="prep-card"><div className="prep-card-head"><h3>{t("settings.recentEvents")}</h3><Button size="sm" variant="secondary" label={t("settings.diagRefresh")} isLoading={loading} onClick={refresh} /></div>
       <ul className="diag-log-list">{entries.map(({ entry, error }, idx) => <li key={idx} className={`diag-log-item ${error ? "err" : "ok"}`}><time>{entry?.t || "—"}</time><span>{typeof entry === "string" ? entry : [entry.a, entry.msg || entry.err || (typeof entry.what === "string" ? entry.what : entry.what ? JSON.stringify(entry.what) : "")].filter(Boolean).join(" · ")}</span></li>)}</ul>

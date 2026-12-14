@@ -332,3 +332,70 @@
   background: #194841;
   color: #a7fff0;
 }
+
+.rgbw-sliders {
+  display: grid;
+  gap: 4px;
+}
+
+.rgbw-row,
+.rgbw-row label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rgbw-row label {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(4.5rem, max-content) minmax(0, 1fr);
+}
+
+.rgbw-row input[type="range"] {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  accent-color: var(--rgbw-accent, #c4b0ff);
+}
+
+.rgbw-row input[data-rgbw-channel="r"] { --rgbw-accent: #f9848d; }
+.rgbw-row input[data-rgbw-channel="g"] { --rgbw-accent: #78cf9d; }
+.rgbw-row input[data-rgbw-channel="b"] { --rgbw-accent: #8caaff; }
+.rgbw-row input[data-rgbw-channel="w"] { --rgbw-accent: #e8edf8; }
+
+.fixture-override-controls,
+.cue-fade-buttons {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cue-fade-control,
+.cue-fade-field,
+.cue-fade-fields {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cue-fade-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+}
+
+.cue-fade-badge {
+  justify-self: start;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.fixture-override-marker {
+  pointer-events: none;
+  stroke: #202034;
+  stroke-width: 1.4;
+}
+
+.fixture-override-marker[data-fixture-manual] { fill: #8fc9ff; }
+.fixture-override-marker[data-fixture-muted] circle { fill: #ffb268; }
+.fixture-override-marker[data-fixture-muted] path { stroke-linecap: round; }

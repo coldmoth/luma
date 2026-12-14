@@ -1,4 +1,5 @@
 import ScenesDesk from "./ScenesDesk.jsx";
+import CueFadeControl, { CueFadeBadge } from "./CueFadeControl.jsx";
 import { useLanguage } from "./Language.jsx";
 import { errorMessage } from "./errors.mjs";
 import React, { useEffect, useId, useRef, useState } from "react";
@@ -117,7 +118,7 @@ export function LiveSceneBar({ state, slots = [], persistent = false, inert = fa
   if (!activeScenes.length && !persistent) return null;
   async function stopScene(scene) {
     if (stopping.has(scene.id)) return;
-    markSceneStopping(scene.id, state.config?.scene_fade);
+    markSceneStopping(scene.id, scene.fade_out_s ?? state.config?.scene_fade);
     try {
       await bridge.action({
         a: "scene_off",
@@ -180,12 +181,13 @@ export function LiveSceneBar({ state, slots = [], persistent = false, inert = fa
 }
 export const SCENE_COLOR_SWATCHES = ["#f6b76c", "#ff5e77", "#ff6aa5", "#ad79ff", "#6e91ff", "#3ccbb1", "#4ad97b", "#e8edf8"];
 
-export function SceneCardSettings({ scene, disabled }) {
+export function SceneCardSettings({ scene, disabled, isArtNet }) {
   const { t } = useLanguage();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [label, setLabel] = useState(scene.label || "");
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [cueFade, setCueFade] = useState(null);
   const [pendingEdit, setPendingEdit] = useState(false);
   const renameBlock = bridge.blockReason("scene_rename");
   const deleteBlock = bridge.blockReason("scene_delete");
@@ -214,7 +216,16 @@ export function SceneCardSettings({ scene, disabled }) {
   return (
     <Popover
       isOpen={open}
-      onOpenChange={(next) => { setOpen(next); if (!next) { setEditing(false); setConfirmDelete(false); } }}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (next && isArtNet) {
+          setCueFade({ fade_in_s: scene.fade_in_s ?? null, fade_out_s: scene.fade_out_s ?? null });
+        }
+        if (!next) {
+          setEditing(false);
+          setConfirmDelete(false);
+        }
+      }}
       placement="below"
       alignment="end"
       presentation="popover"
@@ -251,6 +262,13 @@ export function SceneCardSettings({ scene, disabled }) {
                 <SegmentedControlItem value="chaser" label={t("scenes.kindChaser")} />
               </SegmentedControl>
             </div>
+            {isArtNet && cueFade && <CueFadeControl
+              value={cueFade}
+              onChange={setCueFade}
+              disabled={disabled || !bridge.ready("scene_set_fade")}
+              pending={pendingEdit}
+              onApply={(fade) => editScene({ a: "scene_set_fade", id: scene.id, ...fade })}
+            />}
             <div className="scene-settings-row"><span>{t("scenes.colorTag")}</span><div className="scene-color-swatches">{["", ...SCENE_COLOR_SWATCHES].map(color => <button key={color} type="button" className="scene-color-swatch" style={color ? { background: color } : undefined} aria-label={color || t("scenes.colorAuto")} title={color || t("scenes.colorAuto")} aria-pressed={(scene.color || "") === color} disabled={disabled || !!kindBlock} onClick={() => updateKind({ color })}>{!color && "A"}</button>)}</div></div>
             <div className="scene-settings-row">
               <span>{t("scenes.flashModeLabel")}</span>
@@ -342,7 +360,7 @@ export function SceneCards({ state, slots, full = false, filter = "all", deleteM
   async function run(a, scene) {
     if (a === "scene_off") {
       if (stopping.has(scene.id)) return;
-      markSceneStopping(scene.id, state.config?.scene_fade);
+      markSceneStopping(scene.id, scene.fade_out_s ?? state.config?.scene_fade);
       try {
         await bridge.action({ a, id: scene.id, scene_identity: scene.identity, config_revision: state.config.revision });
       } catch (e) {
@@ -470,8 +488,9 @@ export function SceneCards({ state, slots, full = false, filter = "all", deleteM
               </button>
               <div className={`scene-detail ${!full ? "compact" : ""} ${flashing ? "is-live" : ""}`}>
                 <span className="scene-detail-meta" title={t("scenes.executorHint", { executor: scene.exec })}>{scene.exec}</span>
+                <CueFadeBadge scene={scene} />
                 <SceneKindSwitcher scene={scene} />
-                {full && <SceneCardSettings scene={scene} disabled={false} />}
+                {full && <SceneCardSettings scene={scene} disabled={false} isArtNet={isArtNetDriver(state.status)} />}
               </div>
             </Card>
           );
@@ -575,6 +594,7 @@ export function SceneCards({ state, slots, full = false, filter = "all", deleteM
               <span className="scene-detail-meta" title={local ? t("scenes.localBadgeHint") : t("scenes.executorHint", { executor: scene.exec })}>
                 {scene.effect ? effectTypeLabel(scene.effect.type, t) : local ? t("scenes.localBadge") : scene.exec}
               </span>
+              <CueFadeBadge scene={scene} />
               <SceneKindSwitcher scene={scene} />
               <div className="scene-detail-actions">
                 {local && !scene.effect && <SnapshotButton scene={scene} />}
@@ -633,7 +653,7 @@ export function SceneCards({ state, slots, full = false, filter = "all", deleteM
                   <Icon name="stop" size={9} />
                   <span>{isStopping ? t("scenes.stopping") : t("scenes.stop")}</span>
                 </button>)}
-                {full && <SceneCardSettings scene={scene} disabled={pending !== null} />}
+                {full && <SceneCardSettings scene={scene} disabled={pending !== null} isArtNet={isArtNetDriver(state.status)} />}
               </div>
             </div>
           </Card>
@@ -676,7 +696,7 @@ export function HallScenesPanel({
   async function toggleScene(scene, isActive) {
     if (isActive) {
       if (stopping.has(scene.id) || offBlock || pending !== null) return;
-      markSceneStopping(scene.id, state.config?.scene_fade);
+      markSceneStopping(scene.id, scene.fade_out_s ?? state.config?.scene_fade);
       try {
         await bridge.action({
           a: "scene_off",
@@ -827,6 +847,7 @@ export function HallScenesPanel({
                       </kbd>
                     )}
                   </div>
+                  <CueFadeBadge scene={scene} />
                   <div className="hall-scene-tile-bottom">
                     <span className={`hall-scene-state ${flashing ? "is-live" : ""}`}>
                       {flashing ? `⚡ ${t("scenes.flashHolding")}` : t("scenes.flashHold")}
@@ -878,6 +899,7 @@ export function HallScenesPanel({
                       </kbd>
                     )}
                   </div>
+                  <CueFadeBadge scene={scene} />
                   <div className="hall-scene-tile-bottom">
                     {flashing ? (
                       <span className="hall-scene-state is-live">⚡ {t("scenes.flashHolding")}</span>
@@ -1004,7 +1026,9 @@ export function RecordSceneModal({ state, onClose }) {
   const [onlySelected, setOnlySelected] = useState(false);
   const [autoSaveShow, setAutoSaveShow] = useStored("autoSaveShow", true);
   const allowShowSave = state.status?.safety?.allow_show_save === true;
-  const protectDesk = isArtNetDriver(state.status) || state.status?.safety?.protect_desk === true;
+  const isArtNet = isArtNetDriver(state.status);
+  const protectDesk = isArtNet || state.status?.safety?.protect_desk === true;
+  const [cueFade, setCueFade] = useState({ fade_in_s: null, fade_out_s: null });
   const [requestId, setRequestId] = useState(null);
   const [localError, setLocalError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -1092,7 +1116,9 @@ export function RecordSceneModal({ state, onClose }) {
       ? {
           a: "scene_create",
           storage: "local",
-          kind: isArtNetDriver(state.status) || kind === "layer" ? kind : "scene",
+          kind: isArtNet || kind === "layer" ? kind : "scene",
+          ...(isArtNet && cueFade.fade_in_s != null ? { fade_in_s: cueFade.fade_in_s } : {}),
+          ...(isArtNet && cueFade.fade_out_s != null ? { fade_out_s: cueFade.fade_out_s } : {}),
           label: trimmedName,
           scope: onlySelected ? "selected" : "all",
         }
@@ -1223,6 +1249,8 @@ export function RecordSceneModal({ state, onClose }) {
             )}
           </label>}
         </div>
+
+        {isArtNet && <CueFadeControl value={cueFade} onChange={setCueFade} disabled={saving} />}
 
         {!protectDesk && <div className="record-slot-box" role="status" aria-live="polite">
           <div className="record-slot-row">

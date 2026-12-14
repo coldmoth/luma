@@ -453,15 +453,29 @@ function ColorControl({ value, rgbValue, wPct, hasWhite, whiteDisabled, disabled
   const [saved, setSaved] = useStored("savedColors", []);
   const [mode, setMode] = useState("RGB");
   const dragging = useRef(false);
+  const fadeTargetRgb = useRef(null);
+  const followColorFade = Number(fade) > 0 && Boolean(value);
 
   useEffect(() => {
     if (value) setDraft(value);
   }, [value]);
 
+  useEffect(() => {
+    if (!followColorFade) {
+      fadeTargetRgb.current = null;
+      return;
+    }
+    const target = fadeTargetRgb.current;
+    if (target && Array.isArray(rgbValue) && target.every((c, i) => Math.abs((rgbValue[i] ?? 0) - c) <= 1)) {
+      fadeTargetRgb.current = null;
+    }
+  }, [followColorFade, rgbValue]);
+
   const apply = (c) => {
     if (!/^#[0-9a-f]{6}$/i.test(c)) return;
-    setDraft(c);
+    setDraft(followColorFade ? value : c);
     const [r, g, b] = hexToRGB(c);
+    fadeTargetRgb.current = followColorFade ? [r, g, b] : null;
     send({ a: "color", r, g, b, fade });
     setRecent((v) => [c, ...v.filter((x) => x !== c)].slice(0, 7));
   };
@@ -562,18 +576,33 @@ function ColorControl({ value, rgbValue, wPct, hasWhite, whiteDisabled, disabled
           </button>
         </div>
       </div>
-      <RgbwSliders
-        rgb={Array.isArray(rgbValue) ? rgbValue : rgb}
-        wPct={wPct}
-        hasWhite={hasWhite}
-        disabled={disabled}
-        whiteDisabled={whiteDisabled}
-        onRgbChange={([r, g, b]) => {
-          setDraft(rgbToHex([r, g, b]));
-          send({ a: "color", r, g, b, fade });
-        }}
-        onWhiteChange={(v) => send({ a: "white", v, fade })}
-      />
+      <Collapsible
+        className="color-advanced"
+        data-rgbw-collapsible=""
+        trigger={<>{t(hasWhite ? "inspector.rgbw.channelsRgbw" : "inspector.rgbw.channelsRgb")} <span>{hasWhite ? "RGBW %" : "RGB %"}</span></>}
+        defaultIsOpen={false}
+      >
+        <RgbwSliders
+          rgb={Array.isArray(rgbValue) ? rgbValue : rgb}
+          wPct={wPct}
+          hasWhite={hasWhite}
+          disabled={disabled}
+          whiteDisabled={whiteDisabled}
+          onRgbChange={(nextRgb, channelIndex, channelValue) => {
+            let target = nextRgb;
+            if (followColorFade && Number.isInteger(channelIndex)) {
+              const base = fadeTargetRgb.current || (Array.isArray(rgbValue) ? rgbValue : rgb);
+              target = base.map((component, i) => (i === channelIndex ? channelValue : component));
+              fadeTargetRgb.current = target;
+            } else {
+              fadeTargetRgb.current = null;
+              setDraft(rgbToHex(target));
+            }
+            send({ a: "color", r: target[0], g: target[1], b: target[2], fade });
+          }}
+          onWhiteChange={(v) => send({ a: "white", v, fade })}
+        />
+      </Collapsible>
       <Collapsible className="color-advanced" trigger={<>{t("inspector.exactValues")} <span>{mode} / HSV</span></>} defaultIsOpen={false}>
         <div className="segments">
           <button type="button" className={mode === "RGB" ? "active" : ""} onClick={() => setMode("RGB")}>

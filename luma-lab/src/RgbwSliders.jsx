@@ -41,7 +41,7 @@ export default function RgbwSliders({ rgb, wPct, hasWhite, disabled, whiteDisabl
             }
             const rgb = draftRgb.map((component, i) => i === index ? next : component);
             setDraftRgb(rgb);
-            onRgbChange(rgb);
+            onRgbChange(rgb, index, next);
           };
           return (
             <div className="rgbw-row" key={channel}>
@@ -105,7 +105,7 @@ export function FixtureOverrideControls({ state, ids, disabled, canMute, canRele
       {anyMuted && <Badge variant="warning" label={t("inspector.fixtureMuted")} />}
       {anyManual && <Badge variant="info" label={t("inspector.fixtureManual")} />}
       <Button size="sm" variant="secondary" label={t(allMuted ? "inspector.fixtureUnmute" : "inspector.fixtureMute")}
-        isDisabled={disabled || allLocked || !canMute} data-fixture-mute-btn="" title={lockedTitle}
+        isDisabled={disabled || allLocked || !canMute} data-fixture-mute-btn="" title={lockedTitle ?? t("inspector.fixtureMuteHint")}
         onClick={() => send({ a: "fixture_mute", ids: editableIds, muted: !allMuted })} />
       <Button size="sm" variant="secondary" label={t("inspector.fixtureRelease")}
         isDisabled={disabled || allLocked || !canRelease || !canReleaseOverride}

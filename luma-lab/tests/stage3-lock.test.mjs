@@ -108,6 +108,7 @@ test("Stage 3 fixture locking", async () => {
     const lock = page.locator("[data-fixture-lock-btn]");
     const mute = page.locator("[data-fixture-mute-btn]");
     const release = page.locator("[data-fixture-release-btn]");
+    const rgbw = page.locator("[data-rgbw-collapsible]").getByRole("button", { name: /RGBW channels/ });
     const banner = page.locator(".locked-fixtures-banner");
     const note = page.locator(".fixture-lock-notice");
 
@@ -128,6 +129,8 @@ test("Stage 3 fixture locking", async () => {
     assert.equal(await release.isDisabled(), true);
     assert.equal(await lock.getAttribute("class").then((value) => value.includes("is-locked")), true);
     const controls = page.locator(".inspect-controls");
+    assert.equal(await rgbw.getAttribute("aria-expanded"), "false");
+    await rgbw.click();
     const disabledInputs = await controls.locator("input[type=range]").evaluateAll((inputs) =>
       inputs.filter((input) => input.disabled).length);
     assert.ok(disabledInputs >= 9);
@@ -146,6 +149,8 @@ test("Stage 3 fixture locking", async () => {
 
     await page.locator('[data-hall-group="all"]').click();
     await page.getByText("Edits apply only to unlocked fixtures.").waitFor();
+    assert.equal(await rgbw.getAttribute("aria-expanded"), "false");
+    await rgbw.click();
     assert.equal(await page.locator("[data-rgbw-channel=w]").isEnabled(), true);
     assert.equal(await mute.isEnabled(), true);
     assert.equal(await release.isEnabled(), true);

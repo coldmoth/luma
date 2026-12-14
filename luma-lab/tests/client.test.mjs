@@ -230,6 +230,51 @@ test('relative prediction uses each fixture origin and inversion; a zero axis re
  assert(Math.abs(c.state.history[2].pan.value-(60+100/540))<1e-8);
  assert.equal(c.state.history[1].tilt.quality,'confirmed');
 });
+test("color fade follows fresh output through an older pending command and MA2 sent echoes", async () => {
+  const c = connected();
+  c.state.selected = [1];
+  const sample = (updated_at, rgb, shown, sentAt = updated_at) => c.receive({
+    ...(shown ? { shown: { 1: { rgb: shown } } } : {}),
+    live: { 1: { rgb } },
+    values_meta: {
+      live: { source: "ma2", freshness: "fresh", updated_at },
+      ...(shown ? { "sent:1:rgb": { source: "panel_sent", freshness: "fresh", updated_at: sentAt } } : {}),
+    },
+  });
+  sample(1, [0, 0, 0]);
+  const instant = c.action({ a: "color", r: 0, g: 100, b: 0, fade: 0 });
+  const instantId = c.socket.sent.at(-1).request_id;
+  assert.equal(c.state.history[1].rgb.quality, "pending");
+
+  const fade = c.action({ a: "color", r: 100, g: 0, b: 0, fade: 10 });
+  const fadeId = c.socket.sent.at(-1).request_id;
+  assert.deepEqual(c.state.history[1].rgb, { value: [0, 0, 0], quality: "last" });
+  c.receive({ request_id: instantId, ok: true, a: "color" });
+  await instant;
+  sample(2, [10, 0, 0], [20, 0, 0]);
+  assert.deepEqual(c.state.history[1].rgb.value, [10, 0, 0]);
+  assert.equal(c.state.history[1].rgb.quality, "confirmed");
+  c.receive({ request_id: fadeId, ok: true, a: "color" });
+  await fade;
+  sample(3, [40, 0, 0], [20, 0, 0], 2);
+  assert.deepEqual(c.state.history[1].rgb.value, [40, 0, 0]);
+});
+
+test("color fade falls back to optimistic history without fresh readback from the active driver", async () => {
+  for (const live of [undefined, { source: "ma2", freshness: "stale" }, { source: "artnet", freshness: "fresh" }]) {
+    const c = connected();
+    c.state.selected = [1];
+    if (live) c.receive({ values_meta: { live: { ...live, updated_at: 1 } } });
+    const fade = c.action({ a: "color", r: 100, g: 0, b: 0, fade: 10 });
+    const requestId = c.socket.sent.at(-1).request_id;
+    assert.deepEqual(c.state.history[1].rgb.value, [100, 0, 0]);
+    assert.equal(c.state.history[1].rgb.quality, "pending");
+    assert.equal(c.state.history[1].rgb.requestId, requestId);
+    c.receive({ request_id: requestId, ok: true, a: "color" });
+    await fade;
+  }
+});
+
 test('in-flight stale DMX readback cannot bounce pending dim/rgb back to old value; matching readback confirms immediately', async()=>{
  const c=connected();c.state.selected=[1];
  c.receive({live:{1:{dim:0,rgb:[100,100,100]}},values_meta:{live:{source:'ma2',freshness:'fresh',updated_at:1}}});

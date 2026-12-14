@@ -127,6 +127,48 @@ def test_fades_and_flash(plan):
     assert not e.flashing
 
 
+def test_manual_fade_starts_from_scene_and_retarget_is_smooth(plan):
+    e = DMXEngine(plan)
+    e.set_manual([1], "rgb", [0, 100, 0], now=10)
+    e.scene_go("red", now=11)
+    e.set_manual([1], "rgb", [0, 0, 100], fade=4, now=12)
+    assert e.render_universes(12)[1][3:6] == bytes([255, 0, 0])
+    assert e.render_universes(14)[1][3:6] == bytes([128, 0, 128])
+    e.set_manual([1], "rgb", [0, 100, 0], fade=4, now=14)
+    assert e.render_universes(14)[1][3:6] == bytes([128, 0, 128])
+    assert e.render_universes(16)[1][3:6] == bytes([64, 128, 64])
+
+
+def test_manual_fade_zero_and_locked_fixture(plan):
+    e = DMXEngine(plan)
+    e.scene_go("red", now=10)
+    e.set_manual([1], "rgb", [0, 0, 100], fade=0, now=11)
+    assert e.render_universes(11)[1][3:6] == bytes([0, 0, 255])
+    e.set_fixture_lock([1])
+    with pytest.raises(ValueError, match="locked"):
+        e.set_manual([1], "rgb", [0, 100, 0], fade=4, now=12)
+    assert e.render_universes(12)[1][3:6] == bytes([0, 0, 255])
+
+
+def test_manual_fade_preserves_hidden_color_without_dimmer(plan):
+    e = DMXEngine(plan)
+    e.set_manual([2], "rgb", [0, 100, 0], now=10)
+    e.set_manual([2], "dim", 0, now=10)
+    e.set_manual([2], "rgb", [0, 0, 100], fade=4, now=11)
+    assert e.manual[2]["rgb"] == [0, 100, 0]
+    e.tick(13)
+    assert e.manual[2]["rgb"] == [0, 50, 50]
+
+
+def test_manual_fade_uses_scene_color_while_muted(plan):
+    e = DMXEngine(plan)
+    e.set_manual([1], "rgb", [0, 100, 0], now=10)
+    e.scene_go("red", now=11)
+    e.set_fixture_mute([1], True)
+    e.set_manual([1], "rgb", [0, 0, 100], fade=4, now=12)
+    assert e.manual[1]["rgb"] == [100, 0, 0]
+
+
 def test_capture_and_restore(plan, tmp_path):
     path = tmp_path / "sub" / "state.json"
     e = DMXEngine(plan, path)

@@ -560,13 +560,19 @@ class DMXEngine:
             if not ids:
                 raise ValueError("Selected fixtures are locked")
             self.tick(now)
-            current = self._values(self._render(False)) if fade else {}
+            scene_orders = {}
+            current = self._values(
+                self._render_layers(False, scene_orders, apply_mutes=False, scale_dimless=(attr == "dim"))
+            ) if fade else {}
             self._order += 1
             for fid in ids:
                 if attr == "dim" and value > 0:
                     self._muted.discard(str(fid))
                 self.manual.setdefault(fid, {})
-                start = self.manual[fid][attr] if attr in self.manual[fid] else current.get(str(fid), {}).get(attr, value)
+                manual_order = self._manual_order.get((fid, attr), -1)
+                manual_on_top = manual_order >= scene_orders.get((fid, attr), -1)
+                start = (self.manual[fid][attr] if attr in self.manual[fid] and manual_on_top
+                         else current.get(str(fid), {}).get(attr, value))
                 self._manual_order[fid, attr] = self._order
                 self._ramp((fid, attr), start, value, fade, now)
             self.tick(now)
@@ -678,7 +684,7 @@ class DMXEngine:
         with self._manual_lock:
             return self._render_layers(output)
 
-    def _render_layers(self, output):
+    def _render_layers(self, output, scene_orders=None, apply_mutes=True, scale_dimless=True):
         frames = {u: bytearray(512) for u in {p[0] for p in self.patch.values()}}
         active = []
         for sid, scene in self.scenes.items():
@@ -726,6 +732,13 @@ class DMXEngine:
                 else:
                     fixture_layers.append((order, scale, data[key], None))
 
+            if scene_orders is not None:
+                for order, _, channels, dim_ov in fixture_layers:
+                    for role, channel in zip(roles, channels):
+                        attr = "dim" if role in DIMMERS else "rgb" if role in RGB else ATTRS.get(role)
+                        if attr is not None and (channel is not None or (role == "dimmer" and dim_ov is not None)):
+                            scene_orders[fid, attr] = order
+
             # Track active dim_override (e.g. software strobe cutting through active scenes).
             last_dim_override = None
             for order, scale, _, dim_ov in fixture_layers:
@@ -769,7 +782,7 @@ class DMXEngine:
                             v = 50 + v * 50 / (270 if attr == "pan" else 135)
                         value = _byte(v)
                     if role in INTENSITIES:
-                        if not has_dim:
+                        if not has_dim and scale_dimless:
                             scale = 1 if override else ch_scale
                             if "dim" in manual and self._manual_order.get((fid, "dim"), self._order + 1) > ch_order:
                                 scale = manual["dim"] / 100
@@ -795,7 +808,7 @@ class DMXEngine:
                     fallback = roles.index("white" if "white" in emitters else "amber")
                     levels[fallback] = 255 if has_dim else round(manual["dim"] * 255 / 100 * master)
             frames[universe][start:start + len(roles)] = bytes(levels)
-        return self.apply_fixture_mutes(frames)
+        return self.apply_fixture_mutes(frames) if apply_mutes else frames
 
     def render_universes(self, now=None) -> dict[int, bytearray]:
         if now is not None:

@@ -25,8 +25,13 @@ test("Stage 2 controls send independent RGBW, fixture override and cue fade acti
             <script type="module">
               import React from "react";
               import { createRoot } from "react-dom/client";
+              import "@astryxdesign/core/reset.css";
+              import "@astryxdesign/core/astryx.css";
+              import "@astryxdesign/theme-neutral/theme.css";
               import { Theme } from "@astryxdesign/core/theme";
               import { lumaTheme } from "/src/theme/luma.js";
+              import "/src/theme/luma.css";
+              import "/src/styles.css";
               import "/src/artnet.css";
               import { LanguageProvider } from "/src/Language.jsx";
               import Inspector from "/src/Inspector.jsx";
@@ -106,10 +111,16 @@ test("Stage 2 controls send independent RGBW, fixture override and cue fade acti
     await page.goto(`http://127.0.0.1:${http.address().port}/stage2-test`);
     const actions = () => page.evaluate(() => window.actions.splice(0));
     const slider = (channel) => page.locator(`[data-rgbw-channel="${channel}"]`);
+    const rgbw = page.locator("[data-rgbw-collapsible]").getByRole("button", { name: "RGBW channels RGBW %", exact: true });
     const mute = page.locator("[data-fixture-mute-btn]");
     const release = page.locator("[data-fixture-release-btn]");
     const fade = page.locator("[data-cue-fade-control]");
+    const hex = page.getByRole("textbox", { name: "Color HEX" });
 
+    assert.equal(await rgbw.getAttribute("aria-expanded"), "false");
+    assert.equal(await slider("r").isVisible(), false);
+    await rgbw.click();
+    assert.equal(await rgbw.getAttribute("aria-expanded"), "true");
     assert.equal(await slider("r").inputValue(), "10");
     assert.equal(await slider("g").inputValue(), "20");
     assert.equal(await slider("b").inputValue(), "30");
@@ -117,11 +128,14 @@ test("Stage 2 controls send independent RGBW, fixture override and cue fade acti
     for (const [channel, pct] of [["r", "10%"], ["g", "20%"], ["b", "30%"], ["w", "42%"]]) {
       assert.equal(await slider(channel).evaluate((input) => input.style.getPropertyValue("--progress")), pct);
     }
+    const startHex = await hex.inputValue();
     await slider("r").press("ArrowRight");
     const blueEntry = page.getByRole("spinbutton", { name: "B (%)" });
     await blueEntry.fill("75");
     await blueEntry.press("Enter");
+    assert.equal(await hex.inputValue(), startHex);
     await page.getByRole("button", { name: "Color #fff0d5" }).click();
+    assert.equal(await hex.inputValue(), startHex);
     await slider("w").press("ArrowRight");
     await page.locator("[data-rgbw-white-zero]").click();
     assert.deepEqual(await actions(), [
@@ -133,6 +147,8 @@ test("Stage 2 controls send independent RGBW, fixture override and cue fade acti
     ]);
 
     await page.getByText("Manual override", { exact: true }).waitFor();
+    assert.equal(await mute.textContent(), "Mute");
+    assert.equal(await mute.getAttribute("title"), "Force fixture off above all active scenes and effects (keeps saved levels)");
     await mute.click();
     await release.click();
     assert.deepEqual(await actions(), [
@@ -149,6 +165,9 @@ test("Stage 2 controls send independent RGBW, fixture override and cue fade acti
     ]);
     await page.evaluate(() => window.render("inspector", [2]));
     await slider("w").waitFor({ state: "detached" });
+    const rgb = page.locator("[data-rgbw-collapsible]").getByRole("button", { name: "RGB channels RGB %", exact: true });
+    assert.equal(await rgb.getAttribute("aria-expanded"), "false");
+    await rgb.click();
     assert.equal(await slider("r").inputValue(), "40");
     assert.equal(await page.locator("[data-rgbw-white-zero]").count(), 0);
     await page.getByRole("button", { name: "Unmute", exact: true }).click();

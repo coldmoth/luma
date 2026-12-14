@@ -383,12 +383,19 @@ export class BridgeClient {
         if (!freshLive && !freshSent && entry.quality !== "pending") patch.history[id] = {...patch.history[id], [key]:{...entry,quality:entry.quality === "unconfirmed" ? "unconfirmed" : "last"}};
       }
     // Only observations in this message can create new evidence, never cached React state.
+    const fadingColorKeys = new Set();
+    if (patch.shown) {
+      for (const request of this.pending.values())
+        for (const key of request.liveColorKeys ?? []) fadingColorKeys.add(key);
+    }
     for (const [id, attrs] of Object.entries(patch.shown || {})) {
       for (const [key,value] of Object.entries(attrs)) {
-        const meta = merged.values_meta?.[`sent:${id}:${key}`];
-        if (!meta || !this.newObservation(`sent:${id}:${key}`,meta,value)) continue;
-        if (patch.history[id]?.[key]?.intent === "jog") continue;
+        const sentKey = `sent:${id}:${key}`;
+        const meta = merged.values_meta?.[sentKey];
+        if (!meta || !this.newObservation(sentKey,meta,value)) continue;
         const prevEntry = patch.history[id]?.[key];
+        // MA2 broadcasts each fade step as a sent value before acknowledging the request.
+        if (prevEntry?.intent === "jog" || (fadingColorKeys.has(sentKey) && prevEntry?.quality !== "pending")) continue;
         patch.history[id] = {...patch.history[id], [key]: {value, quality:online && meta.freshness === "fresh" ? "pending" : "unconfirmed",sentAt:prevEntry?.sentAt ?? Date.now(),basisAt:Date.now(),intent:"absolute",requestId:prevEntry?.requestId,ackAt:prevEntry?.ackAt,ackReadbackAt:prevEntry?.ackReadbackAt}};
       }
     }
@@ -506,6 +513,18 @@ export class BridgeClient {
     const planBound = !["show_open_plan", "show_bind", "show_new"].includes(action.a) &&
       (Object.hasOwn(categories?.light || {}, action.a) ||
         Object.hasOwn(categories?.plan || {}, action.a) || ["clear", "undo"].includes(action.a));
+    const keys = {dim:["dim"],color:action.w != null ? ["rgb","w"] : ["rgb"],aim:["pan","tilt"],jog:["pan","tilt"],zoom:["zoom"],focus:["focus"],strobe:["strobe"]}[action.a];
+    const liveMeta = this.state.values_meta?.live;
+    const liveTtlMs = Math.max(6000, Math.round((this.state.status?.dmx_ttl || 6) * 1000));
+    const receiptAt = this.receipts.values_meta.get("live")?.at;
+    const liveFresh = deskOnline(this.state.status, this.socket) &&
+      liveMeta?.freshness === "fresh" && liveMeta.source === deskSource(this.state.status) &&
+      (receiptAt == null || Date.now() - receiptAt <= liveTtlMs);
+    const useLiveFor = (id, key) => action.a === "color" && Number(action.fade) > 0 &&
+      liveFresh && this.state.live?.[id]?.[key] != null;
+    const liveColorKeys = keys
+      ? this.state.selected.flatMap((id) => keys.filter((key) => useLiveFor(id, key)).map((key) => `sent:${id}:${key}`))
+      : [];
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(request.request_id);
@@ -518,6 +537,7 @@ export class BridgeClient {
       this.pending.set(request.request_id, {
         a: action.a,
         planBound,
+        liveColorKeys: liveColorKeys.length ? liveColorKeys : undefined,
         resolve,
         reject,
         timer,
@@ -525,12 +545,21 @@ export class BridgeClient {
       if (action.a === "blackout") this.publish({ blackoutPending: true });
       try {
         this.socket.send(JSON.stringify(request));
-        const keys = {dim:["dim"],color:action.w != null ? ["rgb","w"] : ["rgb"],aim:["pan","tilt"],jog:["pan","tilt"],zoom:["zoom"],focus:["focus"],strobe:["strobe"]}[action.a];
         if (action.a === "master") this.publish({masterEvidence:{value:action.v,quality:"pending"}});
         if (action.a === "bpm_set" && typeof action.bpm === "number") this.publish({bpm: action.bpm});
         if (keys) {
           const history = this.staleHistory(false);
           for (const id of this.state.selected) for (const key of keys) {
+            if (useLiveFor(id, key)) {
+              const prior = history[id]?.[key];
+              if (prior?.quality === "pending") {
+                history[id][key] = {
+                  value: this.state.live?.[id]?.[key] ?? prior.value,
+                  quality: "last",
+                };
+              }
+              continue;
+            }
             let value = key === "rgb" ? [action.r,action.g,action.b] : action[key] ?? action.v;
             if (action.a === "jog") {
               const prior=history[id]?.[key],spec=this.state.config?.attrs?.[key];

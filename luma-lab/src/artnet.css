@@ -421,3 +421,45 @@
 .fixture-override-marker[data-fixture-manual] { fill: #8fc9ff; }
 .fixture-override-marker[data-fixture-muted] circle { fill: #ffb268; }
 .fixture-override-marker[data-fixture-muted] path { stroke-linecap: round; }
+
+.fixture-lock-marker { color: #281c10; }
+.fixture-lock-marker circle { fill: #ffc46c; stroke: #281c10; stroke-width: 1; }
+.fixture-lock-notice,
+.locked-fixtures-banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: 6px 8px;
+  border: 1px solid #8a653d;
+  border-radius: var(--radius-container, 12px);
+  background: #2b231a;
+  color: #ffe0af;
+}
+.fixture-lock-notice { margin-bottom: 10px; }
+.fixture-lock-notice p { flex: 1 1 150px; margin: 0; font-size: 12px; }
+.fixture-lock-notice button.is-locked,
+.fixture-override-controls button.is-locked {
+  border-color: #8a653d;
+  color: #ffe0af;
+  background: #493320;
+}
+.fixture-lock-mixed { flex-basis: 100%; color: var(--sub); }
+.locked-fixtures-banner {
+  align-self: center;
+  max-width: 100%;
+}
+.locked-fixtures-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+  font-size: 12px;
+}
+.locked-fixtures-summary strong { flex: none; }
+.locked-fixtures-summary span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

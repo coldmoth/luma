@@ -53,7 +53,7 @@ EDITS = PLAN_EDITS | {"group_save", "group_delete", "fixture_pos", "layout_save"
          "scene_kind_set", "scene_fade_set", "scene_fade", "scene_set_fade",
          "chaser_create", "chaser_generate", "effect_create", "effect_update"}
 OUTPUT_ACTIONS = {"programmer_clear", "dim", "color", "zoom", "focus", "strobe", "pan", "tilt",
-                  "white", "fixture_mute", "fixture_release",
+                  "white", "fixture_mute", "fixture_release", "fixture_lock",
                   "master", "blackout", "blackout_clear", "scene_go", "scene_off", "scene_fader",
                   "scene_flash_start", "scene_flash_stop", "scene_delete", "effect_phase_reset", "effect_tune"}
 SUPPORTED = EDITS | OUTPUT_ACTIONS | {"select_fixtures", "select_group", "clear", "bpm_set",
@@ -64,7 +64,7 @@ ACTIONS["plan"].update(dict.fromkeys(["fixture_pos", "fixture_update", "plan_sav
                                       "scene_set_fade", "effect_create", "effect_update"]))
 ACTIONS["plan"].update(dict.fromkeys(PLAN_EDITS))
 ACTIONS["light"].update(dict.fromkeys(["pan", "tilt", "effect_phase_reset", "bpm_tap", "speed_master_set", "effect_tune"]))
-ACTIONS["light"].update(dict.fromkeys(["white", "fixture_mute", "fixture_release"]))
+ACTIONS["light"].update(dict.fromkeys(["white", "fixture_mute", "fixture_release", "fixture_lock"]))
 ACTIONS["general"].update(dict.fromkeys(sorted((FULL | SIMPLE) - set().union(*ACTIONS.values()))))
 
 for actions in ACTIONS.values():
@@ -265,6 +265,7 @@ class _ArtNetEngine(DMXEngine):
             return
         # Retain the legacy overlay fields for callers that load the same patch with DMXEngine.
         state = {key: self.plan[key] for key in ("groups", "scenes", "scene_fade")}
+        state["locked_fixtures"] = {k: v.copy() for k, v in self._locked.items()}
         state.update(artnet_plan=self.plan, show_name=self.show_name, patch=self.patch_key(),
                      positions={str(fid): {key: fixture[key] for key in ("x", "y", "z", "rot") if key in fixture}
                                 for fid, fixture in self.fixtures.items()})
@@ -286,11 +287,13 @@ class _ArtNetEngine(DMXEngine):
         discarded = {fid for fid, patch in self.patch.items()
                      if fid not in prepared.patch or patch[2] != prepared.patch[fid][2]}
         prepared.save()
-        if discarded:
-            self.release_fixtures(list(discarded))
-        self.plan, self.fixtures, self.patch, self.scenes = (
-            prepared.plan, prepared.fixtures, prepared.patch, prepared.scenes
-        )
+        with self._manual_lock:
+            self._locked = {k: v.copy() for k, v in prepared._locked.items()}
+            if discarded:
+                self.release_fixtures(list(discarded))
+            self.plan, self.fixtures, self.patch, self.scenes = (
+                prepared.plan, prepared.fixtures, prepared.patch, prepared.scenes
+            )
 
 
 def _edit_plan(plan, msg):
@@ -357,10 +360,10 @@ class _Show:
                            "show": {"name": e.show_name, "source": "artnet"},
                            "blackout_epoch": e.blackout_epoch,
                            "blackout": {"phase": "active" if e.blackout else "idle"},
-                           "artnet": self.artnet(),
+                           "artnet": {**self.artnet(), "locked_fixtures": e.locked_fixture_ids()},
                            "capabilities": {"driver": "artnet", "local_faders": True, "local_flash": True,
                                             "local_effects": True, "programmer": False, "executors": False,
-                                            "fixture_release": True, "rgbw": True},
+                                            "fixture_release": True, "fixture_lock": True, "rgbw": True},
                            "readiness": {"connection": "ready", "show": {"state": "matched", "name": e.show_name},
                                          "actions": ACTIONS}}}
 
@@ -416,7 +419,8 @@ class _Show:
     def render_merged(self, now: float | None = None):
         local_frames = self.engine.render_universes(now)
         frames = self.merger.apply(local_frames, now)
-        return local_frames if frames is local_frames else self.engine.apply_fixture_mutes(frames)
+        self.engine.apply_fixture_locks(frames, local_frames)
+        return self.engine.apply_fixture_mutes(frames)
 
     def scenes(self):
         e = self.engine
@@ -472,6 +476,18 @@ class _Show:
         elif a == "white":
             e.set_manual(e.fixture_ids(msg.get("ids", selected)), "w",
                          _white_value(msg.get("v", msg.get("w"))), msg.get("fade", 0))
+        elif a == "fixture_lock":
+            ids = msg.get("ids") if msg.get("ids") is not None else selected
+            locked = msg.get("locked", True)
+            capture_frames = None
+            if locked is True:
+                now = time.monotonic()
+                e.tick(now)
+                local_pre = e._render(False)
+                merged_pre = self.merger.apply(local_pre, now)
+                e.apply_fixture_locks(merged_pre, local_pre)
+                capture_frames = e.apply_fixture_mutes(merged_pre)
+            return {"locked_fixtures": e.set_fixture_lock(ids, locked, frames=capture_frames)}
         elif a == "fixture_mute":
             e.set_fixture_mute(msg.get("ids", selected), msg.get("muted", True))
         elif a == "fixture_release":
@@ -700,7 +716,9 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
                     frames = show.render_merged(time.monotonic())
                     show.broadcast(show.light(frames))
                     show.broadcast(show.scenes())
-                if msg["a"] in {"blackout", "blackout_clear"}:
+                if msg["a"] == "fixture_lock":
+                    show.broadcast(show.light(show.render_merged(time.monotonic())))
+                if msg["a"] in {"blackout", "blackout_clear", "fixture_lock"}:
                     show.broadcast(show.status())
         except WebSocketDisconnect:
             pass

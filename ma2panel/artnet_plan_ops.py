@@ -314,6 +314,8 @@ def update_fixture(plan: dict, fixture_id: int, patch: dict) -> dict:
         if old["channels"] != fixture["channels"] and "scenes" in plan:
             # Raw DMX bytes from a different mode must not be replayed as this profile.
             changes["scenes"] = [_without_scene_values(scene, fixture_id) for scene in plan["scenes"]]
+    if (old["channels"] != fixture["channels"] or old.get("channel_count", len(old["channels"])) != width) and isinstance(plan.get("locked_fixtures"), dict):
+        plan["locked_fixtures"].pop(str(fixture_id), None)
     plan.update(changes)
     return fixture
 
@@ -364,6 +366,8 @@ def delete_fixture(plan: dict, fixture_id: int) -> bool:
         _without_effect_target(scene, fixture_id)
     plan.update(fixtures=fixtures, groups=groups, scenes=scenes,
                 dmx_map=_update_dmx_map(plan, fixtures, old_type=old.get("type")))
+    if isinstance(plan.get("locked_fixtures"), dict):
+        plan["locked_fixtures"].pop(str(fixture_id), None)
     return True
 
 

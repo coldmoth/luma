@@ -249,6 +249,8 @@ class DMXEngine:
             if saved["show_name"] != self.show_name or saved["patch"] != self.patch_key():
                 raise ValueError("State belongs to a different show or patch")
             self.plan.update({k: saved[k] for k in ("groups", "scenes", "scene_fade")})
+            if "locked_fixtures" in saved:
+                self.plan["locked_fixtures"] = saved["locked_fixtures"]
             for fid, pos in saved["positions"].items():
                 self.fixtures[int(fid)].update(pos)
         self.master, self.bpm = 100.0, 120.0
@@ -262,6 +264,7 @@ class DMXEngine:
         self._manual_lock = RLock()
         self.manual = {}
         self._muted: set[str] = set()
+        self._locked = self._valid_locks(self.plan, self.patch)
         self.scene_faders, self.scene_targets, self.scene_running = {}, {}, {}
         self.flashing = {}
         self._order = 0
@@ -271,6 +274,16 @@ class DMXEngine:
         self.scenes = {}
         for scene in self.plan["scenes"]:
             self._register(scene)
+
+    @staticmethod
+    def _valid_locks(plan, patch):
+        locks = plan.get("locked_fixtures")
+        if not isinstance(locks, dict):
+            return {}
+        return {str(fid): list(locks[str(fid)]) for fid, (_, _, roles, _) in patch.items()
+                if str(fid) in locks and isinstance(locks[str(fid)], list)
+                and len(locks[str(fid)]) == len(roles)
+                and all(type(v) is int and 0 <= v <= 255 for v in locks[str(fid)])}
 
     def load_plan(self, plan: dict, *, persist: bool = True):
         """Hot-swap the active show plan (patch, 2D layout, groups, scenes, effects)."""
@@ -299,6 +312,7 @@ class DMXEngine:
         self.fixtures = next_fixtures
         self.programmer_clear()
         self.patch = next_patch
+        self._locked = self._valid_locks(next_plan, next_patch)
         self.scene_faders.clear()
         self.scene_targets.clear()
         self.scene_running.clear()
@@ -323,6 +337,7 @@ class DMXEngine:
             "plan": self.plan.get("plan", {}),
             "dmx_map": self.plan.get("dmx_map", {}),
             "scene_fade": self.plan["scene_fade"],
+            "locked_fixtures": {k: v.copy() for k, v in self._locked.items()},
             "fixtures": json.loads(json.dumps(self.plan["fixtures"])),
             "groups": json.loads(json.dumps(self.plan["groups"])),
             "scenes": json.loads(json.dumps(self.plan["scenes"])),
@@ -339,6 +354,7 @@ class DMXEngine:
         if not self.state_path:
             return
         state = {k: self.plan[k] for k in ("groups", "scenes", "scene_fade")}
+        state["locked_fixtures"] = {k: v.copy() for k, v in self._locked.items()}
         state.update(show_name=self.show_name, patch=self.patch_key(),
                      positions={str(fid): {k: f[k] for k in ("x", "y", "z", "rot") if k in f}
                                 for fid, f in self.fixtures.items()})
@@ -538,9 +554,11 @@ class DMXEngine:
             value = number(value, -span, span) if span else number(value)
         else:
             raise ValueError("Unknown attribute")
-        if not ids or any(fid not in self.fixtures for fid in ids):
-            raise ValueError("Select known fixtures")
+        fids = self.fixture_ids(ids)
         with self._manual_lock:
+            ids = [fid for fid in fids if str(fid) not in self._locked]
+            if not ids:
+                raise ValueError("Selected fixtures are locked")
             self.tick(now)
             current = self._values(self._render(False)) if fade else {}
             self._order += 1
@@ -561,11 +579,50 @@ class DMXEngine:
             raise ValueError("Expected known fixture IDs")
         return list(dict.fromkeys(known[str(fid)] for fid in ids))
 
+    def locked_fixture_ids(self) -> list[str]:
+        with self._manual_lock:
+            return sorted(self._locked)
+
+    def set_fixture_lock(self, ids: list[int | str], locked: bool = True, *, frames=None) -> list[str]:
+        if type(locked) is not bool:
+            raise ValueError("Expected boolean locked")
+        fids = self.fixture_ids(ids)
+        with self._manual_lock:
+            old_locks = {k: v.copy() for k, v in self._locked.items()}
+            old_plan = self.plan.get("locked_fixtures")
+            had_plan = "locked_fixtures" in self.plan
+            old_ramps = self._ramps.copy()
+            try:
+                if locked:
+                    source_frames = frames if frames is not None else self._render_layers(False)
+                    for fid in fids:
+                        universe, start, roles, _ = self.patch[fid]
+                        if str(fid) not in self._locked:
+                            self._locked[str(fid)] = list(source_frames[universe][start:start + len(roles)])
+                    self._ramps = {k: v for k, v in self._ramps.items() if k[1] == "scene" or k[0] not in fids}
+                else:
+                    for fid in fids:
+                        self._locked.pop(str(fid), None)
+                self.plan["locked_fixtures"] = {k: v.copy() for k, v in self._locked.items()}
+                self.save()
+            except Exception:
+                self._locked = old_locks
+                self._ramps = old_ramps
+                if had_plan:
+                    self.plan["locked_fixtures"] = old_plan
+                else:
+                    self.plan.pop("locked_fixtures", None)
+                raise
+            return sorted(self._locked)
+
     def set_fixture_mute(self, ids: list[int | str], muted: bool = True):
         if type(muted) is not bool:
             raise ValueError("Expected boolean muted")
-        fids = {str(fid) for fid in self.fixture_ids(ids)}
+        fids = self.fixture_ids(ids)
         with self._manual_lock:
+            fids = {str(fid) for fid in fids if str(fid) not in self._locked}
+            if not fids:
+                raise ValueError("Selected fixtures are locked")
             if muted:
                 self._muted.update(fids)
             else:
@@ -573,8 +630,11 @@ class DMXEngine:
 
     def release_fixtures(self, ids: list[int | str]) -> int:
         fids = set(self.fixture_ids(ids))
-        keys = {str(fid) for fid in fids}
         with self._manual_lock:
+            fids = {fid for fid in fids if str(fid) not in self._locked}
+            if not fids:
+                raise ValueError("Selected fixtures are locked")
+            keys = {str(fid) for fid in fids}
             released = sum(fid in self.manual or str(fid) in self._muted for fid in fids)
             for fid in fids:
                 self.manual.pop(fid, None)
@@ -598,11 +658,20 @@ class DMXEngine:
     def apply_fixture_mutes(self, frames):
         with self._manual_lock:
             for fid in self._muted:
+                if fid in self._locked:
+                    continue
                 universe, start, roles, _ = self.patch[int(fid)]
                 frame = frames[universe]
                 for index, role in enumerate(roles, start):
                     if role in MUTED_ROLES:
                         frame[index] = 0
+        return frames
+
+    def apply_fixture_locks(self, frames, local_frames):
+        with self._manual_lock:
+            for fid in self._locked:
+                universe, start, roles, _ = self.patch[int(fid)]
+                frames[universe][start:start + len(roles)] = local_frames[universe][start:start + len(roles)]
         return frames
 
     def _render(self, output):
@@ -633,6 +702,17 @@ class DMXEngine:
         for fid, (universe, start, roles, has_dim) in self.patch.items():
             manual = self.manual.get(fid, {})
             key = str(fid)
+            if key in self._locked:
+                saved = self._locked[key]
+                levels = []
+                for role, value in zip(roles, saved):
+                    if output and (role in DIMMERS or (role in INTENSITIES and not has_dim)):
+                        value = round(value * master)
+                    elif output and self.blackout and (role in INTENSITIES or role in ("strobe", "shutter")):
+                        value = 0
+                    levels.append(value)
+                frames[universe][start:start + len(roles)] = bytes(levels)
+                continue
             fixture_layers = []
             for order, scale, data, effect in active:
                 if key not in data:
@@ -744,7 +824,7 @@ class DMXEngine:
         with self._manual_lock:
             values = self._values(frames if frames is not None else self.render_universes())
             for fid, entry in values.items():
-                entry.update(manual=int(fid) in self.manual or fid in self._muted, muted=fid in self._muted)
+                entry.update(manual=int(fid) in self.manual or fid in self._muted, muted=fid in self._muted, locked=fid in self._locked)
         meta = {"source": "artnet", "freshness": "fresh", "updated_at": time.time()}
         return values, {"live": meta, "master": meta}
 

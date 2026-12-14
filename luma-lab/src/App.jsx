@@ -26,6 +26,7 @@ import { recordTap } from "./bpm.mjs";
 import Settings, { LegacyFrame } from "./Settings.jsx";
 import OnboardingWizard from "./OnboardingWizard.jsx";
 import useHotkeys from "./useHotkeys.jsx";
+import LockedFixturesBanner, { fixtureLockSet, isFixtureLocked } from "./LockedFixturesBanner.jsx";
 import { activeCues, commonValue, displayValues, rgbToHex, resolveFollowTargets, parseNavState, formatNavHash } from "./model.mjs";
 import { useLanguage } from "./Language.jsx";
 import { errorMessage } from "./errors.mjs";
@@ -378,10 +379,13 @@ export default function App() {
     if (followInFlight.current || !followQueued.current) return;
     const next = followQueued.current;
     followQueued.current = null;
-    if (!next.ids.length || bridge.blockReason("focus_follow")) return;
+    const latest = bridge.state;
+    const lockedSet = fixtureLockSet(latest);
+    const targetIds = next.ids.filter((id) => !isFixtureLocked(latest, id, lockedSet));
+    if (!targetIds.length || bridge.blockReason("focus_follow")) return;
     followInFlight.current = true;
     bridge
-      .action({ a: "focus_follow", x: next.x, y: next.y, ids: next.ids })
+      .action({ a: "focus_follow", x: next.x, y: next.y, ids: targetIds })
       .catch((e) => bridge.report(e))
       .finally(() => {
         followInFlight.current = false;
@@ -866,6 +870,8 @@ export default function App() {
           )}
 
           <div className="floating-banners">
+          <LockedFixturesBanner state={state} selectionEditing={!!draft}
+            onSelect={(nextIds) => applySelection(nextIds, null)} />
           {planNotice && planNotice.name === config?.show && (
             <div className="inline-notice" role="status">
               {t("shell.planLoaded", { deskShow: planNotice.name })}

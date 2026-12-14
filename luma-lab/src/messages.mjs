@@ -1,4 +1,13 @@
 export const en = {
+  "fixtureLock.lock": "Lock fixtures",
+  "fixtureLock.unlock": "Unlock",
+  "fixtureLock.unlockSome": "Unlock ({count})",
+  "fixtureLock.locked": "Locked",
+  "fixtureLock.count": "Locked: {count}",
+  "fixtureLock.notice": "Locked. Scenes, effects and manual edits are blocked. Blackout and Master stay active.",
+  "fixtureLock.mixed": "Edits apply only to unlocked fixtures.",
+  "fixtureLock.select": "Select",
+  "fixtureLock.unlockAll": "Unlock all",
   "chaser.localHidden": "Local scenes are unavailable for MA2 chasers",
   "scenes.snapshotSaved": "Snapshot updated",
   "scenes.snapshotUpdate": "Update snapshot",
@@ -1515,6 +1524,15 @@ export const en = {
 };
 
 export const ru = {
+  "fixtureLock.lock": "Зафиксировать",
+  "fixtureLock.unlock": "Снять замок",
+  "fixtureLock.unlockSome": "Снять замок ({count})",
+  "fixtureLock.locked": "Зафиксирован",
+  "fixtureLock.count": "Зафиксировано: {count}",
+  "fixtureLock.notice": "Зафиксировано — сцены, эффекты и ручные правки заблокированы. Blackout и Master активны.",
+  "fixtureLock.mixed": "Правки применятся только к свободным приборам.",
+  "fixtureLock.select": "Выбрать",
+  "fixtureLock.unlockAll": "Снять все",
   "chaser.localHidden": "Локальные сцены недоступны для чейзеров MA2",
   "scenes.snapshotSaved": "Снимок обновлён",
   "scenes.snapshotUpdate": "Обновить снимок",

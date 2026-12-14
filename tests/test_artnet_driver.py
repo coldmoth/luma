@@ -192,7 +192,7 @@ def test_luma_ws_and_http(plan, tmp_path):
                 "select_fixtures", "select_group", "clear", "programmer_clear", "dim", "color", "zoom",
                 "focus", "strobe", "pan", "tilt", "master", "bpm_set", "bpm_tap", "speed_master_set",
                 "effect_phase_reset", "blackout", "blackout_clear", "scene_go",
-                "white", "fixture_mute", "fixture_release", "scene_set_fade",
+                "white", "fixture_mute", "fixture_release", "fixture_lock", "scene_set_fade",
                 "scene_off", "scene_fader", "scene_flash_start", "scene_flash_stop", "scene_flash_ping",
                 "scene_create", "scene_local_update", "scene_rename", "scene_delete", "scene_fade_set", "scene_fade",
                 "scene_reorder", "scene_kind_set", "chaser_create", "chaser_generate",

@@ -8,6 +8,7 @@ import { Action, EvidenceDot, Range, useStored } from "./ui.jsx";
 import { FixtureGlyph, Icon } from "./Icons.jsx";
 import { bridge, isArtNetDriver } from "./client.mjs";
 import RgbwSliders, { FixtureOverrideControls } from "./RgbwSliders.jsx";
+import { allFixturesLocked, lockedFixtureIds } from "./LockedFixturesBanner.jsx";
 import {
   supports,
   fixtureKind,
@@ -184,11 +185,11 @@ export function FatDimmerFader({
   );
 }
 
-function useDimmerState(state, values, selectionSerial, send) {
+function useDimmerState(state, values, selectionSerial, send, fixtureEditingBlocked) {
   const current = currentDimmer(state);
   const count = dimmerSupportCount(state);
   const total = state.selected.length;
-  const disabled = state.selecting || count !== total || !bridge.ready("dim");
+  const disabled = fixtureEditingBlocked || state.selecting || count !== total || !bridge.ready("dim");
   const roundedValues = values.map((v) => (typeof v.dim === "number" ? Math.round(v.dim) : null));
   const knownRounded = roundedValues.filter((v) => v !== null);
   const shownDim =
@@ -241,9 +242,9 @@ function useDimmerState(state, values, selectionSerial, send) {
   return { count, total, disabled, shownDim, sliderValue, evidence, apply, keyboardBasis };
 }
 
-function DimmerControl({ state, values, selectionSerial, send, accentColor }) {
+function DimmerControl({ state, values, selectionSerial, send, accentColor, fixtureEditingBlocked }) {
   const { t } = useLanguage();
-  const dim = useDimmerState(state, values, selectionSerial, send);
+  const dim = useDimmerState(state, values, selectionSerial, send, fixtureEditingBlocked);
 
   return (
     <section
@@ -302,11 +303,12 @@ export function TactileCapsule({
   const values = selected.map((f) => displayValues(state, f.id));
   const editingSelection = useRef(selectionEditing);
   editingSelection.current = selectionEditing;
+  const allLocked = allFixturesLocked(state);
 
   function send(a, validate) {
-    if (editingSelection.current) return Promise.resolve(false);
+    if (editingSelection.current || allFixturesLocked(bridge.state)) return Promise.resolve(false);
     return bridge
-      .control(a, validate)
+      .control(a, () => !editingSelection.current && !allFixturesLocked(bridge.state) && (!validate || validate()))
       .then(() => true)
       .catch((e) => {
         bridge.report(e);
@@ -319,12 +321,12 @@ export function TactileCapsule({
     selected.every((f) => supports(f, key, state.config)) &&
     !selected.some((f) => (state.status?.no_attr?.[key] || []).includes(f.type));
 
-  const allowed = (key, action = key) => !state.selecting && common(key) && bridge.ready(action);
+  const allowed = (key, action = key) => !allLocked && !state.selecting && common(key) && bridge.ready(action);
   const rgb = commonValue(values, "rgb");
   const hex = Array.isArray(rgb) ? rgbToHex(rgb) : null;
   const primaryColor = hex || "#b49cfa";
   const hasPos = tools.pos !== false && common("pos");
-  const dim = useDimmerState(state, values, bridge.selectionSerial, send);
+  const dim = useDimmerState(state, values, bridge.selectionSerial, send, allLocked);
   const title =
     selected.length === 1
       ? selected[0].label
@@ -505,6 +507,7 @@ function ColorControl({ value, rgbValue, wPct, hasWhite, whiteDisabled, disabled
           className={`color-wheel ${disabled ? "disabled" : ""}`}
           role="group"
           aria-label={t("inspector.colorWheel")}
+          aria-disabled={disabled}
           onPointerDown={(e) => {
             if (disabled) return;
             dragging.current = true;
@@ -672,6 +675,7 @@ export function Joystick({ disabled, step, send, identity }) {
     <div
       className={`joystick ${disabled ? "disabled" : ""}`}
       aria-label={t("inspector.joystick")}
+      aria-disabled={disabled}
       onPointerDown={(e) => {
         if (disabled) return;
         if (timer.current) return;
@@ -750,9 +754,11 @@ export default function Inspector({
   editingSelection.current = selectionEditing;
 
   function send(a, validate) {
-    if (editingSelection.current) return Promise.resolve(false);
+    const canSend = () => !editingSelection.current &&
+      (a.a === "fixture_lock" || !allFixturesLocked(bridge.state));
+    if (!canSend()) return Promise.resolve(false);
     return bridge
-      .control(a, validate)
+      .control(a, () => canSend() && (!validate || validate()))
       .then(() => true)
       .catch((e) => {
         bridge.report(e);
@@ -763,6 +769,10 @@ export default function Inspector({
   const val = (key) => commonValue(values, key);
   const isArtNet = isArtNetDriver(state.status);
   const selectedIds = selected.map((fixture) => fixture.id);
+  const lockedCount = isArtNet ? lockedFixtureIds(state, selectedIds).length : 0;
+  const allLocked = lockedCount > 0 && lockedCount === selectedIds.length;
+  const fixtureEditingBlocked = allLocked || selectionEditing;
+  const canLock = bridge.ready("fixture_lock");
   const whiteFixture = selected.find((fixture) =>
     Array.isArray(fixture.channels) && fixture.channels.some((ch) => ch.role === "white"));
   const whiteValue = state.live?.[whiteFixture?.id]?.w ?? state.shown?.[whiteFixture?.id]?.w;
@@ -784,7 +794,7 @@ export default function Inspector({
       : values.some((v) => v.source === "last")
         ? t("inspector.sourceLast")
         : t("inspector.sourceUnknown");
-  const allowed = (key, action = key) => !state.selecting && common(key) && bridge.ready(action);
+  const allowed = (key, action = key) => !fixtureEditingBlocked && !state.selecting && common(key) && bridge.ready(action);
   const shownAngle = (key) => {
     const v = val(key);
     const spec = state.config?.attrs?.[key];
@@ -845,6 +855,14 @@ export default function Inspector({
           {errorMessage(bridge.blockReason("dim"), t)}
         </p>
       )}
+      {allLocked && <div className="fixture-lock-notice">
+        <Icon name="lock" size={16} />
+        <p role="status">{t("fixtureLock.notice")}</p>
+        <Button size="sm" variant="secondary" className="is-locked"
+          label={t("fixtureLock.unlock")} isDisabled={selectionEditing || state.selecting || !canLock}
+          tooltip={errorMessage(bridge.blockReason("fixture_lock"), t)}
+          onClick={() => send({ a: "fixture_lock", ids: selectedIds, locked: false })} />
+      </div>}
       <div className="inspect-controls">
         <DimmerControl
           key={bridge.selectionSerial}
@@ -852,11 +870,12 @@ export default function Inspector({
           state={state}
           values={values}
           send={send}
+          fixtureEditingBlocked={fixtureEditingBlocked}
           accentColor={hex || "#b49cfa"}
         />
         {isArtNet && selectedIds.length > 0 && <FixtureOverrideControls
           state={state} ids={selectedIds} disabled={selectionEditing || state.selecting}
-          canMute={bridge.ready("fixture_mute")} canRelease={bridge.ready("fixture_release")} send={send}
+          canMute={bridge.ready("fixture_mute")} canRelease={bridge.ready("fixture_release")} canLock={canLock} send={send}
         />}
         {tools.color !== false &&
           (common("color") ? (
@@ -866,7 +885,7 @@ export default function Inspector({
               rgbValue={rgb}
               wPct={Math.round(whiteValue ?? 0)}
               hasWhite={isArtNet && Boolean(whiteFixture)}
-              whiteDisabled={selectionEditing || state.selecting || !bridge.ready("white")}
+              whiteDisabled={fixtureEditingBlocked || state.selecting || !bridge.ready("white")}
               evidence={
                 values.every((v) => v.quality.rgb === "confirmed")
                   ? "confirmed"
@@ -895,7 +914,7 @@ export default function Inspector({
               <div className="inspector-follow">
                 <Button variant="primary" label={t("focus.startFollow")}
                   icon={<Icon name="target" size={16} />}
-                  isDisabled={selectionEditing || Boolean(readyHead && followBlockedTitle)}
+                  isDisabled={fixtureEditingBlocked || Boolean(readyHead && followBlockedTitle)}
                   tooltip={readyHead ? followBlockedTitle : t("focus.followSetupHint")}
                   onClick={() => readyHead ? onStartFollow() : onSetupFollow(bestHead.id)} />
                 {!readyHead && <small>{t("focus.followProgress", { count: Math.min(bestHead.count, 3) })}</small>}

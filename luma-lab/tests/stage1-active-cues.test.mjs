@@ -248,7 +248,7 @@ test("BPM and active cue controls dispatch operator actions in Chromium", {
     await page.getByRole("button", { name: "Remove stopped cues" }).waitFor();
     await page.getByText("Cards", { exact: true }).click();
     await page.getByText("Active", { exact: true }).click();
-    await page.getByText("No active cues", { exact: true }).waitFor();
+    await page.getByRole("heading", { name: "No active cues" }).waitFor();
     await page.getByRole("button", { name: "Cue desk" }).click();
     await page.locator(".active-cues-view").waitFor({ state: "detached" });
 

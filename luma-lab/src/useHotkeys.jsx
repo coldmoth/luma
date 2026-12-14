@@ -1,7 +1,9 @@
 import { useEffect, useRef } from "react";
 import { bridge, sceneLaunchAction } from "./client.mjs";
 import { blackoutKey, supports, sceneRunning } from "./model.mjs";
-const layerSelector = 'dialog[open], details[data-shortcut-layer][open], [data-shortcut-layer]:not(details)';
+import { allFixturesLocked } from "./LockedFixturesBanner.jsx";
+const modalSelector = 'dialog[open], [role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]';
+const layerSelector = `${modalSelector}, details[data-shortcut-layer][open], [data-shortcut-layer]:not(details)`;
 const editingSelector = 'input, textarea, select, iframe, details[open], [role="textbox"], [role="combobox"], [role="listbox"], [role="slider"], [role="spinbutton"], [role="separator"]';
 const ownsFocus = target => target?.isContentEditable || target?.closest?.(editingSelector);
 
@@ -14,6 +16,7 @@ export default function useHotkeys(options) {
     flashHeld = useRef(new Map()),
     jogPending = useRef(false);
   const { state, enabled = true } = options;
+  const allLocked = allFixturesLocked(state);
   const jogBlocked = bridge.blockReason("jog")?.code;
   const blackoutBlocked = bridge.blockReason("blackout")?.code;
   useEffect(() => {
@@ -28,6 +31,7 @@ export default function useHotkeys(options) {
     state.selected.join(","),
     jogBlocked,
     blackoutBlocked,
+    allLocked,
     enabled,
   ]);
   useEffect(() => {
@@ -67,7 +71,7 @@ export default function useHotkeys(options) {
       layers = [...layers.filter(layer => visible.includes(layer)), ...opened];
       if (opened.length) clear();
       // Native dialogs and precise fixture selection take precedence over the scene shelf.
-      return layers.findLast(layer => layer.matches("dialog")) ||
+      return layers.findLast(layer => layer.matches(modalSelector)) ||
         layers.findLast(layer => layer.dataset.shortcutLayer === "local-area") ||
         layers.at(-1);
     }
@@ -92,7 +96,7 @@ export default function useHotkeys(options) {
         return;
       }
       if (layer) {
-        if (e.key === "Escape" && !layer.matches("dialog")) {
+        if (e.key === "Escape" && !layer.matches(modalSelector)) {
           e.preventDefault();
           clear();
           if (layer.matches("details")) {
@@ -222,6 +226,7 @@ export default function useHotkeys(options) {
       }
       if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) {
         e.preventDefault();
+        if (allFixturesLocked(state)) return;
         const reason = bridge.blockReason("jog");
         if (reason) {
           bridge.report(reason);
@@ -249,6 +254,7 @@ export default function useHotkeys(options) {
         ownsFocus(document.activeElement) ||
         !bridge.ready("jog") ||
         state.selecting ||
+        allFixturesLocked(state) ||
         jogPending.current
       )
         return;
@@ -271,7 +277,7 @@ export default function useHotkeys(options) {
       if (!pan && !tilt) return;
       jogPending.current = true;
       try {
-        await bridge.control({ a: "jog", pan, tilt });
+        await bridge.control({ a: "jog", pan, tilt }, () => !allFixturesLocked(bridge.state));
       } catch (e) {
         bridge.report(e);
         keys.current.clear();

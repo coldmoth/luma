@@ -11,6 +11,7 @@ import { deskOnline } from "./client.mjs";
 import { DesignGlyph } from "./DesignGlyphs.jsx";
 import { availableGroupIds, isLocal } from "./FixturesWorkspace.jsx";
 import { Icon } from "./Icons.jsx";
+import { fixtureLockSet, isFixtureLocked } from "./LockedFixturesBanner.jsx";
 import {
   DEFAULT_CAMERA_3D,
   TOP_CAMERA,
@@ -108,6 +109,7 @@ export default function Stage({
   chaserOverlay = null,
 }) {
   const { t } = useLanguage();
+  const lockedFixtures = fixtureLockSet(state);
   const [showFollowHelp, setShowFollowHelp] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState([0, 0]);
@@ -1687,6 +1689,7 @@ export default function Stage({
                 const kind = visuals[f.id] || fixtureKind(f);
                 const [w, h] = sizes[kind];
                 const liveVal = state.live?.[f.id] ?? state.shown?.[f.id];
+                const locked = !editing && isFixtureLocked(state, f.id, lockedFixtures);
                 const v = values(f);
                 const hasZ = Number.isFinite(shownF.z);
                 const rawHit = (touchTarget ? 22 : kind === "par" ? 13 : 16) / editorScale;
@@ -1741,9 +1744,9 @@ export default function Stage({
                       role="button"
                       tabIndex={!editing && f.missing ? -1 : 0}
                       aria-disabled={!editing && (busy || f.missing || !selectable)}
-                      aria-label={`${f.label || f.id}, ID ${f.id}`}
+                      aria-label={`${f.label || f.id}, ID ${f.id}${locked ? `, ${t("fixtureLock.locked")}` : ""}`}
                       aria-pressed={on}
-                      className={`stage-fixture ${on ? "selected" : ""}`}
+                      className={`stage-fixture ${on ? "selected" : ""}${locked ? " is-fixture-locked" : ""}`}
                       transform={`translate(${sx} ${sy})`}
                       onClick={(e) => {
                         if (!editing || e.detail === 0) choose(f, e);
@@ -1793,6 +1796,14 @@ export default function Stage({
                           />
                         )}
                         <g transform={`rotate(${angle}) translate(${-w / 2} ${-h / 2})`}>{glyph(f)}</g>
+                        {locked && (
+                          <g className="fixture-lock-marker" role="img" aria-label={t("fixtureLock.locked")}
+                            transform={`translate(${-w / 2} ${-h / 2})`}>
+                            <title>{t("fixtureLock.locked")}</title>
+                            <circle r="6" />
+                            <Icon name="lock" size={9} x={-4.5} y={-4.5} />
+                          </g>
+                        )}
                         {liveVal?.muted ? (
                           <g className="fixture-override-marker" data-fixture-muted="1" transform={`translate(${w / 2} ${-h / 2})`}>
                             <title>{t("inspector.fixtureMuted")}</title>

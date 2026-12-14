@@ -102,31 +102,39 @@ test("Stage 3 fixture locking", async () => {
       ([ids, liveIds, blocked]) => window.setLocks(ids, liveIds, blocked), [ids, liveIds, blocked],
     );
     const nav = page.locator(".main-nav");
-    const fixtures = nav.getByRole("button", { name: "Fixtures", exact: true });
     const hall = nav.getByRole("button", { name: "Hall", exact: true });
     const stage = page.locator(".stage-hall");
     const lock = page.locator("[data-fixture-lock-btn]");
-    const mute = page.locator("[data-fixture-mute-btn]");
-    const release = page.locator("[data-fixture-release-btn]");
     const rgbw = page.locator("[data-rgbw-collapsible]").getByRole("button", { name: /RGBW channels/ });
-    const banner = page.locator(".locked-fixtures-banner");
+    const trigger = stage.locator(".zoom-controls .locked-fixtures-trigger");
+    const popover = page.locator(".locked-fixtures-popover");
     const note = page.locator(".fixture-lock-notice");
 
     await stage.locator('[data-fixture="1"]').press("Enter");
     await lock.getByText("Lock fixtures").waitFor();
-    assert.equal(await mute.isEnabled(), true);
-    assert.equal(await release.isEnabled(), true);
+    assert.equal(await trigger.count(), 0);
+    assert.equal(await page.locator("[data-fixture-mute-btn], [data-fixture-release-btn]").count(), 0);
+    const multi = stage.locator(".stage-floating-top").getByRole("button", { name: "Multi", exact: true });
+    const multiBox = await multi.boundingBox();
+    await multi.click();
+    assert.equal(await multi.getAttribute("aria-pressed"), "true");
+    assert.deepEqual(await multi.boundingBox(), multiBox);
+    await page.keyboard.press("Escape");
+    assert.equal(await multi.getAttribute("aria-pressed"), "false");
+    await actions();
+    const lockBox = await lock.boundingBox();
     await lock.click();
     assert.deepEqual((await actions()).filter((a) => a.a === "fixture_lock"), [
       { a: "fixture_lock", ids: [1], locked: true },
     ]);
 
     await setLocks(["1"]);
-    await note.waitFor();
+    await note.getByRole("status").getByText("Locked. Scenes, effects and manual edits are blocked. Blackout and Master stay active.", { exact: true }).waitFor();
+    assert.equal(await note.locator("button").count(), 0);
+    assert.ok(await lock.evaluate((button) => button.parentElement.nextElementSibling?.matches(".fixture-lock-notice")));
+    const lockedBox = await lock.boundingBox();
+    assert.deepEqual({ x: lockedBox.x, y: lockedBox.y }, { x: lockBox.x, y: lockBox.y });
     await stage.locator('[data-fixture="1"].is-fixture-locked .fixture-lock-marker[aria-label="Locked"]').waitFor({ state: "attached" });
-    assert.match(await mute.getAttribute("title"), /manual edits/);
-    assert.equal(await mute.isDisabled(), true);
-    assert.equal(await release.isDisabled(), true);
     assert.equal(await lock.getAttribute("class").then((value) => value.includes("is-locked")), true);
     const controls = page.locator(".inspect-controls");
     assert.equal(await rgbw.getAttribute("aria-expanded"), "false");
@@ -136,7 +144,7 @@ test("Stage 3 fixture locking", async () => {
     assert.ok(disabledInputs >= 9);
     assert.equal(await controls.locator(".joystick").getAttribute("aria-disabled"), "true");
     assert.equal(await controls.getByRole("button", { name: "Color #fff0d5" }).isDisabled(), true);
-    await note.getByRole("button", { name: "Unlock", exact: true }).click();
+    await lock.getByText("Unlock", { exact: true }).click();
     assert.deepEqual(await actions(), [{ a: "fixture_lock", ids: [1], locked: false }]);
     await hall.focus();
     await page.keyboard.down("ArrowRight");
@@ -152,19 +160,13 @@ test("Stage 3 fixture locking", async () => {
     assert.equal(await rgbw.getAttribute("aria-expanded"), "false");
     await rgbw.click();
     assert.equal(await page.locator("[data-rgbw-channel=w]").isEnabled(), true);
-    assert.equal(await mute.isEnabled(), true);
-    assert.equal(await release.isEnabled(), true);
     await hall.focus();
     await page.keyboard.down("ArrowRight");
     await page.waitForFunction(() => window.actions.some((action) => action.a === "jog"));
     await page.keyboard.up("ArrowRight");
-    await mute.click();
-    await release.click();
     await lock.click();
     await page.getByRole("button", { name: "Unlock (1)", exact: true }).click();
     assert.deepEqual((await actions()).filter((a) => !["select_fixtures", "jog"].includes(a.a)), [
-      { a: "fixture_mute", ids: [2], muted: true },
-      { a: "fixture_release", ids: [2] },
       { a: "fixture_lock", ids: [1, 2], locked: true },
       { a: "fixture_lock", ids: [1], locked: false },
     ]);
@@ -174,19 +176,28 @@ test("Stage 3 fixture locking", async () => {
     assert.deepEqual(await actions(), [{ a: "fixture_lock", ids: [1, 2], locked: false }]);
     await setLocks(["1"], [2]);
     await stage.locator('[data-fixture="2"].is-fixture-locked').waitFor();
-    await fixtures.click();
-    await banner.getByText("Locked: 1", { exact: true }).waitFor();
-    await banner.getByText("Front wash", { exact: true }).waitFor();
-    await banner.getByRole("button", { name: "Select", exact: true }).click();
-    await banner.getByRole("button", { name: "Unlock all" }).click();
+    assert.equal(await trigger.getAttribute("aria-label"), "Locked: 1");
+    assert.equal(await page.locator(".floating-banners .locked-fixtures-trigger").count(), 0);
+    const zoomOut = stage.getByRole("button", { name: "Zoom out" });
+    assert.ok((await trigger.boundingBox()).x < (await zoomOut.boundingBox()).x);
+    await trigger.press("Enter");
+    await popover.getByText("Locked: 1", { exact: true }).waitFor();
+    await popover.getByText("Front wash", { exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+    await popover.waitFor({ state: "detached" });
+    assert.equal(await trigger.evaluate((button) => document.activeElement === button), true);
+    await trigger.press("Enter");
+    await popover.getByRole("button", { name: "Select", exact: true }).click();
+    await popover.getByRole("button", { name: "Unlock all" }).click();
     assert.deepEqual(await actions(), [
       { a: "select_fixtures", ids: [1] },
       { a: "fixture_lock", ids: ["1"], locked: false },
     ]);
     await setLocks(["1"], [], { code: "halted" });
-    await banner.locator('button:disabled, button[aria-disabled="true"]').filter({ hasText: "Unlock all" }).waitFor();
+    await popover.locator('button:disabled, button[aria-disabled="true"]').filter({ hasText: "Unlock all" }).waitFor();
     await setLocks([]);
-    await banner.waitFor({ state: "detached" });
+    await trigger.waitFor({ state: "detached" });
+    await popover.waitFor({ state: "detached" });
   } finally {
     await browser?.close();
     http.closeAllConnections();

@@ -14,7 +14,7 @@ import { effectTypeLabel } from "./ArtNetEffectStudio.jsx";
 
 function isCardControlTarget(target) {
   return Boolean(
-    target?.closest?.('button, a, input, select, textarea, [role="menu"], [role="dialog"], .desk-fader, .desk-fader-wrap, .desk-flash-button'),
+    target?.closest?.('button, a, input, select, textarea, [role="menu"], [role="dialog"]'),
   );
 }
 
@@ -221,7 +221,6 @@ function DeskChannel({
   num,
   label,
   kind,
-  kindLabel,
   flashMode,
   on,
   flashing,
@@ -238,19 +237,12 @@ function DeskChannel({
   t, reordering, move, canLeft, canRight, onDragStart, onDrop,
 }) {
   const toggleRef = useRef(null);
-  const touchStartsRef = useRef(new Map());
-  const lastTapRef = useRef(null);
-  const lastTouchToggleAtRef = useRef(0);
   const local = isLocalScene(scene);
   const showFader = !local || isArtNetDriver(status) || status?.capabilities?.local_faders;
   const showFlash = !local || supportsLocalFlash(status);
   const localBlocked = on ? offBlock : goBlock;
-  useEffect(() => {
-    if (!reordering) return;
-    touchStartsRef.current.clear();
-    lastTapRef.current = null;
-  }, [reordering]);
-  const canToggleCard = !reordering && (local ? !localBlocked : kind !== "flash" && !faderBlock);
+  const canToggleCard = !reordering && kind !== "flash" && !(local ? localBlocked : faderBlock);
+  const meta = local ? (scene.effect ? effectTypeLabel(scene.effect.type, t) : t("scenes.localBadge")) : scene.exec;
 
   function toggle() {
     if (!canToggleCard) return;
@@ -259,119 +251,89 @@ function DeskChannel({
       scene_identity: scene.identity, config_revision: configRevision }).catch((e) => bridge.report(e));
   }
 
-  function onDoubleClick(e) {
-    if (!canToggleCard || isCardControlTarget(e.target)) return;
-    if (Date.now() - lastTouchToggleAtRef.current < 450) return;
-    toggle();
-  }
-
-  function onPointerDown(e) {
-    if (e.pointerType !== "touch" || !canToggleCard || isCardControlTarget(e.target)) return;
-    touchStartsRef.current.set(e.pointerId, {
-      x: e.clientX,
-      y: e.clientY,
-      time: Date.now(),
-    });
-  }
-
-  function onPointerUp(e) {
-    if (e.pointerType !== "touch" || !canToggleCard) return;
-    const start = touchStartsRef.current.get(e.pointerId);
-    touchStartsRef.current.delete(e.pointerId);
-    if (!start || isCardControlTarget(e.target)) return;
-    const now = Date.now();
-    if (now - start.time > 280 || Math.hypot(e.clientX - start.x, e.clientY - start.y) > 14) {
-      lastTapRef.current = null;
-      return;
-    }
-    const prev = lastTapRef.current;
-    if (prev && now - prev.time <= 320 && Math.hypot(e.clientX - prev.x, e.clientY - prev.y) <= 28) {
-      lastTapRef.current = null;
-      lastTouchToggleAtRef.current = now;
-      toggle();
-    } else {
-      lastTapRef.current = { x: e.clientX, y: e.clientY, time: now };
-    }
-  }
-
   return (
-    <Card
+    <div
       className={`desk-channel desk-${kind} ${on ? "is-active" : ""} ${flashing ? "is-flashing" : ""}`}
-      style={scene.color ? { "--desk-accent": scene.color, borderTopColor: scene.color } : undefined}
+      style={scene.color ? { "--desk-accent": scene.color } : undefined}
       draggable={reordering}
       onDragStart={onDragStart}
       onDragOver={(e) => { if (reordering) e.preventDefault(); }}
       onDrop={onDrop}
       data-desk-channel={scene.id}
       data-scene-kind={kind}
-      onDoubleClick={onDoubleClick}
-      onPointerDown={onPointerDown}
-      onPointerUp={onPointerUp}
-      onPointerCancel={(e) => {
-        touchStartsRef.current.delete(e.pointerId);
-      }}
     >
-      <div className="desk-channel-top">
-        <span className="desk-ch-num">{num}</span>
-        {reordering && <><button type="button" aria-label={t("scenes.moveLeft")} disabled={!canLeft} onClick={() => move(-1)}>←</button><button type="button" aria-label={t("scenes.moveRight")} disabled={!canRight} onClick={() => move(1)}>→</button></>}
-        <SceneKindSwitcher scene={scene} />
-        <SceneCardSettings scene={scene} disabled={reordering} isArtNet={isArtNetDriver(status)} />
-      </div>
+      <div className="desk-channel-card" data-toggleable={canToggleCard}
+        onClick={(event) => {
+          if (event.currentTarget.contains(event.target) && !isCardControlTarget(event.target)) toggle();
+        }}
+      >
+        <div className="desk-channel-top">
+          <span className="desk-ch-num">{num}</span>
+          <SceneKindSwitcher scene={scene} />
+          <SceneCardSettings scene={scene} disabled={reordering} isArtNet={isArtNetDriver(status)} />
+          {reordering && <div className="desk-reorder-arrows">
+            <button type="button" aria-label={t("scenes.moveLeft")} disabled={!canLeft} onClick={() => move(-1)}>←</button>
+            <button type="button" aria-label={t("scenes.moveRight")} disabled={!canRight} onClick={() => move(1)}>→</button>
+          </div>}
+        </div>
 
-      <strong className="desk-ch-title" title={label}>{label}</strong>
-      <small className="desk-ch-meta">
-        <span>{scene.exec}</span>
-        {(flashing || on) && (
-          <span className="desk-live-tag">{flashing ? "FLASH" : "ON AIR"}</span>
-        )}
-      </small>
+        {canToggleCard ? (
+          <button type="button" className="desk-ch-title" title={label} aria-pressed={on} onClick={toggle}>
+            <strong>{label}</strong>
+          </button>
+        ) : <strong className="desk-ch-title" title={label}>{label}</strong>}
+        <small className="desk-ch-meta">
+          <span title={meta}>{meta}</span>
+          {(flashing || on || kind === "flash") && (
+            <span className="desk-live-tag">{flashing || kind === "flash" ? "FLASH" : "ON AIR"}</span>
+          )}
+        </small>
 
-      <CueFadeBadge scene={scene} />
-      {local && <div className="desk-local-controls">
-        <Badge variant="neutral" label={scene.effect ? effectTypeLabel(scene.effect.type, t) : t("scenes.localBadge")} />
-        <Button size="lg" variant="primary" label={t(on ? "scenes.localOff" : "scenes.localOn")}
-          isDisabled={!canToggleCard} onClick={() => toggle()} />
+        <CueFadeBadge scene={scene} />
         {scene.effect && onEditEffect && (
-          <Button size="sm" variant="secondary" label={t("artnet.editEffect")} isDisabled={reordering} onClick={() => onEditEffect(scene)} />
+          <Button size="sm" variant="secondary" className="desk-edit-effect"
+            label={t("artnet.editEffect")} isDisabled={reordering} onClick={() => onEditEffect(scene)} />
         )}
-      </div>}
-      {showFader && <DeskFader
-        scene={scene}
-        label={label}
-        kind={kind}
-        isOn={on}
-        value={faderValue}
-        blocked={reordering || faderBlock}
-        goBlock={goBlock}
-        offBlock={offBlock}
-        configRevision={configRevision}
-        toggleRef={toggleRef}
-        localFader={local && isArtNetDriver(status)}
-        t={t}
-      />}
+      </div>
+      {(showFader || showFlash) && <div className="desk-channel-fader">
+        {showFader && <DeskFader
+          scene={scene}
+          label={label}
+          kind={kind}
+          isOn={on}
+          value={faderValue}
+          blocked={reordering || faderBlock}
+          goBlock={goBlock}
+          offBlock={offBlock}
+          configRevision={configRevision}
+          toggleRef={toggleRef}
+          localFader={local && isArtNetDriver(status)}
+          t={t}
+        />}
 
-      {showFlash && <div className="desk-buttons">
-        <button
-          type="button"
-          className={`desk-flash-button is-primary ${flashing ? "active" : ""}`}
-          disabled={reordering || !!flashBlock}
-          aria-describedby={flashReasonId}
-          title={errorMessage(flashBlock, t) || "Flash"}
-          onPointerDown={(e) => {
-            if (reordering || flashBlock) return;
-            if (e.button !== 0 && e.pointerType === "mouse") return;
-            e.preventDefault();
-            e.currentTarget.setPointerCapture?.(e.pointerId);
-            startFlash(scene, flashMode, e.pointerId);
-          }}
-          onPointerUp={(e) => stopFlash(scene.id, e.pointerId)}
-          onPointerCancel={(e) => stopFlash(scene.id, e.pointerId)}
-          onLostPointerCapture={(e) => stopFlash(scene.id, e.pointerId)}
-        >
-          {kind === "flash" ? "FLASH" : <><Icon name="zap" size={12} /> <span>FLASH</span></>}
-        </button>
+        {showFlash && <div className="desk-buttons">
+          <button
+            type="button"
+            className={`desk-flash-button is-primary ${flashing ? "active" : ""}`}
+            disabled={reordering || !!flashBlock}
+            aria-describedby={flashReasonId}
+            title={errorMessage(flashBlock, t) || "Flash"}
+            onPointerDown={(e) => {
+              if (reordering || flashBlock) return;
+              if (e.button !== 0 && e.pointerType === "mouse") return;
+              e.preventDefault();
+              e.currentTarget.setPointerCapture?.(e.pointerId);
+              startFlash(scene, flashMode, e.pointerId);
+            }}
+            onPointerUp={(e) => stopFlash(scene.id, e.pointerId)}
+            onPointerCancel={(e) => stopFlash(scene.id, e.pointerId)}
+            onLostPointerCapture={(e) => stopFlash(scene.id, e.pointerId)}
+          >
+            {kind === "flash" ? "FLASH" : <><Icon name="zap" size={12} /> <span>FLASH</span></>}
+          </button>
+        </div>}
       </div>}
-    </Card>
+    </div>
   );
 }
 
@@ -417,19 +379,12 @@ export default function ScenesDesk({ state, filter, onEditEffect = null }) {
       .catch((e) => bridge.report(e));
   }
 
-  function kindLabel(kind) {
-    if (kind === "layer") return t("scenes.kindLayer");
-    if (kind === "chaser") return t("scenes.kindChaser");
-    if (kind === "flash") return "Flash";
-    return t("scenes.kindScene");
-  }
-
   return (
     <div className="scenes-desk" data-scenes-desk="" data-scenes-reordering={reordering}>
       <LiveSceneBar state={state} />
       <div className="desk-banks">
         <div className="desk-banks-group">
-          <Button size="sm" variant="secondary" label={t(reordering ? "common.done" : "scenes.reorder")} isDisabled={!reordering && (!!reorderBlock || all.length < 2)} onClick={() => setReordering(!reordering)} />
+          <Button size="sm" variant="secondary" className="desk-reorder-toggle" label={t(reordering ? "common.done" : "scenes.reorder")} isDisabled={!reordering && (!!reorderBlock || all.length < 2)} onClick={() => setReordering(!reordering)} />
           {count > 1 ? (
             <>
               <Button size="sm" variant="secondary" label="‹" isDisabled={index === 0} onClick={() => setBank(index - 1)} />
@@ -490,7 +445,6 @@ export default function ScenesDesk({ state, filter, onEditEffect = null }) {
               num={num}
               label={label}
               kind={kind}
-              kindLabel={kindLabel(kind)}
               flashMode={flashMode}
               on={on}
               flashing={flashing}

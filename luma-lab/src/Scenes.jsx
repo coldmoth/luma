@@ -182,7 +182,7 @@ export function LiveSceneBar({ state, slots = [], persistent = false, inert = fa
 }
 export const SCENE_COLOR_SWATCHES = ["#f6b76c", "#ff5e77", "#ff6aa5", "#ad79ff", "#6e91ff", "#3ccbb1", "#4ad97b", "#e8edf8"];
 
-export function SceneCardSettings({ scene, disabled, isArtNet }) {
+export function SceneCardSettings({ scene, disabled, isArtNet, onEditEffect }) {
   const { t } = useLanguage();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -205,6 +205,15 @@ export function SceneCardSettings({ scene, disabled, isArtNet }) {
   const kind = scene.kind || "scene";
   const flashMode = scene.flash_mode || "temp";
   const kindBlock = bridge.blockReason("scene_kind_set");
+
+  const chaserUpdateBlock = bridge.blockReason("chaser_update");
+  async function updateChaser(patch) {
+    try {
+      await bridge.action({ a: "chaser_update", id: scene.id, ...patch });
+    } catch (e) {
+      bridge.report(e);
+    }
+  }
 
   async function updateKind(patch) {
     try {
@@ -263,6 +272,37 @@ export function SceneCardSettings({ scene, disabled, isArtNet }) {
                 <SegmentedControlItem value="chaser" label={t("scenes.kindChaser")} />
               </SegmentedControl>
             </div>
+            {scene.effect && onEditEffect && (
+              <Button size="sm" variant="secondary" label={t("artnet.editEffect")}
+                isDisabled={disabled} onClick={() => { setOpen(false); onEditEffect(scene); }} />
+            )}
+            {kind === "chaser" && (
+              <div className="scene-chaser-controls">
+                <SegmentedControl
+                  value={scene.chaser?.direction || "forward"}
+                  onChange={(next) => updateChaser({ direction: next })}
+                  label={t("scenes.chaserDirection")}
+                  layout="fill"
+                  size="sm"
+                  isDisabled={disabled || !!chaserUpdateBlock}
+                >
+                  <SegmentedControlItem value="forward" label="→" />
+                  <SegmentedControlItem value="backward" label="←" />
+                  <SegmentedControlItem value="bounce" label="⇄" />
+                  <SegmentedControlItem value="random" label="⚡" />
+                </SegmentedControl>
+                <Range
+                  label={t("scenes.chaserStepFade")}
+                  value={Number(scene.chaser?.step_fade ?? 0)}
+                  min={0}
+                  max={100}
+                  step={5}
+                  suffix="%"
+                  disabled={disabled || !!chaserUpdateBlock}
+                  onCommit={(val) => updateChaser({ step_fade: val })}
+                />
+              </div>
+            )}
             {isArtNet && cueFade && <CueFadeControl
               value={cueFade}
               onChange={setCueFade}
@@ -353,6 +393,26 @@ export function FlashBlockStatus({ id, reason }) {
   );
 }
 
+function sceneEffects(scene) {
+  if (Array.isArray(scene.effects) && scene.effects.length > 0) return scene.effects;
+  return scene.effect ? [scene.effect] : [];
+}
+
+function SceneEffectBadge({ scene }) {
+  const { t } = useLanguage();
+  const effects = sceneEffects(scene);
+  if (!effects.length) return null;
+  const label = effects.length > 1
+    ? t("scenes.effectCount", { count: effects.length })
+    : effectTypeLabel(effects[0]?.type, t) || t("scenes.effectBadge");
+  return (
+    <span className="scene-kind-chip effect" title={label} role="img" aria-label={label}>
+      <Icon name="zap" size={11} />
+      <span>{effects.length > 1 ? effects.length : label}</span>
+    </span>
+  );
+}
+
 export function SceneCards({ state, slots, full = false, filter = "all", deleteMode = false, selectedDeleteIds = null, onToggleDeleteSelect = null, onQuickDelete = null, onEditEffect = null }) {
   const { t } = useLanguage();
   const [pending, setPending] = useState(null);
@@ -362,7 +422,6 @@ export function SceneCards({ state, slots, full = false, filter = "all", deleteM
     offBlock = bridge.blockReason("scene_off"),
     flashBlock = bridge.blockReason("scene_flash_start"),
     deleteBlock = bridge.blockReason("scene_delete"),
-    chaserUpdateBlock = bridge.blockReason("chaser_update"),
     unusedBlock = null;
   async function run(a, scene) {
     if (a === "scene_off") {
@@ -386,13 +445,6 @@ export function SceneCards({ state, slots, full = false, filter = "all", deleteM
       bridge.report(e);
     } finally {
       setPending(null);
-    }
-  }
-  async function updateChaser(scene, patch) {
-    try {
-      await bridge.action({ a: "chaser_update", id: scene.id, ...patch });
-    } catch (e) {
-      bridge.report(e);
     }
   }
   const allScenes = state.config?.scenes || [];
@@ -427,13 +479,9 @@ export function SceneCards({ state, slots, full = false, filter = "all", deleteM
           slot = slots.indexOf(scene.id) + 1,
           label = scene.label || t("scenes.unnamed", { index: i + 1 }),
           isStopping = stopping.has(scene.id);
-        const stepCount = scene.chaser?.steps?.length || 0;
-        const chaserDir = scene.chaser?.direction || "forward";
-        const chaserFade = Number(scene.chaser?.step_fade ?? 0);
-
         const local = isLocalScene(scene);
         const canFlash = !local || supportsLocalFlash(state.status);
-        if (kind === "flash" && canFlash) {
+        if (kind === "flash" && canFlash && !deleteMode) {
           return (
             <Card
               key={scene.id}
@@ -442,6 +490,7 @@ export function SceneCards({ state, slots, full = false, filter = "all", deleteM
               className={`scene-card is-flash ${flashing ? "active is-flashing" : ""}`}
               style={{ "--scene-a": palette[0], "--scene-b": palette[1], ...(scene.color ? { "--scene-accent": scene.color } : {}) }}
             >
+              <div className="scene-art" aria-hidden="true" />
               <button
                 type="button"
                 className="scene-launch scene-flash-pad"
@@ -481,7 +530,7 @@ export function SceneCards({ state, slots, full = false, filter = "all", deleteM
                 <div className="scene-card-top">
                   <span className="scene-kind-chip flash">{t(flashMode === "flash" ? "scenes.flashModeFlash" : "scenes.flashModeTemp")}</span>
                   {slot > 0 && <kbd className="scene-hotkey" title={t("shortcuts.sceneSlot", { slot })}>{slot}</kbd>}
-                  <Icon name="zap" size={14} />
+                  <SceneEffectBadge scene={scene} />
                 </div>
                 <div className="scene-info">
                   <div className="scene-title-row">
@@ -497,7 +546,7 @@ export function SceneCards({ state, slots, full = false, filter = "all", deleteM
                 <span className="scene-detail-meta" title={t("scenes.executorHint", { executor: scene.exec })}>{scene.exec}</span>
                 <CueFadeBadge scene={scene} />
                 <SceneKindSwitcher scene={scene} />
-                {full && <SceneCardSettings scene={scene} disabled={false} isArtNet={isArtNetDriver(state.status)} />}
+                {full && <SceneCardSettings scene={scene} disabled={false} isArtNet={isArtNetDriver(state.status)} onEditEffect={onEditEffect} />}
               </div>
             </Card>
           );
@@ -512,6 +561,7 @@ export function SceneCards({ state, slots, full = false, filter = "all", deleteM
             className={`scene-card ${kind === "chaser" ? "is-chaser" : kind === "layer" ? "is-layer" : ""} ${active === true ? "active" : ""} ${flashing ? "is-flashing" : ""} ${deleteMode ? "is-delete-mode" : ""} ${isCheckedForDelete ? "is-delete-selected" : ""}`}
             style={{ "--scene-a": palette[0], "--scene-b": palette[1], ...(scene.color ? { "--scene-accent": scene.color } : {}) }}
           >
+            <div className="scene-art" aria-hidden="true" />
             {deleteMode && (
               <div className="scene-delete-overlay" onClick={(e) => e.stopPropagation()}>
                 <CheckboxInput
@@ -544,11 +594,12 @@ export function SceneCards({ state, slots, full = false, filter = "all", deleteM
               title={deleteMode ? t("scenes.deleteSelectHint") : (errorMessage(goBlock, t) ?? (local ? t("scenes.localBadgeHint") : t("scenes.executorHint", { executor: scene.exec })))}
             >
               <div className="scene-card-top">
-                {local && <span className="scene-kind-chip local">{t("scenes.localBadge")}</span>}
+                {local && kind === "scene" && sceneEffects(scene).length === 0 && <span className="scene-kind-chip local">{t("scenes.localBadge")}</span>}
+                {kind === "flash" && <span className="scene-kind-chip flash">{t("scenes.kindFlash")}</span>}
                 {kind === "layer" && <span className="scene-kind-chip layer">{t("scenes.kindLayer")}</span>}
                 {kind === "chaser" && <span className="scene-kind-chip chaser">{t("scenes.kindChaser")}</span>}
                 {slot > 0 && <kbd className="scene-hotkey" title={t("shortcuts.sceneSlot", { slot })}>{slot}</kbd>}
-                <Icon name={kind === "chaser" ? "repeat" : "play"} size={14} />
+                <SceneEffectBadge scene={scene} />
               </div>
               <div className="scene-info">
                 <div className="scene-title-row">
@@ -570,41 +621,12 @@ export function SceneCards({ state, slots, full = false, filter = "all", deleteM
                 </span>
               </div>
             </button>
-            {full && kind === "chaser" && (
-              <div className="scene-chaser-controls">
-                <SegmentedControl
-                  value={chaserDir}
-                  onChange={(next) => updateChaser(scene, { direction: next })}
-                  label={t("scenes.chaserDirection")}
-                  layout="fill"
-                  size="sm"
-                  isDisabled={!!chaserUpdateBlock}
-                >
-                  <SegmentedControlItem value="forward" label="→" />
-                  <SegmentedControlItem value="backward" label="←" />
-                  <SegmentedControlItem value="bounce" label="⇄" />
-                  <SegmentedControlItem value="random" label="⚡" />
-                </SegmentedControl>
-                <Range
-                  label={t("scenes.chaserStepFade")}
-                  value={chaserFade}
-                  min={0}
-                  max={100}
-                  step={5}
-                  suffix="%"
-                  disabled={!!chaserUpdateBlock}
-                  onCommit={(val) => updateChaser(scene, { step_fade: val })}
-                />
-              </div>
-            )}
-            <div className={`scene-detail ${!full ? "compact" : ""} ${active === true || isStopping || flashing ? "is-live" : ""}`}>
-              <span className="scene-detail-meta" title={local ? t("scenes.localBadgeHint") : t("scenes.executorHint", { executor: scene.exec })}>
-                {scene.effect ? effectTypeLabel(scene.effect.type, t) : local ? t("scenes.localBadge") : scene.exec}
-              </span>
+            {!deleteMode && <div className={`scene-detail ${!full ? "compact" : ""} ${active === true || isStopping || flashing ? "is-live" : ""}`}>
+              {!local && <span className="scene-detail-meta" title={t("scenes.executorHint", { executor: scene.exec })}>{scene.exec}</span>}
               <CueFadeBadge scene={scene} />
               <SceneKindSwitcher scene={scene} />
               <div className="scene-detail-actions">
-                {scene.effect && onEditEffect && (
+                {!full && scene.effect && onEditEffect && (
                   <Button size="sm" variant="secondary" label={t("artnet.editEffect")} onClick={() => onEditEffect(scene)} />
                 )}
                 {canFlash && <button
@@ -659,9 +681,9 @@ export function SceneCards({ state, slots, full = false, filter = "all", deleteM
                   <Icon name="stop" size={9} />
                   <span>{isStopping ? t("scenes.stopping") : t("scenes.stop")}</span>
                 </button>)}
-                {full && <SceneCardSettings scene={scene} disabled={pending !== null} isArtNet={isArtNetDriver(state.status)} />}
+                {full && <SceneCardSettings scene={scene} disabled={pending !== null} isArtNet={isArtNetDriver(state.status)} onEditEffect={onEditEffect} />}
               </div>
-            </div>
+            </div>}
           </Card>
         );
       })}
@@ -1029,7 +1051,9 @@ export function RecordSceneModal({ state, onClose }) {
   const [name, setName] = useState("");
   const [kind, setKind] = useState("scene");
   const [page, setPage] = useState(defaultPage);
-  const [onlySelected, setOnlySelected] = useState(false);
+  const [scopeOverride, setScopeOverride] = useState(null);
+  const onlySelected = selectedFixtures.length > 0 && (scopeOverride ?? kind === "layer");
+  const [includeEffects, setIncludeEffects] = useState(true);
   const [autoSaveShow, setAutoSaveShow] = useStored("autoSaveShow", true);
   const allowShowSave = state.status?.safety?.allow_show_save === true;
   const isArtNet = isArtNetDriver(state.status);
@@ -1041,11 +1065,12 @@ export function RecordSceneModal({ state, onClose }) {
   const activeRequest = useRef(null);
   const consumed = useRef(false);
 
-  useEffect(() => {
-    if (onlySelected && selectedFixtures.length === 0) {
-      setOnlySelected(false);
-    }
-  }, [onlySelected, selectedFixtures.length]);
+  const includeSceneEffects = isArtNet && kind === "scene";
+  const activeEffectCount = includeSceneEffects
+    ? (state.scenes ?? state.config?.scenes ?? []).filter((scene) =>
+        (scene.active ?? sceneRunning(state, scene.id)) === true && sceneEffects(scene).length > 0,
+      ).length
+    : 0;
 
   const slot = requestId && state.sceneSlot?.request === requestId ? state.sceneSlot : null;
   const findBlock = bridge.blockReason("scene_slot_find");
@@ -1123,6 +1148,7 @@ export function RecordSceneModal({ state, onClose }) {
           a: "scene_create",
           storage: "local",
           kind: isArtNet || kind === "layer" ? kind : "scene",
+          ...(includeSceneEffects ? { include_effects: includeEffects } : {}),
           ...(isArtNet && cueFade.fade_in_s != null ? { fade_in_s: cueFade.fade_in_s } : {}),
           ...(isArtNet && cueFade.fade_out_s != null ? { fade_out_s: cueFade.fade_out_s } : {}),
           label: trimmedName,
@@ -1211,11 +1237,26 @@ export function RecordSceneModal({ state, onClose }) {
               label={t("scenes.recordOnlySelected", { count: selectedFixtures.length })}
               value={onlySelected}
               isDisabled={saving || selectedFixtures.length === 0}
-              onChange={setOnlySelected}
+              onChange={setScopeOverride}
             />
           </div>
         </div>
-        <SegmentedControl value={kind} onChange={setKind} label={t("scenes.kindLabel")} layout="fill" size="sm"><SegmentedControlItem value="scene" label={t("scenes.kindScene")} /><SegmentedControlItem value="layer" label={t("scenes.kindLayer")} /><SegmentedControlItem value="flash" label="Flash" /></SegmentedControl>
+        <SegmentedControl value={kind} onChange={setKind} label={t("scenes.kindLabel")} layout="fill" size="sm">
+          <SegmentedControlItem value="scene" label={t("scenes.kindScene")} />
+          <SegmentedControlItem value="layer" label={t("scenes.kindLayer")} />
+          <SegmentedControlItem value="flash" label="Flash" />
+        </SegmentedControl>
+        <small className="muted">{t({
+          scene: "scenes.recordSceneHint",
+          layer: "scenes.recordLayerHint",
+          flash: "scenes.recordFlashHint",
+        }[kind])}</small>
+        {activeEffectCount > 0 && <CheckboxInput
+          label={t("scenes.recordIncludeEffects", { count: activeEffectCount })}
+          value={includeEffects}
+          isDisabled={saving}
+          onChange={setIncludeEffects}
+        />}
         <div className="record-scene-grid">
           <label htmlFor={nameId}>
             <span>{t("scenes.recordName")}</span>
@@ -1401,8 +1442,10 @@ export default function Scenes({ state, slots, onRecord, onCreateChaser, onEditE
           <p>{t("scenes.readback")}</p>
         </div>
         <div className="button-row">
-          {allScenes.length > 0 && viewMode === "cards" && (
+          {allScenes.length > 0 && (
             <Action
+              className="scenes-delete-toggle"
+              style={{ visibility: viewMode === "cards" ? undefined : "hidden" }}
               variant={deleteMode ? "primary" : undefined}
               disabled={!!deleteBlock}
               title={errorMessage(deleteBlock, t)}
@@ -1444,6 +1487,22 @@ export default function Scenes({ state, slots, onRecord, onCreateChaser, onEditE
           )}
         </div>
       </div>
+      <div className="scenes-toolbar-row">
+        <SegmentedControl value={viewMode} onChange={setViewMode} label={t("scenes.viewLabel")} size="sm">
+          <SegmentedControlItem value="cards" label={t("scenes.viewCards")} />
+          <SegmentedControlItem value="desk" label={t("scenes.viewDesk")} />
+          <SegmentedControlItem value="active" label={activeCueCount > 0 ? `${activeLabel} (${activeCueCount})` : activeLabel} />
+        </SegmentedControl>
+        {viewMode !== "active" && (
+          <SegmentedControl value={filter} onChange={setFilter} label={t("scenes.library")} size="sm">
+            <SegmentedControlItem value="all" label={t("scenes.filterAll")} />
+            <SegmentedControlItem value="scene" label={t("scenes.filterScenes")} />
+            <SegmentedControlItem value="layer" label={t("scenes.filterLayers")} />
+            <SegmentedControlItem value="chaser" label={t("scenes.filterChasers")} />
+            <SegmentedControlItem value="flash" label={t("scenes.filterFlash")} />
+          </SegmentedControl>
+        )}
+      </div>
       {deleteMode && viewMode === "cards" && (
         <div className="scenes-delete-bar" role="region" aria-label={t("scenes.deleteMode")}>
           <span className="scenes-delete-bar-hint">{t("scenes.deleteModeHint")}</span>
@@ -1474,22 +1533,6 @@ export default function Scenes({ state, slots, onRecord, onCreateChaser, onEditE
         </div>
       )}
       {viewMode === "cards" && !deleteMode && <LiveSceneBar state={state} slots={slots} persistent />}
-      <div className="scenes-toolbar-row">
-        {viewMode !== "active" && (
-          <SegmentedControl value={filter} onChange={setFilter} label={t("scenes.library")} size="sm">
-            <SegmentedControlItem value="all" label={t("scenes.filterAll")} />
-            <SegmentedControlItem value="scene" label={t("scenes.filterScenes")} />
-            <SegmentedControlItem value="layer" label={t("scenes.filterLayers")} />
-            <SegmentedControlItem value="chaser" label={t("scenes.filterChasers")} />
-            <SegmentedControlItem value="flash" label={t("scenes.filterFlash")} />
-          </SegmentedControl>
-        )}
-        <SegmentedControl value={viewMode} onChange={setViewMode} label={t("scenes.viewLabel")} size="sm">
-          <SegmentedControlItem value="cards" label={t("scenes.viewCards")} />
-          <SegmentedControlItem value="desk" label={t("scenes.viewDesk")} />
-          <SegmentedControlItem value="active" label={activeCueCount > 0 ? `${activeLabel} (${activeCueCount})` : activeLabel} />
-        </SegmentedControl>
-      </div>
       {viewMode === "active" ? (
         <ActiveCuesView state={state} bridge={bridge} isArtNet={isArtNetDriver(state.status)}
           onNavigate={(target) => {

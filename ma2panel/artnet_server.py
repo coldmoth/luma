@@ -153,8 +153,8 @@ def _edit(engine, msg, selected):
     a, sid = msg["a"], msg.get("id")
     plan = engine.plan
     if a == "scene_create":
-        engine.capture_scene(_label(msg), msg.get("scope", "all"), selected, msg.get("kind", "scene"),
-                             **_cue_fades(msg))
+        engine.capture_scene(_label(msg), msg.get("scope"), selected, msg.get("kind", "scene"),
+                             include_effects=msg.get("include_effects"), **_cue_fades(msg))
     elif a == "scene_set_fade":
         if engine.set_scene_fade(sid, **_cue_fades(msg)) is None:
             raise ValueError("Unknown scene")

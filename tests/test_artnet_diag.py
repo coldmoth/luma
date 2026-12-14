@@ -35,6 +35,8 @@ def test_dimmer2_stays_fine_for_manual_effects_and_explicit_scene():
     engine.set_manual([1], "dim", 60)
     assert engine.render_universes()[1][2:4] == bytes([153, 0])
     engine.scene_go("cue")
+    assert engine.render_universes()[1][2:4] == bytes([43, 7])
+    engine.set_manual([1], "dim", 60)
     assert engine.render_universes()[1][2:4] == bytes([153, 7])
     engine.programmer_clear()
     assert engine.build_live_values()[0]["1"]["dim"] == pytest.approx(16.86)
@@ -62,6 +64,8 @@ def test_wwcw_manual_dimmer_and_color():
     assert engine.render_universes()[1][:3] == bytes([255, 0, 128])
     assert engine.render_universes()[1][7:11] == bytes([255, 128, 255, 128])
     engine.scene_go("cue")
+    assert engine.render_universes()[1][:3] == bytes([0, 17, 0])
+    engine.set_manual([1], "dim", 50)
     assert engine.render_universes()[1][:3] == bytes([0, 17, 128])
     engine.set_manual([1, 2, 3], "rgb", [100, 50, 20])
     warm = engine.render_universes()[1]

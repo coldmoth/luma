@@ -31,7 +31,7 @@ def plan():
         ],
         "scenes": [
             {"id": "cue", "dmx_channels": {"1": CUE_INTENSITIES + CUE_POSITION, "2": [20, 40, 60, 80]}},
-            {"id": "layer", "fade_s": 0, "dmx_channels": {"1": [200] + CUE_INTENSITIES[1:] + CUE_POSITION}},
+            {"id": "layer", "kind": "layer", "fade_s": 0, "dmx_channels": {"1": [200] + CUE_INTENSITIES[1:] + CUE_POSITION}},
         ],
     }
 

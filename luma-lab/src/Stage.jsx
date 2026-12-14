@@ -11,7 +11,7 @@ import { deskOnline } from "./client.mjs";
 import { DesignGlyph } from "./DesignGlyphs.jsx";
 import { availableGroupIds, isLocal } from "./FixturesWorkspace.jsx";
 import { Icon } from "./Icons.jsx";
-import { fixtureLockSet, isFixtureLocked } from "./LockedFixturesBanner.jsx";
+import LockedFixturesCornerButton, { fixtureLockSet, isFixtureLocked } from "./LockedFixturesBanner.jsx";
 import {
   DEFAULT_CAMERA_3D,
   TOP_CAMERA,
@@ -2440,7 +2440,7 @@ export default function Stage({
                   onStartDraft();
                 }}
               >
-                {pickingMany ? `✓ ${t("hall.multiShort")}` : t("hall.multiShort")}
+                {t("hall.multiShort")}
               </button>
             )}
             {viewOpen && (
@@ -2591,6 +2591,7 @@ export default function Stage({
 
         {/* Cluster 2 (Bottom-Right): Compact Zoom Controls (− 100% +) in BOTH Hall & Layout */}
         <div className="zoom-controls" aria-label={t("hall.plan")}>
+          {!editing && <LockedFixturesCornerButton state={state} selectionEditing={pickingMany} onSelect={onSelectMany} />}
           <button
             type="button"
             aria-label={t("hall.zoomOut")}

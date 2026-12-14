@@ -5,7 +5,6 @@ import { InternationalizationProvider } from "@astryxdesign/core/i18n";
 import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { useLanguage } from "./Language.jsx";
 
-const presets = [0, 0.5, 1.5, 3];
 const fields = [["fade_in_s", "scenes.cueFadeIn"], ["fade_out_s", "scenes.cueFadeOut"]];
 
 export function CueFadeBadge({ scene }) {
@@ -22,17 +21,21 @@ export function CueFadeBadge({ scene }) {
 export default function CueFadeControl({ value, onChange, onApply, disabled = false, pending = false }) {
   const { t, language } = useLanguage();
   const blocked = disabled || pending;
+  const halfSecond = language === "ru" ? "0,5" : "0.5";
   return (
     <InternationalizationProvider locale={language === "ru" ? "ru-RU" : "en-US"}>
       <div className="cue-fade-control" data-cue-fade-control="">
         <div className="cue-fade-fields">
           {fields.map(([field, label]) => {
+            const current = value[field];
             const change = (next) => onChange({ ...value, [field]: next });
+            const subtract = () => change(current == null ? 0 : Math.max(0, Math.round((current - 0.5) * 10) / 10));
+            const add = () => change(current == null ? 0.5 : Math.min(60, Math.round((current + 0.5) * 10) / 10));
             return (
               <div key={field} className="cue-fade-field">
                 <NumberInput
                   label={t(label)}
-                  value={value[field]}
+                  value={current}
                   min={0}
                   max={60}
                   step={0.1}
@@ -45,13 +48,13 @@ export default function CueFadeControl({ value, onChange, onApply, disabled = fa
                     if (event.key === "Enter") event.preventDefault();
                   }}
                 />
-                <div className="cue-fade-buttons" role="group" aria-label={t(label)}>
-                  {presets.map((preset) => (
-                    <Button key={preset} type="button" size="sm"
-                      variant={value[field] === preset ? "primary" : "secondary"}
-                      label={t("scenes.cueFadeSeconds", { value: preset })}
-                      isDisabled={blocked} onClick={() => change(preset)} />
-                  ))}
+                <div className="cue-fade-stepper" role="group" aria-label={t(label)}>
+                  <Button type="button" size="sm" variant="secondary"
+                    label={t("scenes.cueFadeSeconds", { value: `−${halfSecond}` })}
+                    isDisabled={blocked} onClick={subtract} isIconOnly icon={<span aria-hidden="true">−</span>} />
+                  <Button type="button" size="sm" variant="secondary"
+                    label={t("scenes.cueFadeSeconds", { value: `+${halfSecond}` })}
+                    isDisabled={blocked} onClick={add} isIconOnly icon={<span aria-hidden="true">+</span>} />
                 </div>
               </div>
             );

@@ -395,15 +395,10 @@
 }
 
 .cue-fade-control,
-.cue-fade-field,
 .cue-fade-fields {
   display: grid;
   gap: 8px;
   min-width: 0;
-}
-
-.cue-fade-fields {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
 }
 
 .cue-fade-badge {
@@ -424,42 +419,39 @@
 
 .fixture-lock-marker { color: #281c10; }
 .fixture-lock-marker circle { fill: #ffc46c; stroke: #281c10; stroke-width: 1; }
-.fixture-lock-notice,
-.locked-fixtures-banner {
+.fixture-lock-notice {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 8px;
+  gap: 8px;
   padding: 6px 8px;
   border: 1px solid #8a653d;
   border-radius: var(--radius-container, 12px);
   background: #2b231a;
   color: #ffe0af;
 }
-.fixture-lock-notice { margin-bottom: 10px; }
-.fixture-lock-notice p { flex: 1 1 150px; margin: 0; font-size: 12px; }
-.fixture-lock-notice button.is-locked,
+.fixture-lock-notice p { margin: 0; font-size: 12px; }
+.fixture-lock-notice svg { flex: none; }
 .fixture-override-controls button.is-locked {
   border-color: #8a653d;
   color: #ffe0af;
   background: #493320;
 }
 .fixture-lock-mixed { flex-basis: 100%; color: var(--sub); }
-.locked-fixtures-banner {
-  align-self: center;
-  max-width: 100%;
+.zoom-controls .locked-fixtures-trigger {
+  display: inline-flex;
+  border: 1px solid rgba(255, 196, 108, 0.3);
+  padding: 0 7px;
+  color: #ffe0af;
+  font-variant-numeric: tabular-nums;
 }
-.locked-fixtures-summary {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  flex: 1 1 auto;
-  font-size: 12px;
+.zoom-controls .locked-fixtures-trigger[aria-expanded="true"] { background: rgba(255, 196, 108, 0.15); }
+.locked-fixtures-popover { display: grid; gap: 8px; }
+.locked-fixtures-popover ul {
+  max-height: 10rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  margin: 0;
+  padding-inline-start: 1.25rem;
+  font-size: 13px;
 }
-.locked-fixtures-summary strong { flex: none; }
-.locked-fixtures-summary span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+.locked-fixtures-actions { display: flex; flex-wrap: wrap; gap: 6px; }

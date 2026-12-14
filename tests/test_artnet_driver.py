@@ -81,6 +81,7 @@ def test_transport_dry_run_and_protocols(monkeypatch):
 
 
 def test_htp_ltp_blackout_master(plan):
+    plan["scenes"][1]["kind"] = "layer"
     e = DMXEngine(plan)
     assert e.render_universes() == {1: bytes(512), 2: bytes(512)}
     e.scene_go("red")
@@ -92,13 +93,13 @@ def test_htp_ltp_blackout_master(plan):
     assert e.render_universes()[1][2:9] == bytes([204, 0, 255, 0, 2, 99, 130])
     e.scene_go("red")
     e.master = 50
-    assert e.render_universes()[1][2:9] == bytes([102, 255, 0, 0, 0, 77, 65])
+    assert e.render_universes()[1][2:9] == bytes([100, 0, 0, 255, 2, 99, 65])
     assert e.render_universes()[2][-4:] == bytes([50, 0, 0, 40])
     e.blackout = True
-    assert e.render_universes()[1][2:9] == bytes([0, 0, 0, 0, 0, 77, 0])
+    assert e.render_universes()[1][2:9] == bytes([0, 0, 0, 0, 2, 99, 0])
     assert not any(e.render_universes()[2])
     e.blackout = False
-    assert e.render_universes()[1][2] == 102
+    assert e.render_universes()[1][2] == 100
     e.programmer_clear()
     assert e.render_universes()[1][2] == 100
 

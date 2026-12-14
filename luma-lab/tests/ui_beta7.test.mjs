@@ -62,62 +62,58 @@ function channel(overrides = {}) {
     goBlock: null, offBlock: null, startFlash: () => assert.fail("FLASH started"), ...overrides });
   const fader = find(card, (p) => p.toggleRef);
   const slider = fader && find(capture(fader.type, fader.props), (p) => p.role === "slider").props;
-  return { card, slider };
+  return { card, slider, toggleCard: find(card, (p) => p.className === "desk-channel-card") };
 }
-const touch = (track) => ({
+const touch = () => ({
   pointerType: "touch", pointerId: 1, clientX: 5, clientY: 63, preventDefault() {},
-  target: { closest: (selector) => track && selector.split(", ").includes(".desk-fader") },
   currentTarget: { getBoundingClientRect: () => ({ height: 100, bottom: 100 }) },
 });
-function doubleTap(card, event) {
-  for (let i = 0; i < 2; i++) {
-    card.props.onPointerDown(event);
-    card.props.onPointerUp(event);
-  }
-}
+const cardClick = (control = false) => ({
+  target: { closest: () => control },
+  currentTarget: { contains: () => true },
+});
 
-test("reordering blocks slider input, FLASH, card gestures and local playback", (t) => {
+test("reordering blocks slider input, FLASH, card clicks and local playback", (t) => {
   const action = t.mock.method(bridge, "action", async () => {});
-  const { card, slider } = channel({ reordering: true });
+  const { card, slider, toggleCard } = channel({ reordering: true });
   assert.equal(slider.tabIndex, -1);
   assert.equal(slider["aria-disabled"], true);
-  slider.onPointerDown(touch(true));
-  slider.onPointerUp(touch(true));
+  slider.onPointerDown(touch());
+  slider.onPointerUp(touch());
   slider.onKeyDown({ key: "Home", preventDefault() {} });
   slider.onWheel({ deltaY: 1, preventDefault() {} });
   const flash = find(card, (p) => p.className?.includes("desk-flash-button"));
   assert.equal(flash.props.disabled, true);
-  flash.props.onPointerDown(touch(false));
-  const local = channel({ reordering: true, scene: { id: "local", storage: "local" } }).card;
-  const button = find(local, (p) => p.label === "Turn off");
-  assert.equal(button.props.isDisabled, true);
-  button.props.onClick();
-  const settings = find(local, (p) => p.scene?.id === "local" && p.disabled === true);
+  flash.props.onPointerDown(touch());
+  const local = channel({ reordering: true, scene: { id: "local", storage: "local" } });
+  assert.equal(find(local.card, (p) => p["aria-pressed"] !== undefined), undefined);
+  const settings = find(local.card, (p) => p.scene?.id === "local" && p.disabled === true);
   const gear = find(capture(settings.type, settings.props), (p) => p.className === "scene-card-gear");
   assert.equal(gear.props.disabled, true);
-  for (const target of [card, local]) {
-    target.props.onDoubleClick(touch(false));
-    doubleTap(target, touch(false));
-  }
+  toggleCard.props.onClick(cardClick());
+  local.toggleCard.props.onClick(cardClick());
   assert.equal(action.mock.callCount(), 0);
 });
 
-test("track taps set only the touched level, card gestures switch directly to full or off", (t) => {
+test("track taps set the touched level and single card clicks switch directly to full or off", (t) => {
   const sent = [];
   t.mock.method(bridge, "action", async ({ a, v }) => sent.push([a, v]));
-  const { card, slider } = channel();
-  const e = touch(true);
+  const { card, slider, toggleCard } = channel();
+  const e = touch();
   slider.onPointerDown(e);
   slider.onPointerUp(e);
-  doubleTap(card, e);
-  card.props.onDoubleClick(e);
+  toggleCard.props.onClick(cardClick(true));
+  assert.equal(card.props.onClick, undefined);
   assert.ok(sent.length && sent.every(([a, v]) => a === "scene_fader" && v === 37));
   sent.length = 0;
-  doubleTap(channel({ on: false }).card, touch(false));
+  channel({ on: false }).toggleCard.props.onClick(cardClick());
   assert.deepEqual(sent, [["scene_fader", 100], ["scene_go", undefined]]);
   sent.length = 0;
-  channel().card.props.onDoubleClick(touch(false));
+  channel().toggleCard.props.onClick(cardClick());
   assert.deepEqual(sent, [["scene_off", undefined]]);
+  sent.length = 0;
+  channel({ kind: "flash", scene: { id: "pad", storage: "local" } }).toggleCard.props.onClick(cardClick());
+  assert.deepEqual(sent, []);
 });
 
 test("all live layers stay visible across filters with individual full-bar stops", () => {

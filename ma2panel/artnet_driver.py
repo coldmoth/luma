@@ -1,5 +1,6 @@
 """Standalone DMX mixing and IPv4 output. Fixture and engine universes start at one."""
 from contextlib import suppress
+import copy
 import json
 import math
 from pathlib import Path
@@ -308,6 +309,15 @@ class DMXEngine:
                 for fid, data in scene["dmx_channels"].items():
                     if len(data) != len(next_patch[int(fid)][2]) or any(type(v) is not int or not 0 <= v <= 255 for v in data):
                         raise ValueError(f"Invalid DMX snapshot for fixture {fid}")
+            if "effects" in scene:
+                if not isinstance(scene["effects"], list):
+                    raise ValueError("Invalid effects list")
+                scene["effects"] = [validate_effect(effect, next_patch, None) for effect in scene["effects"]]
+            if "effect_levels" in scene:
+                levels = scene["effect_levels"]
+                if not isinstance(levels, list) or len(levels) != len(scene.get("effects", [])):
+                    raise ValueError("Invalid effect_levels list")
+                scene["effect_levels"] = [number(v, 0, 100) for v in levels]
         self.plan = next_plan
         self.fixtures = next_fixtures
         self.programmer_clear()
@@ -370,6 +380,15 @@ class DMXEngine:
         sid = str(scene["id"])
         if sid in self.scenes:
             raise ValueError("Duplicate scene ID")
+        if "effects" in scene:
+            if not isinstance(scene["effects"], list):
+                raise ValueError("Invalid effects list")
+            scene["effects"] = [validate_effect(effect, self.patch, None) for effect in scene["effects"]]
+        if "effect_levels" in scene:
+            levels = scene["effect_levels"]
+            if not isinstance(levels, list) or len(levels) != len(scene.get("effects", [])):
+                raise ValueError("Invalid effect_levels list")
+            scene["effect_levels"] = [number(v, 0, 100) for v in levels]
         if scene.get("effect") is not None:
             scene["effect"] = validate_effect(scene["effect"], self.patch, None)
             scene.setdefault("dmx_channels", {})
@@ -388,7 +407,7 @@ class DMXEngine:
 
     def has_active_effects(self) -> bool:
         for sid, scene in self.scenes.items():
-            if scene.get("effect") is not None and (sid in self.flashing or self.scene_faders.get(sid, 0) > 0):
+            if (scene.get("effect") is not None or scene.get("effects")) and (sid in self.flashing or self.scene_faders.get(sid, 0) > 0):
                 return True
         return False
 
@@ -488,7 +507,19 @@ class DMXEngine:
                 fade = effect.get("attack_s", 0.05)
             else:
                 fade = scene.get("fade_s")
-        self._level(sid, 100, self.plan["scene_fade"] if fade is None else fade, now, True)
+        effective_fade = self.plan["scene_fade"] if fade is None else fade
+        if (scene.get("kind") or "scene") == "scene":
+            self.tick(time.monotonic() if now is None else now)
+            for other_id, other in self.scenes.items():
+                if other_id != sid and (other.get("kind") or "scene") == "scene" and (
+                    self.scene_faders.get(other_id, 0) > 0 or self.scene_targets.get(other_id, 0) > 0 or other_id in self.flashing
+                ):
+                    if other_id in self.flashing:
+                        self.scene_faders[other_id] = 100
+                    self.flashing.pop(other_id, None)
+                    self._flash_order.pop(other_id, None)
+                    self._level(other_id, 0, effective_fade, now, False)
+        self._level(sid, 100, effective_fade, now, True)
 
     def scene_off(self, sid, fade=None, now=None):
         self.flashing.pop(sid, None)
@@ -684,15 +715,32 @@ class DMXEngine:
         with self._manual_lock:
             return self._render_layers(output)
 
-    def _render_layers(self, output, scene_orders=None, apply_mutes=True, scale_dimless=True):
-        frames = {u: bytearray(512) for u in {p[0] for p in self.patch.values()}}
-        active = []
+    def _active_scene_entries(self):
+        entries = []
         for sid, scene in self.scenes.items():
             level = 100 if sid in self.flashing else self.scene_faders[sid]
-            if level > 0:
-                order = self._flash_order.get(sid, self._scene_order.get(sid, 0))
+            if level <= 0:
+                continue
+            tier = 2 if sid in self.flashing else 0 if (scene.get("kind") or "scene") == "scene" else 1
+            order = self._flash_order.get(sid, 0) if tier == 2 else self._scene_order.get(sid, 0)
+            entries.append((tier, order, sid, scene, level))
+        return sorted(entries, key=lambda entry: (entry[0], entry[1]))
+
+    def _render_layers(self, output, scene_orders=None, apply_mutes=True, scale_dimless=True, include_effects=True):
+        frames = {u: bytearray(512) for u in {p[0] for p in self.patch.values()}}
+        active = []
+        for tier, order, sid, scene, level in self._active_scene_entries():
+            if scene.get("effect") is None and scene.get("dmx_channels"):
+                active.append((order, level / 100, scene["dmx_channels"], None))
+            if include_effects:
+                effect_entries = []
                 if scene.get("effect") is not None:
-                    effect = self._live_effects.get(sid, scene["effect"])
+                    effect_entries.append((self._live_effects.get(sid, scene["effect"]), 1.0))
+                eff_levels = scene.get("effect_levels") or []
+                for idx, effect in enumerate(scene.get("effects", [])):
+                    eff_scale = (eff_levels[idx] / 100.0) if idx < len(eff_levels) else 1.0
+                    effect_entries.append((effect, eff_scale))
+                for effect, eff_scale in effect_entries:
                     layer_map = evaluate_effect(
                         effect,
                         beat_phase=self.beat_phase + self._effect_phase_bias.get(sid, 0.0),
@@ -700,10 +748,7 @@ class DMXEngine:
                         patch=self.patch,
                         scenes=self.scenes,
                     )
-                    active.append((order, level / 100, layer_map, effect))
-                else:
-                    active.append((order, level / 100, scene["dmx_channels"], None))
-        active.sort(key=lambda item: item[0])
+                    active.append((order, (level / 100) * eff_scale, layer_map, effect))
         master = (0 if self.blackout else self.master / 100) if output else 1
         for fid, (universe, start, roles, has_dim) in self.patch.items():
             manual = self.manual.get(fid, {})
@@ -737,7 +782,7 @@ class DMXEngine:
                     for role, channel in zip(roles, channels):
                         attr = "dim" if role in DIMMERS else "rgb" if role in RGB else ATTRS.get(role)
                         if attr is not None and (channel is not None or (role == "dimmer" and dim_ov is not None)):
-                            scene_orders[fid, attr] = order
+                            scene_orders[fid, attr] = max(scene_orders.get((fid, attr), -1), order)
 
             # Track active dim_override (e.g. software strobe cutting through active scenes).
             last_dim_override = None
@@ -756,17 +801,21 @@ class DMXEngine:
                             htp = htp * (1.0 - scale) + (dim_ov * 255.0) * scale
                         elif ch[i] is not None:
                             htp = max(htp, ch[i] * scale)
-                    manual_dim = manual.get("dim", 0) * 255 / 100 if role == "dimmer" else 0
-                    if last_dim_override is not None and self._manual_order.get((fid, "dim"), -1) < last_dim_override[0]:
-                        value = htp * master
+                    max_dim_order = max((order for order, _, ch, dim_ov in fixture_layers
+                                         if ch[i] is not None or dim_ov is not None), default=-1)
+                    if "dim" in manual and self._manual_order.get((fid, "dim"), -1) > max_dim_order:
+                        value = (manual["dim"] * 255 / 100 if role == "dimmer" else
+                                 0 if manual["dim"] == 0 else htp) * master
                     else:
-                        value = max(htp, manual_dim) * master
+                        value = htp * master
                 else:
                     # LTP among layers that explicitly touch channel i.
                     ch_order, ch_scale, ch_val = -1, 1.0, 0
                     for order, scale, ch, _ in fixture_layers:
                         if ch[i] is not None:
                             ch_order, ch_scale, ch_val = order, scale, ch[i]
+                    ch_order = max((order for order, _, ch, dim_ov in fixture_layers
+                                    if ch[i] is not None or (role in INTENSITIES and dim_ov is not None)), default=-1)
                     value = ch_val
                     attr = "rgb" if role in RGB else ATTRS.get(role)
                     override = attr in manual and self._manual_order.get((fid, attr), self._order + 1) > ch_order
@@ -841,15 +890,68 @@ class DMXEngine:
         meta = {"source": "artnet", "freshness": "fresh", "updated_at": time.time()}
         return values, {"live": meta, "master": meta}
 
-    def capture_scene(self, label: str, scope: str, selected_ids: list[int], kind: str = "scene", *,
-                      fade_in_s=_UNSET, fade_out_s=_UNSET) -> dict:
+    def capture_scene(self, label: str, scope: str | None = None, selected_ids: list[int] | None = None, kind: str = "scene", *,
+                      fade_in_s=_UNSET, fade_out_s=_UNSET, include_effects: bool | None = None) -> dict:
+        selected_ids = selected_ids or []
+        if scope is None:
+            scope = "selected" if kind == "layer" and selected_ids else "all"
+        if include_effects is None:
+            include_effects = kind == "scene"
+        if not isinstance(include_effects, bool):
+            raise ValueError("Invalid include_effects")
         if scope not in {"selected", "all"} or kind not in SCENE_KINDS or not label.strip():
             raise ValueError("Invalid scene")
         ids = selected_ids if scope == "selected" else list(self.fixtures)
         if not ids or any(fid not in self.patch for fid in ids):
             raise ValueError("Select known fixtures")
         # Store playback levels before the output-only grand master and blackout.
-        frames = self._render(False)
+        captured_effects = []
+        captured_levels = []
+        if include_effects and kind == "scene":
+            selected_set = set(ids) if scope == "selected" else None
+            selected_keys = {str(fid) for fid in ids} if scope == "selected" else None
+
+            def _scope_effect(eff):
+                copied = copy.deepcopy(eff)
+                if selected_set is None:
+                    return copied
+                if "fixture_ids" in copied:
+                    filtered = [fid for fid in copied["fixture_ids"] if int(fid) in selected_set]
+                    if not filtered:
+                        return None
+                    copied["fixture_ids"] = filtered
+                    return copied
+                if copied.get("type") == "step_chaser":
+                    if "steps" in copied:
+                        steps = [{k: v for k, v in step.items() if str(k) in selected_keys} for step in copied["steps"]]
+                        if not any(steps):
+                            return None
+                        copied["steps"] = steps
+                        return copied
+                    if "source_scene_ids" in copied:
+                        touched = set()
+                        for src_id in copied["source_scene_ids"]:
+                            src = self.scenes.get(str(src_id))
+                            if src:
+                                touched.update(str(k) for k in src.get("dmx_channels", {}))
+                        return copied if touched and touched.issubset(selected_keys) else None
+                return None
+
+            for _, _, sid, active_scene, active_level in self._active_scene_entries():
+                candidates = []
+                if active_scene.get("effect") is not None:
+                    candidates.append((self._live_effects.get(sid, active_scene["effect"]), float(active_level)))
+                sub_levels = active_scene.get("effect_levels") or []
+                for idx, sub_eff in enumerate(active_scene.get("effects", [])):
+                    sub_lvl = float(sub_levels[idx]) if idx < len(sub_levels) else 100.0
+                    candidates.append((sub_eff, float(active_level) * sub_lvl / 100.0))
+                for eff, eff_lvl in candidates:
+                    scoped = _scope_effect(eff)
+                    if scoped is not None and eff_lvl > 0:
+                        captured_effects.append(scoped)
+                        captured_levels.append(round(eff_lvl, 2))
+        with self._manual_lock:
+            frames = self._render_layers(False, include_effects=not bool(captured_effects))
         values = self._values(frames)
         raw = {}
         for fid in ids:
@@ -860,6 +962,10 @@ class DMXEngine:
         scene = {"id": uuid.uuid4().hex, "identity": uuid.uuid4().hex, "label": label.strip(),
                  "kind": kind, "storage": "local", "exec": None, "fade_s": self.plan["scene_fade"],
                  "snapshot": {k: values[k] for k in raw}, "dmx_channels": raw}
+        if captured_effects:
+            scene["effects"] = captured_effects
+            if any(lvl < 100.0 for lvl in captured_levels):
+                scene["effect_levels"] = captured_levels
         scene.update(_scene_fade_fields(fade_in_s, fade_out_s))
         self.plan["scenes"].append(scene)
         try:

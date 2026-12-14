@@ -17,7 +17,8 @@ test("local playback controls and uncalibrated follow controls render in the ope
     for (const scene of [{ storage: "local", exec: "1.1" }, { exec: "" }]) {
       const state = { config: { scenes: [{ id: "s1", ...scene }] }, panel_running: { s1: true } };
       const desk = render(Desk, { state, filter: "all" });
-      assert.match(desk, /Turn off/);
+      assert.match(desk, /class="desk-channel desk-scene is-active/);
+      assert.match(desk, /class="desk-channel-card"[^>]*>.*ON AIR/);
       assert.doesNotMatch(desk, /Update snapshot/);
       assert.doesNotMatch(desk, /role="slider"|class="desk-flash-button/);
     }

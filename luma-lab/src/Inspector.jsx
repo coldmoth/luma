@@ -7,7 +7,7 @@ import { ButtonGroup } from "@astryxdesign/core/ButtonGroup";
 import { Action, EvidenceDot, Range, useStored } from "./ui.jsx";
 import { FixtureGlyph, Icon } from "./Icons.jsx";
 import { bridge, isArtNetDriver } from "./client.mjs";
-import RgbwSliders, { FixtureOverrideControls } from "./RgbwSliders.jsx";
+import RgbwSliders from "./RgbwSliders.jsx";
 import { allFixturesLocked, lockedFixtureIds } from "./LockedFixturesBanner.jsx";
 import {
   supports,
@@ -747,6 +747,27 @@ export function Joystick({ disabled, step, send, identity }) {
   );
 }
 
+function FixtureLockControls({ ids, lockedIds, allLocked, disabled, send }) {
+  const { t } = useLanguage();
+  const tooltip = errorMessage(bridge.blockReason("fixture_lock"), t);
+  return (
+    <div className="fixture-override-controls">
+      <Button size="sm" variant="secondary" className={allLocked ? "is-locked" : undefined}
+        label={t(allLocked ? "fixtureLock.unlock" : "fixtureLock.lock")}
+        icon={<Icon name={allLocked ? "unlock" : "lock"} size={14} />}
+        isDisabled={disabled} tooltip={tooltip} data-fixture-lock-btn=""
+        onClick={() => send({ a: "fixture_lock", ids, locked: !allLocked })} />
+      {lockedIds.length > 0 && !allLocked && <>
+        <Button size="sm" variant="secondary" className="is-locked"
+          label={t("fixtureLock.unlockSome", { count: lockedIds.length })}
+          icon={<Icon name="unlock" size={14} />} isDisabled={disabled} tooltip={tooltip}
+          onClick={() => send({ a: "fixture_lock", ids: lockedIds, locked: false })} />
+        <small className="fixture-lock-mixed">{t("fixtureLock.mixed")}</small>
+      </>}
+    </div>
+  );
+}
+
 export default function Inspector({
   selectionEditing,
   state,
@@ -798,8 +819,8 @@ export default function Inspector({
   const val = (key) => commonValue(values, key);
   const isArtNet = isArtNetDriver(state.status);
   const selectedIds = selected.map((fixture) => fixture.id);
-  const lockedCount = isArtNet ? lockedFixtureIds(state, selectedIds).length : 0;
-  const allLocked = lockedCount > 0 && lockedCount === selectedIds.length;
+  const lockedIds = isArtNet ? lockedFixtureIds(state, selectedIds) : [];
+  const allLocked = lockedIds.length > 0 && lockedIds.length === selectedIds.length;
   const fixtureEditingBlocked = allLocked || selectionEditing;
   const canLock = bridge.ready("fixture_lock");
   const whiteFixture = selected.find((fixture) =>
@@ -884,14 +905,6 @@ export default function Inspector({
           {errorMessage(bridge.blockReason("dim"), t)}
         </p>
       )}
-      {allLocked && <div className="fixture-lock-notice">
-        <Icon name="lock" size={16} />
-        <p role="status">{t("fixtureLock.notice")}</p>
-        <Button size="sm" variant="secondary" className="is-locked"
-          label={t("fixtureLock.unlock")} isDisabled={selectionEditing || state.selecting || !canLock}
-          tooltip={errorMessage(bridge.blockReason("fixture_lock"), t)}
-          onClick={() => send({ a: "fixture_lock", ids: selectedIds, locked: false })} />
-      </div>}
       <div className="inspect-controls">
         <DimmerControl
           key={bridge.selectionSerial}
@@ -902,10 +915,14 @@ export default function Inspector({
           fixtureEditingBlocked={fixtureEditingBlocked}
           accentColor={hex || "#b49cfa"}
         />
-        {isArtNet && selectedIds.length > 0 && <FixtureOverrideControls
-          state={state} ids={selectedIds} disabled={selectionEditing || state.selecting}
-          canMute={bridge.ready("fixture_mute")} canRelease={bridge.ready("fixture_release")} canLock={canLock} send={send}
+        {isArtNet && selectedIds.length > 0 && <FixtureLockControls
+          ids={selectedIds} lockedIds={lockedIds} allLocked={allLocked}
+          disabled={selectionEditing || state.selecting || !canLock} send={send}
         />}
+        {allLocked && <div className="fixture-lock-notice">
+          <Icon name="lock" size={16} />
+          <p role="status">{t("fixtureLock.notice")}</p>
+        </div>}
         {tools.color !== false &&
           (common("color") ? (
             <ColorControl

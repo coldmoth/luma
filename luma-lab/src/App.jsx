@@ -20,7 +20,6 @@ import FocusCalibrator from "./FocusCalibrator.jsx";
 import Inspector, { TactileCapsule } from "./Inspector.jsx";
 import InspectorDock, { useInspectorSize } from "./InspectorDock.jsx";
 import Scenes, { HallScenesPanel, RecordSceneModal } from "./Scenes.jsx";
-import ActiveCuesView from "./ActiveCuesView.jsx";
 import ChaserStudio from "./ChaserStudio.jsx";
 import BpmControl from "./BpmControl.jsx";
 import { recordTap } from "./bpm.mjs";
@@ -31,7 +30,7 @@ import { activeCues, commonValue, displayValues, rgbToHex, resolveFollowTargets,
 import { useLanguage } from "./Language.jsx";
 import { errorMessage } from "./errors.mjs";
 
-const NAV = ["hall", "fixtures", "scenes", "active", "layout", "settings"];
+const NAV = ["hall", "fixtures", "scenes", "layout", "settings"];
 const PAGE_SUBTITLE = {
   fixtures: "shell.subtitleFixtures",
   layout: "shell.subtitleLayout",
@@ -46,6 +45,7 @@ function sameIds(a, b) {
 export default function App() {
   const { t } = useLanguage();
   const inspectorSize = useInspectorSize();
+  const compactArtNetPill = inspectorSize.viewport >= 960 && inspectorSize.viewport <= 1480;
   const state = useSyncExternalStore(bridge.subscribe, bridge.getSnapshot);
   const activeCueCount = activeCues(state).length;
   const initialNav = useRef(null);
@@ -312,6 +312,9 @@ export default function App() {
     tapFlashTimer.current = setTimeout(() => setTapFlash(false), 160);
     const result = recordTap(tapTimesRef.current, performance.now());
     tapTimesRef.current = result.taps;
+    if (result.taps.length === 1 && isArtNetDriver(state.status) && !draft && !bridge.blockReason("effect_phase_reset")) {
+      action({ a: "effect_phase_reset" });
+    }
     if (result.bpm !== null) {
       setBpmValue(result.bpm);
     }
@@ -475,6 +478,7 @@ export default function App() {
   const blackoutClearBlock = bridge.blockReason("blackout_clear");
   const masterBlock = bridge.blockReason("master");
   const bpmBlock = bridge.blockReason("bpm_set");
+  const phaseBlock = bridge.blockReason("effect_phase_reset");
   const undoBlock = bridge.blockReason("undo");
   const programmerClearBlock = bridge.blockReason("programmer_clear");
   const highlightOffBlock = bridge.blockReason("highlight_off");
@@ -676,7 +680,7 @@ export default function App() {
         {inspectorSize.viewport >= 960 && <nav className="top-nav main-nav" aria-label={t("nav.main")} inert={!!draft}>
           {NAV.map((id) => {
             const label = t(`nav.${id}`);
-            const count = id === "active" ? activeCueCount : 0;
+            const count = id === "scenes" ? activeCueCount : 0;
             return (
               <button
                 key={id}
@@ -686,7 +690,7 @@ export default function App() {
                 className={page === id ? "active" : ""}
                 onClick={() => setPage(id)}
               >
-                <Icon name={id === "active" ? "play" : id} size={16} />
+                <Icon name={id} size={16} />
                 <span>{label}</span>
                 {count > 0 && <Badge className="nav-count-badge" variant="teal" label={String(count)} />}
               </button>
@@ -737,7 +741,7 @@ export default function App() {
             <span>{undoing ? t("shell.undoing") : t("shell.undo")}</span>
           </button>
           <span className="clear-manual-wrap" title={programmerClearTitle}>
-            {inspectorSize.viewport <= 1160 ? (
+            {inspectorSize.viewport <= 1480 ? (
               <IconButton
                 data-programmer-clear=""
                 className="clear-manual-btn"
@@ -775,7 +779,9 @@ export default function App() {
             >
               <span className="artnet-pill-dot" aria-hidden="true" />
               <span>
-                {state.status?.artnet?.dry_run ? t("artnet.badgeOffline") : t("artnet.badgeLive")}
+                {state.status?.artnet?.dry_run
+                  ? t(compactArtNetPill ? "artnet.badgeOfflineShort" : "artnet.badgeOffline")
+                  : t(compactArtNetPill ? "artnet.badgeLiveShort" : "artnet.badgeLive")}
               </span>
               {state.status?.artnet?.merge_in?.enabled && (
                 <span className="artnet-pill-merge">
@@ -790,6 +796,8 @@ export default function App() {
             speedFactor={isArtNetDriver(state.status) ? (state.speedMasterFactor ?? 1) : null}
             onSetSpeedFactor={isArtNetDriver(state.status) ? (v) => action({ a: "speed_master_set", v }) : null}
             onSyncPhase={isArtNetDriver(state.status) ? () => action({ a: "effect_phase_reset" }) : null}
+            syncPhaseDisabled={!!phaseBlock || !!draft}
+            syncPhaseBlockReason={phaseBlock}
             disabled={!!bpmBlock || !!draft}
             blockReason={bpmBlock}
             tapFlash={tapFlash}
@@ -1130,6 +1138,7 @@ export default function App() {
               key={show}
               state={state}
               slots={slotIds}
+              onNavigate={setPage}
               onRecord={() => setModal("recordScene")}
               onCreateChaser={() => {
                 setEditingEffectScene(null);
@@ -1144,10 +1153,6 @@ export default function App() {
               onClassicEditor={state.status?.mock === true ? () => setModal("sceneEditor") : undefined}
               onShortcuts={() => setModal("shortcuts")}
             />
-          )}
-
-          {page === "active" && (
-            <ActiveCuesView state={state} bridge={bridge} onNavigate={setPage} isArtNet={isArtNetDriver(state.status)} />
           )}
 
           {page === "layout" && editorReady && (
@@ -1261,7 +1266,7 @@ export default function App() {
       {inspectorSize.viewport < 960 && <nav className="bottom-nav" aria-label={t("nav.main")} inert={!!draft}>
         {NAV.map((id) => {
           const label = t(`nav.${id}`);
-          const count = id === "active" ? activeCueCount : 0;
+          const count = id === "scenes" ? activeCueCount : 0;
           return (
             <button
               key={id}
@@ -1272,7 +1277,7 @@ export default function App() {
               onClick={() => setPage(id)}
             >
               <span className="nav-tab-icon">
-                <Icon name={id === "active" ? "play" : id} size={20} />
+                <Icon name={id} size={20} />
                 {count > 0 && <Badge className="nav-count-badge" variant="teal" label={String(count)} />}
               </span>
               <span>{label}</span>

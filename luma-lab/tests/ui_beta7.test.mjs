@@ -23,7 +23,7 @@ const render = (component, props) => renderToStaticMarkup(
   h(LanguageProvider, { initialLanguage: "en" }, h(component, props)),
 );
 
-test("legacy dim:false leaves both inspectors and the locked Astryx switch on", () => {
+test("legacy dim:false leaves both inspectors on and Settings describes the fixed dimmer", () => {
   const head = { id: 1, type: "Head", params: ["Pan", "Tilt"] };
   const props = { state: { config: { fixtures: [head] }, selected: [1], status: { mock: true } },
     selected: [head], tools: { dim: false }, visuals: {}, step: 1 };
@@ -33,9 +33,11 @@ test("legacy dim:false leaves both inspectors and the locked Astryx switch on", 
   assert.match(capsule, /capsule-quick-dim/);
   globalThis.window = { location: { hostname: "localhost" } };
   try {
-    const row = render(Settings, props).split('class="tool-settings"')[1].split('class="settings-row"')[1];
-    assert.match(row, /Always on/);
-    assert.match(row, /role="switch"[^>]*aria-disabled="true"[^>]*checked/);
+    const settings = render(Settings, props);
+    assert.match(settings, /Dimmer is always shown\. Choose extra controls in the inspector\./);
+    const controls = settings.split('class="tool-settings"')[1].split('class="settings-section"')[0];
+    assert.doesNotMatch(controls, /<b>Dimmer<\/b>/);
+    assert.match(controls, /<b>Color<\/b>/);
   } finally { delete globalThis.window; }
 });
 
@@ -90,10 +92,9 @@ test("reordering blocks slider input, FLASH, card gestures and local playback", 
   const button = find(local, (p) => p.label === "Turn off");
   assert.equal(button.props.isDisabled, true);
   button.props.onClick();
-  const snapshot = find(local, (p) => p.scene?.id === "local" && p.disabled === true);
-  const update = capture(snapshot.type, snapshot.props);
-  assert.equal(update.props.isDisabled, true);
-  update.props.onClick();
+  const settings = find(local, (p) => p.scene?.id === "local" && p.disabled === true);
+  const gear = find(capture(settings.type, settings.props), (p) => p.className === "scene-card-gear");
+  assert.equal(gear.props.disabled, true);
   for (const target of [card, local]) {
     target.props.onDoubleClick(touch(false));
     doubleTap(target, touch(false));

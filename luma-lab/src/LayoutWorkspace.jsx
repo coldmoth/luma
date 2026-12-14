@@ -1700,11 +1700,11 @@ function MarkerFields({
   );
 }
 
-function AlignPanel({ fixtures, trusses, hall, ready, onApply }) {
+export function AlignPanel({ fixtures, trusses, hall, ready, onApply }) {
   const { t } = useLanguage();
   const placed = fixtures.filter((f) => Number.isFinite(f.x) && Number.isFinite(f.y));
   const [trussId, setTrussId] = useState(trusses[0]?.id || "");
-  const [applyZ, setApplyZ] = useState(true);
+  const [applyTrussZ, setApplyTrussZ] = useState(true);
   const [applyAngle, setApplyAngle] = useState(false);
 
   useEffect(() => {
@@ -1730,6 +1730,20 @@ function AlignPanel({ fixtures, trusses, hall, ready, onApply }) {
     label: Number.isFinite(tr.z) ? `${tr.label} (${tr.z}m)` : tr.label,
   }));
   const chosenTruss = trusses.find((tr) => tr.id === trussId) || trusses[0] || null;
+  const stageZ = Number((hall?.stageHeight ?? 0.8).toFixed(2));
+  const ceilingZ = Number((hall?.ceilingHeight ?? 6).toFixed(2));
+  const firstTrussZ = trusses.find((tr) => Number.isFinite(Number(tr.z)))?.z;
+  const trussZ = Number(Number(firstTrussZ ?? Math.max(2, ceilingZ - 0.5)).toFixed(2));
+  const zDisabled = !ready || placed.length === 0;
+  const firstZ = placed[0]?.z;
+  const commonZ = Number.isFinite(firstZ) && placed.every((f) => f.z === firstZ) ? firstZ : "";
+  const zSelectionKey = JSON.stringify(placed.map(({ id, z }) => [id, z]));
+
+  function applyZ(nextZ) {
+    if (zDisabled || !Number.isFinite(nextZ) || nextZ < 0 || nextZ > 30) return;
+    const z = Number(nextZ.toFixed(2));
+    onApply(toPatches(placed.map((f) => ({ ...f, z }))));
+  }
 
   return (
     <div className="layout-align-panel" data-align-panel="">
@@ -1782,6 +1796,52 @@ function AlignPanel({ fixtures, trusses, hall, ready, onApply }) {
         isDisabled={!ready || placed.length < 2}
         onClick={() => onApply(toPatches(lineUpFixtures(placed, hall)))}
       />
+      <Card variant="muted" padding={3} className="layout-align-truss-card" data-align-z-panel="">
+        <strong>{t("layout.heightZ")}</strong>
+        <div className="layout-presets">
+          {[
+            ["floor", t("layout.zPresetFloor"), 0],
+            ["stage", t("layout.zPresetStage"), stageZ],
+            ["truss", t("layout.zPresetTruss"), trussZ],
+            ["ceiling", t("layout.zPresetCeiling"), ceilingZ],
+          ].map(([presetKey, label, val]) => (
+            <button
+              type="button"
+              key={presetKey}
+              data-align-z-preset={presetKey}
+              title={`${val} m`}
+              aria-pressed={placed.length > 0 && placed.every((f) => Number.isFinite(f.z) && Math.abs(f.z - val) < 0.01)}
+              disabled={zDisabled}
+              onClick={() => applyZ(val)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <form
+          key={zSelectionKey}
+          className="layout-align-grid"
+          noValidate
+          onSubmit={(event) => {
+            event.preventDefault();
+            applyZ(event.currentTarget.elements.namedItem("z").valueAsNumber);
+          }}
+        >
+          <input
+            name="z"
+            type="number"
+            min="0"
+            max="30"
+            step=".1"
+            data-align-z-input=""
+            aria-label={t("layout.heightZ")}
+            defaultValue={commonZ}
+            placeholder="—"
+            disabled={zDisabled}
+          />
+          <Button type="submit" size="sm" variant="secondary" label={t("common.save")} isDisabled={zDisabled} />
+        </form>
+      </Card>
       {trusses.length > 0 && (
         <Card variant="muted" padding={3} className="layout-align-truss-card">
           <strong>{t("layout.placeOnTruss")}</strong>
@@ -1796,9 +1856,9 @@ function AlignPanel({ fixtures, trusses, hall, ready, onApply }) {
           />
           <CheckboxInput
             label={t("layout.trussApplyZ")}
-            value={applyZ}
+            value={applyTrussZ}
             isDisabled={!ready || !Number.isFinite(chosenTruss?.z)}
-            onChange={setApplyZ}
+            onChange={setApplyTrussZ}
           />
           <CheckboxInput
             label={t("layout.trussApplyAngle")}
@@ -1818,7 +1878,7 @@ function AlignPanel({ fixtures, trusses, hall, ready, onApply }) {
               onApply(
                 toPatches(
                   placeFixturesOnTruss(placed, chosenTruss, {
-                    applyZ,
+                    applyZ: applyTrussZ,
                     applyAngle,
                     hall,
                   }),

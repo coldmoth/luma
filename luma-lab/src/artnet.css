@@ -23,6 +23,12 @@
   background: rgba(16, 185, 129, 0.18);
   color: #a7f3d0;
 }
+@media (min-width: 960px) and (max-width: 1480px) {
+  .artnet-topbar-pill {
+    gap: 4px;
+    padding-inline: 8px;
+  }
+}
 .artnet-pill-dot {
   width: 8px;
   height: 8px;
@@ -210,12 +216,12 @@
   border-top: 1px solid rgba(255, 255, 255, 0.1);
 }
 
-.bpm-control .bpm-downbeat-btn {
+.bpm-menu .bpm-downbeat-btn {
   min-height: 28px;
   padding-inline: 6px;
   white-space: nowrap;
 }
-.bpm-control .bpm-downbeat-btn.flash {
+.bpm-menu .bpm-downbeat-btn.flash {
   background: #257d77;
   color: #fff;
 }
@@ -239,9 +245,6 @@
   line-height: 14px;
 }
 @media (max-width: 959px) {
-  .bottom-nav[aria-label] {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-  }
   .bottom-nav button {
     min-width: 0;
     padding-inline: 1px;
@@ -291,6 +294,9 @@
 .active-cue-card {
   min-width: 0;
 }
+.active-cue-card.is-stopped {
+  opacity: 0.65;
+}
 .active-cue-card-heading h2 {
   overflow-wrap: anywhere;
   font-size: 1rem;
@@ -319,10 +325,23 @@
 }
 .active-cue-control input[type="range"] {
   width: 100%;
-  height: 32px;
+  height: 28px;
   margin: 0;
-  accent-color: #38d6c4;
+  background: transparent;
   touch-action: none;
+}
+.active-cue-control input[type="range"]::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(to right, #38d6c4 var(--progress, 0%), #25293a var(--progress, 0%));
+}
+.active-cue-control input[type="range"]::-moz-range-track {
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(to right, #38d6c4 var(--progress, 0%), #25293a var(--progress, 0%));
+}
+.active-cue-control input[type="range"]::-webkit-slider-thumb {
+  margin-top: -5px;
 }
 .active-cue-endpoints {
   color: var(--sub);
@@ -356,7 +375,10 @@
   width: 100%;
   min-width: 0;
   margin: 0;
-  accent-color: var(--rgbw-accent, #c4b0ff);
+  background: linear-gradient(to right,
+    var(--rgbw-accent, #c4b0ff) var(--progress, 0%),
+    #25293a var(--progress, 0%)
+  );
 }
 
 .rgbw-row input[data-rgbw-channel="r"] { --rgbw-accent: #f9848d; }

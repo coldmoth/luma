@@ -6,7 +6,7 @@ import { Card } from "@astryxdesign/core/Card";
 import { useLanguage } from "./Language.jsx";
 import { errorMessage } from "./errors.mjs";
 import { Icon } from "./Icons.jsx";
-import { LiveSceneBar, FlashBlockStatus, SnapshotButton, SceneCardSettings, SceneKindSwitcher } from "./Scenes.jsx";
+import { LiveSceneBar, FlashBlockStatus, SceneCardSettings, SceneKindSwitcher } from "./Scenes.jsx";
 import { useFlashHold } from "./ChaserBuilderModal.jsx";
 import { bridge, isArtNetDriver, supportsLocalFlash, deskBankCount, sliceDeskBank, reorderSceneIds } from "./client.mjs";
 import { isLocalScene, sceneRunning } from "./model.mjs";
@@ -315,7 +315,7 @@ function DeskChannel({
         <span className="desk-ch-num">{num}</span>
         {reordering && <><button type="button" aria-label={t("scenes.moveLeft")} disabled={!canLeft} onClick={() => move(-1)}>←</button><button type="button" aria-label={t("scenes.moveRight")} disabled={!canRight} onClick={() => move(1)}>→</button></>}
         <SceneKindSwitcher scene={scene} />
-        <SceneCardSettings scene={scene} disabled={false} isArtNet={isArtNetDriver(status)} />
+        <SceneCardSettings scene={scene} disabled={reordering} isArtNet={isArtNetDriver(status)} />
       </div>
 
       <strong className="desk-ch-title" title={label}>{label}</strong>
@@ -331,7 +331,6 @@ function DeskChannel({
         <Badge variant="neutral" label={scene.effect ? effectTypeLabel(scene.effect.type, t) : t("scenes.localBadge")} />
         <Button size="lg" variant="primary" label={t(on ? "scenes.localOff" : "scenes.localOn")}
           isDisabled={!canToggleCard} onClick={() => toggle()} />
-        {!scene.effect && <SnapshotButton scene={scene} disabled={reordering} />}
         {scene.effect && onEditEffect && (
           <Button size="sm" variant="secondary" label={t("artnet.editEffect")} isDisabled={reordering} onClick={() => onEditEffect(scene)} />
         )}

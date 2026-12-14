@@ -49,6 +49,7 @@ export default function RgbwSliders({ rgb, wPct, hasWhite, disabled, whiteDisabl
                   max={100}
                   step={step}
                   value={value}
+                  style={{ "--progress": `${Math.max(0, Math.min(100, Number(value) || 0))}%` }}
                   aria-valuetext={t("inspector.rgbw.percent", { value })}
                   disabled={isDisabled}
                   data-rgbw-channel={channel}

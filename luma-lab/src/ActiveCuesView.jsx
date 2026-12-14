@@ -14,7 +14,7 @@ const MULTIPLIER_TYPES = ["step_chaser", "color_wave", "rainbow", "dimmer_wave",
 const formatMultiplier = (value) => `${value}×`;
 const formatPercent = (value) => `${Math.round(value)}%`;
 
-function Presets({ label, presets, value, format, block, onChange }) {
+function Presets({ label, presets, value, format, block, disabled, onChange }) {
   const { t } = useLanguage();
   return (
     <div className="active-cue-presets" role="group" aria-label={label}>
@@ -25,7 +25,7 @@ function Presets({ label, presets, value, format, block, onChange }) {
           variant="secondary"
           label={format(preset)}
           aria-pressed={preset === value}
-          isDisabled={!!block}
+          isDisabled={disabled || !!block}
           title={errorMessage(block, t) || undefined}
           onClick={() => onChange(preset, true)}
         />
@@ -34,18 +34,19 @@ function Presets({ label, presets, value, format, block, onChange }) {
   );
 }
 
-function LiveRange({ label, value, min = 0, max = 100, step = 1, format = formatPercent, block, onChange, presets, endpoints }) {
+function LiveRange({ label, value, min = 0, max = 100, step = 1, format = formatPercent, block, disabled, onChange, presets, endpoints }) {
   const { t } = useLanguage();
   const id = useId();
   const gesture = useRef(null);
   const [draft, setDraft] = useState(null);
   const current = draft ?? Math.min(max, Math.max(min, value));
+  const pct = max > min ? Math.max(0, Math.min(100, ((current - min) / (max - min)) * 100)) : 0;
 
   function finishGesture(commit) {
     const pending = gesture.current;
     gesture.current = null;
     setDraft(null);
-    if (commit && !block && pending?.value != null) onChange(pending.value, true);
+    if (commit && !disabled && !block && pending?.value != null) onChange(pending.value, true);
   }
 
   return (
@@ -61,8 +62,9 @@ function LiveRange({ label, value, min = 0, max = 100, step = 1, format = format
         max={max}
         step={step}
         value={current}
+        style={{ "--progress": `${pct}%` }}
         aria-valuetext={format(current)}
-        disabled={!!block}
+        disabled={disabled || !!block}
         title={errorMessage(block, t) || undefined}
         onPointerDown={(event) => {
           if (!event.isPrimary || event.button !== 0) return;
@@ -94,12 +96,12 @@ function LiveRange({ label, value, min = 0, max = 100, step = 1, format = format
         }}
       />
       {endpoints && <div className="active-cue-endpoints"><span>{endpoints[0]}</span><span>{endpoints[1]}</span></div>}
-      {presets && <Presets {...{ label, presets, format, block, onChange }} value={current} />}
+      {presets && <Presets {...{ label, presets, format, block, disabled, onChange }} value={current} />}
     </div>
   );
 }
 
-function ActiveCueCard({ scene, state, isArtNet, send, stop, blocks, index }) {
+function ActiveCueCard({ scene, state, isArtNet, send, playback, blocks, index, stopped }) {
   const { t } = useLanguage();
   const { id, effect } = scene;
   const name = scene.label || t("scenes.unnamed", { index });
@@ -113,34 +115,43 @@ function ActiveCueCard({ scene, state, isArtNet, send, stop, blocks, index }) {
   const smoothnessField = effect?.type === "step_chaser" ? "step_fade" : "smoothness";
   const tune = (field) => (value, persist) => send({ a: "effect_tune", id, [field]: value, persist });
 
+  const playbackAction = stopped ? "scene_go" : "scene_off";
+  const playbackBlock = stopped ? blocks.go : blocks.off;
+  const showPlaybackBtn = !(stopped && scene.kind === "flash");
+
   return (
-    <Card variant="default" padding={3} className="active-cue-card">
+    <Card variant="default" padding={3}
+      className={stopped ? "active-cue-card is-stopped" : "active-cue-card"}
+      data-cue-stopped={stopped ? "true" : undefined}
+    >
       <div className="active-cue-card-heading">
         <h2>{name}</h2>
-        <Badge variant={flashing ? "warning" : "neutral"} label={t(kind)} />
+        <Badge variant={flashing ? "warning" : "neutral"} label={t(stopped ? "activeCues.stopped" : kind)} />
         <CueFadeBadge scene={scene} />
-        <Button className="active-cue-off" variant="secondary" label={t("activeCues.off")}
-          aria-label={t("scenes.stopName", { name })} isDisabled={!!blocks.off}
-          title={errorMessage(blocks.off, t) || undefined} onClick={() => stop(scene)} />
+        {showPlaybackBtn && (
+          <Button className="active-cue-off" variant="secondary" label={t(stopped ? "activeCues.go" : "activeCues.off")}
+            aria-label={stopped ? undefined : t("scenes.stopName", { name })} isDisabled={!!playbackBlock}
+            title={errorMessage(playbackBlock, t) || undefined} onClick={() => playback(playbackAction, scene)} />
+        )}
       </div>
       {showFader && (
         <LiveRange label={t("activeCues.level")} value={state.faders?.[id] ?? 100}
-          block={blocks.fader} onChange={(v) => send({ a: "scene_fader", id, v })} />
+          disabled={stopped} block={blocks.fader} onChange={(v) => send({ a: "scene_fader", id, v })} />
       )}
       {isArtNet && hasMultiplier && (
         <LiveRange label={t("artnet.speedMult")} value={effect.speed_mult ?? 1}
           min={0.125} max={4} step={0.125} format={formatMultiplier} presets={SPEED_PRESETS}
-          block={blocks.tune} onChange={tune("speed_mult")} />
+          disabled={stopped} block={blocks.tune} onChange={tune("speed_mult")} />
       )}
       {isArtNet && effect?.type === "strobe" && !effect.bpm_sync && (
         <LiveRange label={t("artnet.strobeRate")} value={effect.rate_hz ?? 10} min={1} max={20}
-          format={(value) => t("activeCues.hertz", { value })} block={blocks.tune} onChange={tune("rate_hz")} />
+          format={(value) => t("activeCues.hertz", { value })} disabled={stopped} block={blocks.tune} onChange={tune("rate_hz")} />
       )}
       {isArtNet && MULTIPLIER_TYPES.includes(effect?.type) && (
         <LiveRange label={t("activeCues.smoothness")}
           value={smoothnessField === "step_fade" ? effect.step_fade ?? 0 : effectSmoothness(effect)}
           presets={SMOOTHNESS_PRESETS} endpoints={[t("activeCues.sharp"), t("activeCues.smooth")]}
-          block={blocks.tune} onChange={tune(smoothnessField)} />
+          disabled={stopped} block={blocks.tune} onChange={tune(smoothnessField)} />
       )}
     </Card>
   );
@@ -149,16 +160,24 @@ function ActiveCueCard({ scene, state, isArtNet, send, stop, blocks, index }) {
 export default function ActiveCuesView({ state, bridge, onNavigate, isArtNet }) {
   const { t } = useLanguage();
   const activeScenes = activeCues(state);
+  const activeIds = new Set(activeScenes.map(({ id }) => id));
+  const scenesById = new Map((state.config?.scenes || []).map((scene) => [scene.id, scene]));
+  const [retainedIds, setRetainedIds] = useState([]);
+  const retained = new Set(retainedIds);
+  const newIds = [...activeIds].filter((id) => !retained.has(id));
+  const visibleIds = retainedIds.filter((id) => scenesById.has(id)).concat(newIds);
+  if (newIds.length || visibleIds.length !== retainedIds.length) setRetainedIds(visibleIds);
+  const hasStopped = visibleIds.some((id) => !activeIds.has(id));
   const blocks = {
+    go: bridge.blockReason("scene_go"),
     off: bridge.blockReason("scene_off"),
     fader: bridge.blockReason("scene_fader"),
     tune: isArtNet && bridge.blockReason("effect_tune"),
-    phase: isArtNet && bridge.blockReason("effect_phase_reset"),
     speed: isArtNet && bridge.blockReason("speed_master_set"),
   };
   const send = (payload) => bridge.action(payload).catch((error) => bridge.report(error));
-  const stop = (scene) => send({
-    a: "scene_off",
+  const playback = (a, scene) => send({
+    a,
     id: scene.id,
     scene_identity: scene.identity,
     config_revision: state.config?.revision,
@@ -173,24 +192,23 @@ export default function ActiveCuesView({ state, bridge, onNavigate, isArtNet }) 
         </div>
         <div className="active-cues-actions">
           {isArtNet && (
-            <>
-              <Button variant="secondary" label={t("artnet.downbeat")} aria-label={t("artnet.syncPhase")}
-                title={errorMessage(blocks.phase, t) || t("artnet.syncPhase")} isDisabled={!!blocks.phase}
-                onClick={() => send({ a: "effect_phase_reset" })} />
-              <div className="active-cues-speed">
-                <span>{t("artnet.speedMaster")}</span>
-                <Presets label={t("artnet.speedMaster")} presets={SPEED_PRESETS}
-                  value={state.speedMasterFactor ?? 1} format={formatMultiplier} block={blocks.speed}
-                  onChange={(v) => send({ a: "speed_master_set", v })} />
-              </div>
-            </>
+            <div className="active-cues-speed">
+              <span>{t("artnet.speedMaster")}</span>
+              <Presets label={t("artnet.speedMaster")} presets={SPEED_PRESETS}
+                value={state.speedMasterFactor ?? 1} format={formatMultiplier} block={blocks.speed}
+                onChange={(v) => send({ a: "speed_master_set", v })} />
+            </div>
+          )}
+          {hasStopped && (
+            <Button variant="secondary" label={t("activeCues.clearStopped")}
+              onClick={() => setRetainedIds(visibleIds.filter((id) => activeIds.has(id)))} />
           )}
           <Button variant="secondary" label={t("activeCues.offAll")}
             title={errorMessage(blocks.off, t) || undefined} isDisabled={!activeScenes.length || !!blocks.off}
-            onClick={() => activeScenes.forEach(stop)} />
+            onClick={() => activeScenes.forEach((scene) => playback("scene_off", scene))} />
         </div>
       </header>
-      {activeScenes.length === 0 ? (
+      {visibleIds.length === 0 ? (
         <Card variant="default" padding={3}>
           <EmptyState title={t("activeCues.empty")} actions={
             <>
@@ -201,8 +219,9 @@ export default function ActiveCuesView({ state, bridge, onNavigate, isArtNet }) 
         </Card>
       ) : (
         <div className="active-cue-list">
-          {activeScenes.map((scene, index) => (
-            <ActiveCueCard key={scene.id} {...{ scene, state, isArtNet, send, stop, blocks }} index={index + 1} />
+          {visibleIds.map((id, index) => (
+            <ActiveCueCard key={id} scene={scenesById.get(id)} stopped={!activeIds.has(id)}
+              {...{ state, isArtNet, send, playback, blocks }} index={index + 1} />
           ))}
         </div>
       )}

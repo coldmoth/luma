@@ -1,3 +1,4 @@
+import ActiveCuesView from "./ActiveCuesView.jsx";
 import ScenesDesk from "./ScenesDesk.jsx";
 import CueFadeControl, { CueFadeBadge } from "./CueFadeControl.jsx";
 import { useLanguage } from "./Language.jsx";
@@ -13,7 +14,7 @@ import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/Segme
 import { Action, Range, Empty, Modal, useStored } from "./ui.jsx";
 import { Icon } from "./Icons.jsx";
 import { bridge, isArtNetDriver, supportsLocalFlash, sceneLaunchAction, groupPlaybackScenes } from "./client.mjs";
-import { isLocalScene, sceneRunning, sceneRunningSource } from "./model.mjs";
+import { activeCues, isLocalScene, sceneRunning, sceneRunningSource } from "./model.mjs";
 import { ChaserBuilderModal, useFlashHold } from "./ChaserBuilderModal.jsx";
 import { effectTypeLabel } from "./ArtNetEffectStudio.jsx";
 export { ChaserBuilderModal };
@@ -284,6 +285,12 @@ export function SceneCardSettings({ scene, disabled, isArtNet }) {
                 <SegmentedControlItem value="flash" label={t("scenes.flashModeFlash")} />
               </SegmentedControl>
             </div>
+            {isLocalScene(scene) && !scene.effect && (
+              <div className="scene-settings-row">
+                <SnapshotButton scene={scene} disabled={disabled} />
+                <small>{t("scenes.snapshotHint")}</small>
+              </div>
+            )}
           </div>
         ) : null
       }
@@ -316,7 +323,7 @@ export function SceneKindSwitcher({ scene }) {
   </span>;
 }
 
-export function SnapshotButton({ scene, disabled = false }) {
+function SnapshotButton({ scene, disabled = false }) {
   const { t } = useLanguage();
   const [saved, setSaved] = useState(false);
   const timer = useRef(null);
@@ -597,7 +604,6 @@ export function SceneCards({ state, slots, full = false, filter = "all", deleteM
               <CueFadeBadge scene={scene} />
               <SceneKindSwitcher scene={scene} />
               <div className="scene-detail-actions">
-                {local && !scene.effect && <SnapshotButton scene={scene} />}
                 {scene.effect && onEditEffect && (
                   <Button size="sm" variant="secondary" label={t("artnet.editEffect")} onClick={() => onEditEffect(scene)} />
                 )}
@@ -1312,10 +1318,12 @@ export function RecordSceneModal({ state, onClose }) {
   );
 }
 
-export default function Scenes({ state, slots, onRecord, onCreateChaser, onEditEffect, onClassicEditor, onShortcuts }) {
+export default function Scenes({ state, slots, onRecord, onCreateChaser, onEditEffect, onClassicEditor, onShortcuts, onNavigate }) {
   const { t } = useLanguage();
   const [filter, setFilter] = useState("all");
   const [viewMode, setViewMode] = useStored("scenesViewMode", "cards");
+  const activeCueCount = activeCues(state).length;
+  const activeLabel = t("nav.active");
   const [deleteMode, setDeleteMode] = useState(false);
   const [selectedDeleteIds, setSelectedDeleteIds] = useState(() => new Set());
   const [batchDeleting, setBatchDeleting] = useState(false);
@@ -1467,21 +1475,29 @@ export default function Scenes({ state, slots, onRecord, onCreateChaser, onEditE
       )}
       {viewMode === "cards" && !deleteMode && <LiveSceneBar state={state} slots={slots} persistent />}
       <div className="scenes-toolbar-row">
-        <SegmentedControl
-          value={filter}
-          onChange={setFilter}
-          label={t("scenes.library")}
-          size="sm"
-        >
-          <SegmentedControlItem value="all" label={t("scenes.filterAll")} />
-          <SegmentedControlItem value="scene" label={t("scenes.filterScenes")} />
-          <SegmentedControlItem value="layer" label={t("scenes.filterLayers")} />
-          <SegmentedControlItem value="chaser" label={t("scenes.filterChasers")} />
-          <SegmentedControlItem value="flash" label={t("scenes.filterFlash")} />
+        {viewMode !== "active" && (
+          <SegmentedControl value={filter} onChange={setFilter} label={t("scenes.library")} size="sm">
+            <SegmentedControlItem value="all" label={t("scenes.filterAll")} />
+            <SegmentedControlItem value="scene" label={t("scenes.filterScenes")} />
+            <SegmentedControlItem value="layer" label={t("scenes.filterLayers")} />
+            <SegmentedControlItem value="chaser" label={t("scenes.filterChasers")} />
+            <SegmentedControlItem value="flash" label={t("scenes.filterFlash")} />
+          </SegmentedControl>
+        )}
+        <SegmentedControl value={viewMode} onChange={setViewMode} label={t("scenes.viewLabel")} size="sm">
+          <SegmentedControlItem value="cards" label={t("scenes.viewCards")} />
+          <SegmentedControlItem value="desk" label={t("scenes.viewDesk")} />
+          <SegmentedControlItem value="active" label={activeCueCount > 0 ? `${activeLabel} (${activeCueCount})` : activeLabel} />
         </SegmentedControl>
-        <SegmentedControl value={viewMode} onChange={setViewMode} label={t("scenes.viewLabel")} size="sm"><SegmentedControlItem value="cards" label={t("scenes.viewCards")} /><SegmentedControlItem value="desk" label={t("scenes.viewDesk")} /></SegmentedControl>
       </div>
-      {viewMode === "desk" ? <ScenesDesk state={state} filter={filter} onEditEffect={onEditEffect} /> : <>
+      {viewMode === "active" ? (
+        <ActiveCuesView state={state} bridge={bridge} isArtNet={isArtNetDriver(state.status)}
+          onNavigate={(target) => {
+            if (target === "scenes") setViewMode("cards");
+            else onNavigate?.(target);
+          }}
+        />
+      ) : viewMode === "desk" ? <ScenesDesk state={state} filter={filter} onEditEffect={onEditEffect} /> : <>
       <div className="scene-fade">
         <Range
           label={t("scenes.fade")}

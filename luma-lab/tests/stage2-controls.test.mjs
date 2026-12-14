@@ -46,7 +46,7 @@ test("Stage 2 controls send independent RGBW, fixture override and cue fade acti
                   show,
                   actions: {
                     light: { color: null, white: null, fixture_mute: null, fixture_release: null },
-                    plan: { scene_create: null, scene_set_fade: null },
+                    plan: { scene_create: null, scene_set_fade: null, scene_local_update: null },
                   },
                 }},
                 config: { revision: "r1", fixtures, scenes: [cue] },
@@ -82,7 +82,7 @@ test("Stage 2 controls send independent RGBW, fixture override and cue fade acti
                   map: e(Stage, { ...props, top: true }),
                   record: e(RecordSceneModal, { ...props, onClose: () => window.render("menu") }),
                   menu: e(SceneCardSettings, { scene: cue, isArtNet: true }),
-                  cards: e(SceneCards, props),
+                  cards: e(SceneCards, { ...props, full: true }),
                   desk: e(ScenesDesk, { ...props, filter: "all" }),
                   active: e(ActiveCuesView, { ...props, isArtNet: true, bridge }),
                 };
@@ -114,6 +114,9 @@ test("Stage 2 controls send independent RGBW, fixture override and cue fade acti
     assert.equal(await slider("g").inputValue(), "20");
     assert.equal(await slider("b").inputValue(), "30");
     assert.equal(await slider("w").inputValue(), "42");
+    for (const [channel, pct] of [["r", "10%"], ["g", "20%"], ["b", "30%"], ["w", "42%"]]) {
+      assert.equal(await slider(channel).evaluate((input) => input.style.getPropertyValue("--progress")), pct);
+    }
     await slider("r").press("ArrowRight");
     const blueEntry = page.getByRole("spinbutton", { name: "B (%)" });
     await blueEntry.fill("75");
@@ -185,6 +188,17 @@ test("Stage 2 controls send independent RGBW, fixture override and cue fade acti
       const badge = page.locator(`${selector} [data-cue-fade-badge]`);
       await badge.waitFor();
       assert.equal(await badge.textContent(), "↗ 0s · ↘ 3s");
+      if (mode === "active") continue;
+      const snapshot = page.getByRole("button", { name: "Update snapshot" });
+      assert.equal(await snapshot.count(), 0);
+      await page.getByRole("button", { name: "Card mode" }).click();
+      const menu = page.locator(".scene-settings-menu");
+      await menu.getByText("Overwrites this scene with the current live output (including active layers).", { exact: true }).waitFor();
+      await menu.getByRole("button", { name: "Update snapshot" }).click();
+      await menu.getByRole("button", { name: "Snapshot updated" }).waitFor();
+      assert.deepEqual(await actions(), [{ a: "scene_local_update", id: "cue" }]);
+      await page.keyboard.press("Escape");
+      await menu.waitFor({ state: "detached" });
     }
   } finally {
     await browser?.close();

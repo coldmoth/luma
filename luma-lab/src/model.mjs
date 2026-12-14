@@ -1150,12 +1150,12 @@ export function orbitModifierLabel(mac = isMacPlatform()) {
   return mac ? "⌘" : "Ctrl";
 }
 
-const NAV_PAGES = ["hall", "fixtures", "scenes", "active", "layout", "settings"];
+const NAV_PAGES = ["hall", "fixtures", "scenes", "layout", "settings"];
 const NAV_TABS = ["interface", "system", "diagnostics", "preparation"];
 export function parseNavState(hash, storedPage, storedTab) {
-  const match = /^#([a-z]+)(?:\/([a-z]+))?$/.exec(hash || "");
+  const match = /^#([a-z]+)(?:\/([a-z]+))?$/.exec(hash === "#active" ? "#scenes" : hash || "");
   const valid = match && NAV_PAGES.includes(match[1]) && (!match[2] || (match[1] === "settings" && NAV_TABS.includes(match[2])));
-  return { page: valid ? match[1] : (NAV_PAGES.includes(storedPage) ? storedPage : "hall"), settingsTab: valid && match[2] ? match[2] : (NAV_TABS.includes(storedTab) ? storedTab : "interface") };
+  return { page: valid ? match[1] : (storedPage === "active" ? "scenes" : NAV_PAGES.includes(storedPage) ? storedPage : "hall"), settingsTab: valid && match[2] ? match[2] : (NAV_TABS.includes(storedTab) ? storedTab : "interface") };
 }
 export function formatNavHash(page, settingsTab) {
   const nav = parseNavState("", page, settingsTab);

@@ -1802,22 +1802,15 @@ export default function Settings({
                 </div>
               </div>
               <div className="tool-settings">
-                {["dim", "color", "pos", "zoom", "focus", "strobe"].map(key => (
+                {["color", "pos", "zoom", "focus", "strobe"].map(key => (
                   <div className="settings-row" key={key}>
                     <b>{t(`tool.${key}`)}</b>
-                    {key === "dim" ? (
-                      <>
-                        <Badge variant="neutral" label={t("settings.alwaysOn")} />
-                        <Switch value={true} isDisabled label={t("tool.dim")} isLabelHidden />
-                      </>
-                    ) : (
-                      <Switch
-                        value={tools[key] !== false}
-                        label={t(`tool.${key}`)}
-                        isLabelHidden
-                        onChange={(v) => setTools({ ...tools, [key]: v })}
-                      />
-                    )}
+                    <Switch
+                      value={tools[key] !== false}
+                      label={t(`tool.${key}`)}
+                      isLabelHidden
+                      onChange={(v) => setTools({ ...tools, [key]: v })}
+                    />
                   </div>
                 ))}
               </div>
@@ -1842,15 +1835,6 @@ export default function Settings({
                 <p>LUMA · ma2-panel v{bridgeVersion || __LUMA_HALL_VERSION__ || "3.4.0"}</p>
               </div>
               <div className="settings-status-right">
-                <a
-                  className="settings-classic-link"
-                  href={`${LEGACY_BASE}/index.html`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  {t("shell.classic")}
-                  <Icon name="arrow" size={13} />
-                </a>
                 {mode === "mock" && <span className="settings-mode-badge">MOCK</span>}
               </div>
             </div>

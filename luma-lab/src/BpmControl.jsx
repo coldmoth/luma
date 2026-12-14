@@ -18,6 +18,8 @@ export default function BpmControl({
   speedFactor = null,
   onSetSpeedFactor = null,
   onSyncPhase = null,
+  syncPhaseDisabled = null,
+  syncPhaseBlockReason = null,
   disabled = false,
   blockReason = null,
   tapFlash = false,
@@ -48,6 +50,8 @@ export default function BpmControl({
   const effectiveBpm = typeof bpm === "number" && Number.isFinite(bpm) ? bpm : null;
   const periodMs = beatPeriodMs(effectiveBpm ?? 120);
   const blockTitle = errorMessage(blockReason, t);
+  const phaseDisabled = syncPhaseDisabled ?? disabled;
+  const phaseBlockTitle = errorMessage(syncPhaseBlockReason ?? blockReason, t);
 
   function commitBpm(value) {
     if (disabled) return;
@@ -78,21 +82,6 @@ export default function BpmControl({
         />
         <span>{t("bpm.tap")}</span>
       </button>
-
-      {onSyncPhase && (
-        <Button
-          className={`bpm-downbeat-btn ${downbeatFlash ? "flash" : ""}`.trim()}
-          data-bpm-downbeat=""
-          size="sm"
-          variant="secondary"
-          label={t("artnet.downbeat")}
-          aria-label={t("artnet.syncPhase")}
-          title={blockTitle || t("artnet.syncPhase")}
-          isDisabled={disabled}
-          disabled={disabled}
-          onClick={syncDownbeat}
-        />
-      )}
 
       <Popover
         isOpen={open}
@@ -206,6 +195,20 @@ export default function BpmControl({
                       ))}
                     </div>
                   </div>
+                )}
+                {onSyncPhase && (
+                  <Button
+                    className={`bpm-downbeat-btn ${downbeatFlash ? "flash" : ""}`.trim()}
+                    data-bpm-downbeat=""
+                    size="sm"
+                    variant="secondary"
+                    label={t("artnet.downbeat")}
+                    aria-label={t("artnet.syncPhase")}
+                    title={phaseBlockTitle || t("artnet.syncPhase")}
+                    isDisabled={phaseDisabled}
+                    disabled={phaseDisabled}
+                    onClick={syncDownbeat}
+                  />
                 )}
                 <p className="bpm-menu-hint">{t("bpm.hint")}</p>
               </div>

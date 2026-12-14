@@ -451,6 +451,20 @@ export function sceneRunning(state, id) {
   return state.panel_running?.[id] === true ? true : null;
 }
 
+export function activeCues(state) {
+  return (state.config?.scenes || []).filter(({ id }) =>
+    sceneRunning(state, id) === true ||
+    (state.faders?.[id] ?? 0) > 0 ||
+    (state.flashing || []).includes(id),
+  );
+}
+
+export function effectSmoothness(effect) {
+  const pulse = effect.type === "beat_pulse" ||
+    (effect.type === "dimmer_wave" && (effect.waveform ?? effect.shape) === "pulse");
+  return effect.smoothness ?? (pulse ? 0 : 100);
+}
+
 export function sceneRunningSource(state, id) {
   if (sceneActive(state, id) !== null) {
     return state.running_meta?.[id]?.source === "artnet" || state.status?.driver === "artnet"
@@ -1136,7 +1150,7 @@ export function orbitModifierLabel(mac = isMacPlatform()) {
   return mac ? "⌘" : "Ctrl";
 }
 
-const NAV_PAGES = ["hall", "fixtures", "scenes", "layout", "settings"];
+const NAV_PAGES = ["hall", "fixtures", "scenes", "active", "layout", "settings"];
 const NAV_TABS = ["interface", "system", "diagnostics", "preparation"];
 export function parseNavState(hash, storedPage, storedTab) {
   const match = /^#([a-z]+)(?:\/([a-z]+))?$/.exec(hash || "");

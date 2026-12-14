@@ -240,6 +240,7 @@ class DMXEngine:
         self.master, self.bpm = 100.0, 120.0
         self.speed_master = 1.0
         self.beat_phase = 0.0
+        self._effect_phase_bias: dict[str, float] = {}
         self.elapsed_s = 0.0
         self._last_tick_now = None
         self._tap_times = []
@@ -250,6 +251,7 @@ class DMXEngine:
         self._order = 0
         self._manual_order, self._scene_order, self._flash_order = {}, {}, {}
         self._ramps = {}
+        self._live_effects = {}
         self.scenes = {}
         for scene in self.plan["scenes"]:
             self._register(scene)
@@ -289,8 +291,9 @@ class DMXEngine:
         self._scene_order.clear()
         self._flash_order.clear()
         self._ramps.clear()
+        self._live_effects.clear()
         self.scenes.clear()
-        self.beat_phase = 0.0
+        self.reset_effect_phase()
         for scene in self.plan["scenes"]:
             self._register(scene)
         if persist:
@@ -363,6 +366,12 @@ class DMXEngine:
 
     def reset_effect_phase(self):
         self.beat_phase = 0.0
+        self._effect_phase_bias.clear()
+
+    def _compensate_effect_phase(self, sid: str, old_mult: float, new_mult: float):
+        if old_mult > 0 and new_mult > 0 and old_mult != new_mult:
+            old_cycles = (self.beat_phase + self._effect_phase_bias.get(sid, 0.0)) * old_mult
+            self._effect_phase_bias[sid] = old_cycles / new_mult - self.beat_phase
 
     def tap_tempo(self, now=None) -> float:
         now = time.monotonic() if now is None else now
@@ -388,7 +397,8 @@ class DMXEngine:
             self.plan["scenes"].insert(index, scene)
             raise
         for mapping in (self.scenes, self.scene_targets, self.scene_faders, self.scene_running,
-                        self._scene_order, self._flash_order, self.flashing):
+                        self._scene_order, self._flash_order, self.flashing, self._effect_phase_bias,
+                        self._live_effects):
             mapping.pop(sid, None)
         self._ramps.pop((sid, "scene"), None)
 
@@ -443,6 +453,8 @@ class DMXEngine:
         self._level(sid, 100, self.plan["scene_fade"] if fade is None else fade, now, True)
 
     def scene_off(self, sid, fade=None, now=None):
+        self.flashing.pop(sid, None)
+        self._flash_order.pop(sid, None)
         if fade is None:
             effect = self.scenes[sid].get("effect")
             if effect and effect.get("type") == "blinder":
@@ -527,10 +539,10 @@ class DMXEngine:
             if level > 0:
                 order = self._flash_order.get(sid, self._scene_order.get(sid, 0))
                 if scene.get("effect") is not None:
-                    effect = scene["effect"]
+                    effect = self._live_effects.get(sid, scene["effect"])
                     layer_map = evaluate_effect(
                         effect,
-                        beat_phase=self.beat_phase,
+                        beat_phase=self.beat_phase + self._effect_phase_bias.get(sid, 0.0),
                         elapsed_s=self.elapsed_s,
                         patch=self.patch,
                         scenes=self.scenes,
@@ -742,37 +754,104 @@ class DMXEngine:
         self._register(scene)
         return scene
 
+    def scene_view(self, sid: str) -> dict:
+        scene = self.scenes[sid]
+        live = self._live_effects.get(sid)
+        if live is None:
+            return scene
+        view = {**scene, "effect": live}
+        chaser_meta = self._chaser_meta(live)
+        if chaser_meta is not None:
+            view["chaser"] = chaser_meta
+        else:
+            view.pop("chaser", None)
+        return view
+
+    def scenes_for_client(self) -> list[dict]:
+        return [self.scene_view(scene["id"]) for scene in self.plan["scenes"]]
+
     def update_effect_scene(self, sid: str, *, label: str | None = None,
                             effect: dict | None = None, kind: str | None = None,
-                            fade_s: float | None = None) -> dict:
+                            fade_s: float | None = None, persist: bool = True) -> dict:
         if sid not in self.scenes:
             raise ValueError("Unknown scene")
         scene = self.scenes[sid]
-        if scene.get("effect") is None and effect is None:
+        old_effect = self._live_effects.get(sid, scene.get("effect"))
+        if old_effect is None and effect is None:
             raise ValueError("Scene is not an effect")
-        snapshot_before = json.loads(json.dumps(scene))
+        norm = validate_effect(effect, self.patch, self.scenes) if effect is not None else None
+        changes = {}
         if label is not None:
             if not isinstance(label, str) or not label.strip():
                 raise ValueError("Missing label")
-            scene["label"] = label.strip()
+            changes["label"] = label.strip()
         if kind is not None:
             if kind not in SCENE_KINDS:
                 raise ValueError("Invalid scene kind")
-            scene["kind"] = kind
+            changes["kind"] = kind
         if fade_s is not None:
-            scene["fade_s"] = number(fade_s, 0, 3600)
-        if effect is not None:
-            norm = validate_effect(effect, self.patch, self.scenes)
+            changes["fade_s"] = number(fade_s, 0, 3600)
+
+        if not persist and not changes and norm is not None:
+            new_mult = norm.get("speed_mult", 0.0)
+            if new_mult > 0:
+                self._compensate_effect_phase(sid, (old_effect or {}).get("speed_mult", 0.0), new_mult)
+            else:
+                self._effect_phase_bias.pop(sid, None)
+            self._live_effects[sid] = norm
+            return self.scene_view(sid)
+
+        snapshot_before = scene.copy()
+        bias_before = self._effect_phase_bias.get(sid)
+        live_before = self._live_effects.get(sid)
+        scene.update(changes)
+        if norm is not None:
+            new_mult = norm.get("speed_mult", 0.0)
+            if new_mult > 0:
+                self._compensate_effect_phase(sid, (old_effect or {}).get("speed_mult", 0.0), new_mult)
+            else:
+                self._effect_phase_bias.pop(sid, None)
             scene["effect"] = norm
+            self._live_effects.pop(sid, None)
             chaser_meta = self._chaser_meta(norm)
             if chaser_meta is not None:
                 scene["chaser"] = chaser_meta
             else:
                 scene.pop("chaser", None)
         try:
-            self.save()
+            if persist:
+                self.save()
         except Exception:
             scene.clear()
             scene.update(snapshot_before)
+            if bias_before is None:
+                self._effect_phase_bias.pop(sid, None)
+            else:
+                self._effect_phase_bias[sid] = bias_before
+            if live_before is None:
+                self._live_effects.pop(sid, None)
+            else:
+                self._live_effects[sid] = live_before
             raise
         return scene
+
+    def tune_effect(self, sid: str, *, speed_mult=None, rate_hz=None, smoothness=None,
+                    step_fade=None, persist: bool = True) -> dict:
+        scene = self.scenes.get(sid)
+        if scene is None or scene.get("effect") is None:
+            raise ValueError("Unknown effect scene")
+        effect = self._live_effects.get(sid, scene["effect"]).copy()
+        etype = effect["type"]
+        if speed_mult is not None and "speed_mult" in effect:
+            effect["speed_mult"] = speed_mult
+        if rate_hz is not None and etype == "strobe":
+            effect["rate_hz"] = rate_hz
+        if etype == "step_chaser":
+            fade = step_fade if step_fade is not None else smoothness
+            if fade is not None:
+                effect["step_fade"] = fade
+        elif "smoothness" in effect:
+            fade = smoothness if smoothness is not None else step_fade
+            if fade is not None:
+                effect["smoothness"] = fade
+        return self.update_effect_scene(sid, effect=effect, persist=persist)

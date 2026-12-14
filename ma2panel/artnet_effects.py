@@ -143,6 +143,7 @@ def validate_effect(effect: dict, patch: dict[int, tuple], scenes: dict[str, dic
             "fixture_ids": fids,
             "spread": _num(effect.get("spread"), 0.0, 4.0, 1.0),
             "saturation": _num(effect.get("saturation"), 0.0, 100.0, 100.0),
+            "smoothness": _num(effect.get("smoothness"), 0.0, 100.0, 100.0),
             "dim": None if effect.get("dim") is None else _num(effect.get("dim"), 0.0, 100.0),
             "direction": direction if direction != "random" else "forward",
             "speed_mult": _num(effect.get("speed_mult"), 0.0625, 16.0, 0.25),
@@ -157,6 +158,7 @@ def validate_effect(effect: dict, patch: dict[int, tuple], scenes: dict[str, dic
             "type": "color_wave",
             "fixture_ids": fids,
             "colors": colors,
+            "smoothness": _num(effect.get("smoothness"), 0.0, 100.0, 100.0),
             "spread": _num(effect.get("spread"), 0.0, 4.0, 1.0),
             "dim": None if effect.get("dim") is None else _num(effect.get("dim"), 0.0, 100.0),
             "direction": direction if direction != "random" else "forward",
@@ -176,6 +178,7 @@ def validate_effect(effect: dict, patch: dict[int, tuple], scenes: dict[str, dic
             "type": "dimmer_wave",
             "fixture_ids": fids,
             "shape": shape,
+            "smoothness": _num(effect.get("smoothness"), 0.0, 100.0, 0.0 if shape == "pulse" else 100.0),
             "min_dim": min_dim,
             "max_dim": max_dim,
             "spread": _num(effect.get("spread"), 0.0, 4.0, 1.0),
@@ -197,6 +200,7 @@ def validate_effect(effect: dict, patch: dict[int, tuple], scenes: dict[str, dic
             "min_dim": min_dim,
             "max_dim": max_dim,
             "decay": _num(effect.get("decay"), 0.5, 12.0, 3.5),
+            "smoothness": _num(effect.get("smoothness"), 0.0, 100.0, 0.0),
             "spread": _num(effect.get("spread"), 0.0, 2.0, 0.0),
             "rgb": rgb,
             "speed_mult": _num(effect.get("speed_mult"), 0.0625, 16.0, 1.0),
@@ -375,16 +379,61 @@ def _fixture_phase_offset(index: int, total: int, spread: float, direction: str,
     return (base_phase - pos) % 1.0
 
 
-def _sample_palette(colors: list[list[float]], phase: float) -> list[float]:
+def _smoothstep(t: float) -> float:
+    return t * t * (3.0 - 2.0 * t)
+
+
+def _segment_mix(frac: float, smoothness: float) -> float:
+    start = 1.0 - smoothness
+    if smoothness <= 0.001 or frac <= start:
+        return 0.0
+    return _smoothstep((frac - start) / smoothness)
+
+
+def _sample_palette(colors: list[list[float]], phase: float, smoothness: float = 100.0) -> list[float]:
     n = len(colors)
     scaled = (phase % 1.0) * n
     i0 = int(scaled) % n
     i1 = (i0 + 1) % n
-    t = scaled - math.floor(scaled)
-    # Smoothstep for organic cathedral color transitions
-    t = t * t * (3.0 - 2.0 * t)
+    frac = scaled - math.floor(scaled)
+    mix = _segment_mix(frac, _clamp(smoothness / 100.0, 0.0, 1.0))
     c0, c1 = colors[i0], colors[i1]
-    return [c0[k] + (c1[k] - c0[k]) * t for k in range(3)]
+    if mix == 0.0:
+        return c0
+    return [c0[k] + (c1[k] - c0[k]) * mix for k in range(3)]
+
+
+def _dimmer_wave_level(phase: float, shape: str, width: float, smoothness: float) -> float:
+    if shape == "pulse":
+        edge = 0.5 * smoothness * min(width, 1.0 - width)
+        if smoothness <= 0.001 or edge == 0.0:
+            return 1.0 if phase < width else 0.0
+        if phase < edge or phase > 1.0 - edge:
+            wrapped = phase if phase < edge else phase - 1.0
+            return _smoothstep((wrapped + edge) / (2.0 * edge))
+        if abs(phase - width) < edge:
+            return _smoothstep((width + edge - phase) / (2.0 * edge))
+        return 1.0 if phase < width else 0.0
+
+    if shape == "triangle":
+        raw = 1.0 - abs(2.0 * phase - 1.0)
+    else:
+        raw = 0.5 * (1.0 - math.cos(2.0 * math.pi * phase))
+    if smoothness >= 0.999:
+        return raw
+    if smoothness <= 0.001:
+        return 1.0 if raw >= 0.5 else 0.0
+    return _clamp((raw - 0.5) / smoothness + 0.5, 0.0, 1.0)
+
+
+def _beat_envelope(frac: float, decay: float, smoothness: float) -> float:
+    if smoothness <= 0.001:
+        return math.exp(-decay * frac)
+    attack = 0.35 * smoothness
+    tail = math.exp(-decay)
+    if frac < attack:
+        return tail + (1.0 - tail) * _smoothstep(frac / attack)
+    return math.exp(-decay * (frac - attack) / max(1.0 - attack, 1e-6))
 
 
 def evaluate_effect(effect: dict, *,
@@ -440,10 +489,15 @@ def evaluate_effect(effect: dict, *,
         base = beat_phase * effect.get("speed_mult", 0.25)
         spread = effect.get("spread", 1.0)
         sat = effect.get("saturation", 100.0) / 100.0
+        smoothness = effect.get("smoothness", 100.0)
         dim = effect.get("dim")
         direction = effect.get("direction", "forward")
         for idx, fid in enumerate(fids):
             hue = _fixture_phase_offset(idx, total, spread, direction, base)
+            if smoothness < 99.9:
+                scaled = hue * 6.0
+                sector = math.floor(scaled)
+                hue = ((sector + _segment_mix(scaled - sector, smoothness / 100.0)) / 6.0) % 1.0
             r, g, b = colorsys.hsv_to_rgb(hue, sat, 1.0)
             rgb = [r * 100.0, g * 100.0, b * 100.0]
             _, _, roles, has_dim = patch[fid]
@@ -454,11 +508,12 @@ def evaluate_effect(effect: dict, *,
         base = beat_phase * effect.get("speed_mult", 0.25)
         spread = effect.get("spread", 1.0)
         colors = effect["colors"]
+        smoothness = effect.get("smoothness", 100.0)
         dim = effect.get("dim")
         direction = effect.get("direction", "forward")
         for idx, fid in enumerate(fids):
             phase = _fixture_phase_offset(idx, total, spread, direction, base)
-            rgb = _sample_palette(colors, phase)
+            rgb = _sample_palette(colors, phase, smoothness)
             _, _, roles, has_dim = patch[fid]
             out[str(fid)] = {"channels": _channel_frame_from_attrs(roles, has_dim, dim=dim, rgb=rgb)}
         return out
@@ -469,17 +524,13 @@ def evaluate_effect(effect: dict, *,
         min_dim = effect.get("min_dim", 0.0)
         max_dim = effect.get("max_dim", 100.0)
         shape = effect.get("shape", "sine")
+        smoothness = effect.get("smoothness", 0.0 if shape == "pulse" else 100.0) / 100.0
         width = effect.get("width", 0.5)
         rgb = effect.get("rgb")
         direction = effect.get("direction", "forward")
         for idx, fid in enumerate(fids):
             phase = _fixture_phase_offset(idx, total, spread, direction, base)
-            if shape == "triangle":
-                wave = 1.0 - abs(2.0 * phase - 1.0)
-            elif shape == "pulse":
-                wave = 1.0 if phase < width else 0.0
-            else:
-                wave = 0.5 * (1.0 - math.cos(2.0 * math.pi * phase))
+            wave = _dimmer_wave_level(phase, shape, width, smoothness)
             dim = min_dim + (max_dim - min_dim) * wave
             _, _, roles, has_dim = patch[fid]
             out[str(fid)] = {"channels": _channel_frame_from_attrs(roles, has_dim, dim=dim, rgb=rgb)}
@@ -490,12 +541,13 @@ def evaluate_effect(effect: dict, *,
         min_dim = effect.get("min_dim", 5.0)
         max_dim = effect.get("max_dim", 100.0)
         decay = effect.get("decay", 3.5)
+        smoothness = effect.get("smoothness", 0.0) / 100.0
         spread = effect.get("spread", 0.0)
         rgb = effect.get("rgb")
         for idx, fid in enumerate(fids):
             offset = (idx / max(1, total)) * spread
             frac = (base - offset) % 1.0
-            envelope = math.exp(-decay * frac)
+            envelope = _beat_envelope(frac, decay, smoothness)
             dim = min_dim + (max_dim - min_dim) * envelope
             _, _, roles, has_dim = patch[fid]
             out[str(fid)] = {"channels": _channel_frame_from_attrs(roles, has_dim, dim=dim, rgb=rgb)}

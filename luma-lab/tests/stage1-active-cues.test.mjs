@@ -1,0 +1,193 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { createElement as element } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { chromium } from "playwright";
+import { createServer } from "vite";
+import { en, ru } from "../src/messages.mjs";
+import { activeCues, effectSmoothness, formatNavHash, parseNavState } from "../src/model.mjs";
+
+const state = {
+  config: { revision: "r1", fixtures: [{ id: 1, label: "Fixture 1" }], scenes: [
+    { id: "wave", label: "Wave", identity: "i1", effect: { type: "dimmer_wave", shape: "pulse", fixture_ids: [1] } },
+    { id: "chase", label: "Chase", effect: { type: "step_chaser", step_fade: 20 } },
+    { id: "strobe", label: "Strobe", kind: "flash", effect: { type: "strobe", bpm_sync: false } },
+    { id: "idle", label: "Idle" },
+  ] },
+  panel_running: { wave: true },
+  faders: { chase: 70 },
+  flashing: ["strobe"],
+};
+
+test("active navigation and active cues use the running, fader and flash state", () => {
+  assert.deepEqual(parseNavState("#active", "hall", "system"), { page: "active", settingsTab: "system" });
+  assert.equal(parseNavState("#bad", "active").page, "active");
+  assert.equal(formatNavHash("active", "system"), "#active");
+  assert.deepEqual(activeCues(state).map(({ id }) => id), ["wave", "chase", "strobe"]);
+  assert.equal(effectSmoothness({ type: "dimmer_wave", waveform: "pulse" }), 0);
+  assert.equal(effectSmoothness({ type: "beat_pulse" }), 0);
+  assert.equal(effectSmoothness({ type: "rainbow" }), 100);
+  assert.equal(effectSmoothness({ type: "color_wave", smoothness: 0 }), 0);
+});
+
+test("stage 1 labels exist in EN and RU", () => {
+  const keys = [
+    "nav.active", "artnet.downbeat", "artnet.smoothnessPercent",
+    ...["title", "empty", "desk", "map", "off", "offAll", "effect", "flash", "level",
+      "smoothness", "sharp", "smooth", "hertz"].map((k) => `activeCues.${k}`),
+  ];
+  for (const locale of [en, ru]) {
+    for (const key of keys) assert.ok(locale[key]?.trim(), key);
+  }
+});
+
+test("downbeat is adjacent to TAP, and active cues render empty and populated states", async () => {
+  const vite = await createServer({
+    server: { middlewareMode: true, ws: false },
+    optimizeDeps: { noDiscovery: true },
+    appType: "custom",
+  });
+  try {
+    const { LanguageProvider } = await vite.ssrLoadModule("/src/Language.jsx");
+    const { default: BpmControl } = await vite.ssrLoadModule("/src/BpmControl.jsx");
+    const { default: ActiveCuesView } = await vite.ssrLoadModule("/src/ActiveCuesView.jsx");
+    const render = (component, props) => renderToStaticMarkup(
+      element(LanguageProvider, { initialLanguage: "en" }, element(component, props)),
+    );
+    assert.match(render(BpmControl, { onSyncPhase() {}, disabled: true }),
+      /data-bpm-tap[\s\S]*?<\/button><button[^>]*data-bpm-downbeat=""/);
+    assert.doesNotMatch(render(BpmControl), /data-bpm-downbeat/);
+    const bridge = { blockReason: () => null };
+    const empty = render(ActiveCuesView, { state: {}, bridge });
+    assert.match(empty, /No active cues[\s\S]*Cue desk[\s\S]*Stage map/);
+    assert.doesNotMatch(empty, /active-cue-card/);
+    const live = render(ActiveCuesView, { state, bridge, isArtNet: true });
+    assert.equal([...live.matchAll(/class="[^"]*\bactive-cue-card(?= |")/g)].length, 3);
+    assert.match(live, /Wave[\s\S]*Chase[\s\S]*Strobe/);
+    assert.match(live, /Transition smoothness/);
+    assert.doesNotMatch(live, /Idle/);
+    assert.doesNotMatch(render(ActiveCuesView, { state, bridge }), /Transition smoothness/);
+  } finally {
+    await vite.close();
+  }
+});
+
+test("BPM and active cue controls dispatch operator actions in Chromium", {
+  skip: existsSync(chromium.executablePath()) ? false : "Playwright Chromium is not installed",
+}, async () => {
+  const vite = await createServer({
+    server: { host: "127.0.0.1", port: 0, ws: false },
+    plugins: [{
+      name: "stage1-test-fixture",
+      configureServer(server) {
+        server.middlewares.use("/stage1-test", async (_request, response) => {
+          response.setHeader("Content-Type", "text/html");
+          response.end(await server.transformIndexHtml("/stage1-test", `
+            <div id="root"></div>
+            <script type="module">
+              import React from "react";
+              import { createRoot } from "react-dom/client";
+              import { Theme } from "@astryxdesign/core/theme";
+              import { lumaTheme } from "/src/theme/luma.js";
+              import "/src/artnet.css";
+              import { LanguageProvider } from "/src/Language.jsx";
+              import BpmControl from "/src/BpmControl.jsx";
+              import ActiveCuesView from "/src/ActiveCuesView.jsx";
+              import ArtNetEffectStudio from "/src/ArtNetEffectStudio.jsx";
+              import { bridge } from "/src/client.mjs";
+              const e = React.createElement;
+              const state = ${JSON.stringify(state)};
+              const messages = window.operatorActions = [];
+              bridge.blockReason = (action) => window.blockedAction === action ? { code: "connecting" } : null;
+              bridge.action = async (payload) => { messages.push(payload); };
+              const root = createRoot(document.querySelector("#root"));
+              window.render = (mode = "active") => root.render(e(Theme, { theme: lumaTheme, mode: "dark" },
+                e(LanguageProvider, { initialLanguage: "en" },
+                  e(BpmControl, { bpm: 120, onSyncPhase: () => messages.push({ a: "bpm_downbeat" }) }),
+                  mode === "studio"
+                    ? e(ArtNetEffectStudio, { state, editScene: state.config.scenes[0] })
+                    : e(ActiveCuesView, {
+                      state: mode === "empty" ? {} : state, isArtNet: true, bridge,
+                      onNavigate: (page) => messages.push({ page }),
+                    })),
+              ));
+              window.render("empty");
+            </script>`));
+        });
+      },
+    }],
+  });
+  let browser;
+  try {
+    await vite.listen(0);
+    browser = await chromium.launch();
+    const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
+    await page.goto(`http://127.0.0.1:${vite.httpServer.address().port}/stage1-test`);
+    const actions = () => page.evaluate(() => window.operatorActions.splice(0));
+    const downbeat = page.locator("[data-bpm-downbeat]");
+    await downbeat.click();
+    assert.match(await downbeat.getAttribute("class"), /\bflash\b/);
+    assert.deepEqual(await actions(), [{ a: "bpm_downbeat" }]);
+    assert.ok(await page.getByRole("button", { name: "Turn all off" }).isDisabled());
+    await page.getByRole("button", { name: "Cue desk" }).click();
+    await page.getByRole("button", { name: "Stage map" }).click();
+    assert.deepEqual(await actions(), [{ page: "scenes" }, { page: "hall" }]);
+
+    await page.evaluate(() => window.render());
+    const wave = page.locator(".active-cue-card").filter({ hasText: "Wave" });
+    const chase = page.locator(".active-cue-card").filter({ hasText: "Chase" });
+    const strobe = page.locator(".active-cue-card").filter({ hasText: "Strobe" });
+    const speed = wave.getByRole("slider", { name: "Speed multiplier" });
+    await wave.getByRole("button", { name: "2×" }).click();
+    await wave.getByRole("button", { name: "50%" }).click();
+    await chase.getByRole("button", { name: "100%" }).click();
+    await strobe.getByRole("slider", { name: "Strobe rate" }).press("ArrowRight");
+    await wave.getByRole("slider", { name: "Level" }).press("ArrowLeft");
+    assert.deepEqual(await actions(), [
+      { a: "effect_tune", id: "wave", speed_mult: 2, persist: true },
+      { a: "effect_tune", id: "wave", smoothness: 50, persist: true },
+      { a: "effect_tune", id: "chase", step_fade: 100, persist: true },
+      { a: "effect_tune", id: "strobe", rate_hz: 11, persist: true },
+      { a: "scene_fader", id: "wave", v: 99 },
+    ]);
+
+    const { x, y, width, height } = await speed.boundingBox();
+    await page.mouse.move(x + width * 0.25, y + height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x + width * 0.75, y + height / 2);
+    await page.mouse.up();
+    const sliderActions = await actions();
+    assert.ok(sliderActions.length >= 2);
+    assert.ok(sliderActions.slice(0, -1).every(({ a, id, persist }) =>
+      a === "effect_tune" && id === "wave" && persist === false));
+    assert.equal(sliderActions.at(-1).persist, true);
+    assert.ok(sliderActions.at(-1).speed_mult > 2);
+
+    await page.getByRole("button", { name: "Sync phase (Beat 1)" }).last().click();
+    await page.getByRole("group", { name: "Speed Master" }).getByRole("button", { name: "0.5×" }).click();
+    await wave.getByRole("button", { name: "Stop Wave" }).click();
+    await page.getByRole("button", { name: "Turn all off" }).click();
+    assert.deepEqual((await actions()).map(({ a, id, v }) => [a, id ?? v]), [
+      ["effect_phase_reset", undefined], ["speed_master_set", 0.5], ["scene_off", "wave"],
+      ["scene_off", "wave"], ["scene_off", "chase"], ["scene_off", "strobe"],
+    ]);
+
+    await page.evaluate(() => { window.blockedAction = "scene_off"; window.render(); });
+    await page.getByRole("button", { name: "Turn all off" }).and(page.locator('[aria-disabled="true"]')).waitFor();
+    assert.ok(await page.getByRole("button", { name: "Turn all off" }).isDisabled());
+    await page.evaluate(() => window.render("studio"));
+    const studio = page.locator("[data-artnet-effect-studio]");
+    const smoothness = studio.getByRole("slider", { name: "Transition smoothness (%)" });
+    assert.equal(await smoothness.inputValue(), "0");
+    await studio.getByRole("button", { name: "50%" }).click();
+    await studio.evaluate((form) => form.requestSubmit());
+    await page.waitForFunction(() => window.operatorActions.some(({ a }) => a === "effect_update"));
+    const [saved] = await actions();
+    assert.equal(saved.a, "effect_update");
+    assert.equal(saved.effect.smoothness, 50);
+  } finally {
+    await browser?.close();
+    await vite.close();
+  }
+});

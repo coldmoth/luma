@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
+import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { bridge, isArtNetDriver } from "./client.mjs";
@@ -19,17 +20,18 @@ import FocusCalibrator from "./FocusCalibrator.jsx";
 import Inspector, { TactileCapsule } from "./Inspector.jsx";
 import InspectorDock, { useInspectorSize } from "./InspectorDock.jsx";
 import Scenes, { HallScenesPanel, RecordSceneModal } from "./Scenes.jsx";
+import ActiveCuesView from "./ActiveCuesView.jsx";
 import ChaserStudio from "./ChaserStudio.jsx";
 import BpmControl from "./BpmControl.jsx";
 import { recordTap } from "./bpm.mjs";
 import Settings, { LegacyFrame } from "./Settings.jsx";
 import OnboardingWizard from "./OnboardingWizard.jsx";
 import useHotkeys from "./useHotkeys.jsx";
-import { commonValue, displayValues, rgbToHex, resolveFollowTargets, parseNavState, formatNavHash } from "./model.mjs";
+import { activeCues, commonValue, displayValues, rgbToHex, resolveFollowTargets, parseNavState, formatNavHash } from "./model.mjs";
 import { useLanguage } from "./Language.jsx";
 import { errorMessage } from "./errors.mjs";
 
-const NAV = ["hall", "fixtures", "scenes", "layout", "settings"];
+const NAV = ["hall", "fixtures", "scenes", "active", "layout", "settings"];
 const PAGE_SUBTITLE = {
   fixtures: "shell.subtitleFixtures",
   layout: "shell.subtitleLayout",
@@ -45,6 +47,7 @@ export default function App() {
   const { t } = useLanguage();
   const inspectorSize = useInspectorSize();
   const state = useSyncExternalStore(bridge.subscribe, bridge.getSnapshot);
+  const activeCueCount = activeCues(state).length;
   const initialNav = useRef(null);
   if (!initialNav.current) {
     let storedPage, storedTab;
@@ -673,17 +676,19 @@ export default function App() {
         {inspectorSize.viewport >= 960 && <nav className="top-nav main-nav" aria-label={t("nav.main")} inert={!!draft}>
           {NAV.map((id) => {
             const label = t(`nav.${id}`);
+            const count = id === "active" ? activeCueCount : 0;
             return (
               <button
                 key={id}
                 type="button"
-                aria-label={label}
+                aria-label={count ? `${label} (${count})` : label}
                 aria-current={page === id ? "page" : undefined}
                 className={page === id ? "active" : ""}
                 onClick={() => setPage(id)}
               >
-                <Icon name={id} size={16} />
+                <Icon name={id === "active" ? "play" : id} size={16} />
                 <span>{label}</span>
+                {count > 0 && <Badge className="nav-count-badge" variant="teal" label={String(count)} />}
               </button>
             );
           })}
@@ -1141,6 +1146,10 @@ export default function App() {
             />
           )}
 
+          {page === "active" && (
+            <ActiveCuesView state={state} bridge={bridge} onNavigate={setPage} isArtNet={isArtNetDriver(state.status)} />
+          )}
+
           {page === "layout" && editorReady && (
             <LayoutWorkspace
               key={show}
@@ -1248,19 +1257,24 @@ export default function App() {
         )}
       </div>
 
-      {/* Clean 5-Tab Bottom Bar on Tablet / Narrow (< 960px, hidden on >= 960px) */}
+      {/* Bottom Bar on Tablet / Narrow (< 960px, hidden on >= 960px) */}
       {inspectorSize.viewport < 960 && <nav className="bottom-nav" aria-label={t("nav.main")} inert={!!draft}>
         {NAV.map((id) => {
           const label = t(`nav.${id}`);
+          const count = id === "active" ? activeCueCount : 0;
           return (
             <button
               key={id}
               type="button"
+              aria-label={count ? `${label} (${count})` : label}
               aria-current={page === id ? "page" : undefined}
               className={page === id ? "active" : ""}
               onClick={() => setPage(id)}
             >
-              <Icon name={id} size={20} />
+              <span className="nav-tab-icon">
+                <Icon name={id === "active" ? "play" : id} size={20} />
+                {count > 0 && <Badge className="nav-count-badge" variant="teal" label={String(count)} />}
+              </span>
               <span>{label}</span>
             </button>
           );

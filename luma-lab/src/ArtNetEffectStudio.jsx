@@ -11,9 +11,11 @@ import { Range } from "./ui.jsx";
 import { bridge } from "./client.mjs";
 import { useLanguage } from "./Language.jsx";
 import { errorMessage } from "./errors.mjs";
-import { rgbToHex } from "./model.mjs";
+import { effectSmoothness, rgbToHex } from "./model.mjs";
 import { DEFAULT_COLOR_SWATCHES, autoOrderFixtures, reverseOrder } from "./chaserPatterns.mjs";
 
+const SMOOTHNESS_TYPES = ["color_wave", "rainbow", "dimmer_wave", "beat_pulse"];
+const SMOOTHNESS_PRESETS = [0, 50, 100];
 const SPEED_MULTS = [0.25, 0.5, 1, 2, 4];
 
 const EFFECT_META = [
@@ -64,7 +66,9 @@ export default function ArtNetEffectStudio({ state, editScene = null, onClose, o
   const [dimLevel, setDimLevel] = useState(() => editingEffect?.dim ?? 100);
   const [minDim, setMinDim] = useState(() => editingEffect?.min_dim ?? 0);
   const [maxDim, setMaxDim] = useState(() => editingEffect?.max_dim ?? 100);
-  const [shape, setShape] = useState(() => editingEffect?.shape || "sine");
+  const [shape, setShape] = useState(() => editingEffect?.waveform ?? editingEffect?.shape ?? "sine");
+  const [smoothnessDraft, setSmoothness] = useState(() => editingEffect?.smoothness ?? null);
+  const smoothness = effectSmoothness({ type: effectType, shape, smoothness: smoothnessDraft });
   const [decay, setDecay] = useState(() => editingEffect?.decay ?? 3.5);
   const [stepFade, setStepFade] = useState(() => editingEffect?.step_fade ?? 20);
   const [palette, setPalette] = useState(() =>
@@ -141,6 +145,7 @@ export default function ArtNetEffectStudio({ state, editScene = null, onClose, o
         dim: includeDim ? dimLevel : null,
         direction,
         speed_mult: speedMult,
+        smoothness,
       };
     }
     if (effectType === "color_wave") {
@@ -152,6 +157,7 @@ export default function ArtNetEffectStudio({ state, editScene = null, onClose, o
         dim: includeDim ? dimLevel : null,
         direction,
         speed_mult: speedMult,
+        smoothness,
       };
     }
     if (effectType === "dimmer_wave") {
@@ -165,6 +171,7 @@ export default function ArtNetEffectStudio({ state, editScene = null, onClose, o
         rgb: useAccentColor ? accentRgb : null,
         direction,
         speed_mult: speedMult,
+        smoothness,
       };
     }
     if (effectType === "beat_pulse") {
@@ -177,6 +184,7 @@ export default function ArtNetEffectStudio({ state, editScene = null, onClose, o
         spread,
         rgb: useAccentColor ? accentRgb : null,
         speed_mult: speedMult,
+        smoothness,
       };
     }
     if (effectType === "strobe") {
@@ -410,6 +418,18 @@ export default function ArtNetEffectStudio({ state, editScene = null, onClose, o
           </div>
           <Switch label={t("artnet.includeDimmer")} value={includeDim} onChange={setIncludeDim} />
           {includeDim && <Range label="Dimmer" value={dimLevel} min={0} max={100} step={5} suffix="%" onCommit={setDimLevel} />}
+        </Card>
+      )}
+
+      {SMOOTHNESS_TYPES.includes(effectType) && (
+        <Card variant="default" padding={3} className="artnet-effect-card">
+          <Range label={t("artnet.smoothnessPercent")} value={smoothness} step={5} onCommit={setSmoothness} />
+          <div className="active-cue-presets" role="group" aria-label={t("artnet.smoothnessPercent")}>
+            {SMOOTHNESS_PRESETS.map((value) => (
+              <Button key={value} size="sm" variant="secondary" label={value === 50 ? "50%" : t(value === 0 ? "activeCues.sharp" : "activeCues.smooth")}
+                aria-pressed={smoothness === value} onClick={() => setSmoothness(value)} />
+            ))}
+          </div>
         </Card>
       )}
 

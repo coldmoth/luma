@@ -209,3 +209,126 @@
   padding-top: 8px;
   border-top: 1px solid rgba(255, 255, 255, 0.1);
 }
+
+.bpm-control .bpm-downbeat-btn {
+  min-height: 28px;
+  padding-inline: 6px;
+  white-space: nowrap;
+}
+.bpm-control .bpm-downbeat-btn.flash {
+  background: #257d77;
+  color: #fff;
+}
+
+.main-nav .nav-count-badge,
+.bottom-nav .nav-count-badge {
+  min-width: 17px;
+  padding-inline: 4px;
+  font-variant-numeric: tabular-nums;
+  background: #194841;
+  color: #a7fff0;
+}
+.bottom-nav .nav-tab-icon {
+  position: relative;
+  display: inline-flex;
+}
+.bottom-nav .nav-count-badge {
+  position: absolute;
+  top: -4px;
+  left: 75%;
+  line-height: 14px;
+}
+@media (max-width: 959px) {
+  .bottom-nav[aria-label] {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .bottom-nav button {
+    min-width: 0;
+    padding-inline: 1px;
+  }
+}
+
+.active-cues-view {
+  max-width: 1200px;
+  margin-inline: auto;
+  padding: clamp(12px, 2vw, 24px);
+  display: grid;
+  gap: 16px;
+}
+.active-cues-heading,
+.active-cues-title,
+.active-cues-actions,
+.active-cues-speed,
+.active-cue-card-heading,
+.active-cue-presets {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.active-cues-heading {
+  justify-content: space-between;
+  gap: 12px;
+}
+.active-cues-title h1,
+.active-cue-card-heading h2 {
+  margin: 0;
+}
+.active-cues-actions,
+.active-cues-title {
+  min-width: 0;
+}
+.active-cues-speed {
+  color: var(--sub);
+  font-size: 13px;
+}
+.active-cue-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 12px;
+  align-items: start;
+}
+.active-cue-card {
+  min-width: 0;
+}
+.active-cue-card-heading h2 {
+  overflow-wrap: anywhere;
+  font-size: 1rem;
+}
+.active-cue-card .active-cue-off {
+  margin-inline-start: auto;
+  min-height: 40px;
+  min-width: 64px;
+}
+.active-cue-control {
+  display: grid;
+  gap: 4px;
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.active-cue-control-heading,
+.active-cue-endpoints {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.active-cue-control output {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.active-cue-control input[type="range"] {
+  width: 100%;
+  height: 32px;
+  margin: 0;
+  accent-color: #38d6c4;
+  touch-action: none;
+}
+.active-cue-endpoints {
+  color: var(--sub);
+  font-size: 12px;
+}
+.active-cue-presets button[aria-pressed="true"] {
+  background: #194841;
+  color: #a7fff0;
+}

@@ -54,7 +54,7 @@ EDITS = PLAN_EDITS | {"group_save", "group_delete", "fixture_pos", "layout_save"
          "chaser_create", "chaser_generate", "effect_create", "effect_update"}
 OUTPUT_ACTIONS = {"programmer_clear", "dim", "color", "zoom", "focus", "strobe", "pan", "tilt",
                   "master", "blackout", "blackout_clear", "scene_go", "scene_off", "scene_fader",
-                  "scene_flash_start", "scene_flash_stop", "scene_delete", "effect_phase_reset"}
+                  "scene_flash_start", "scene_flash_stop", "scene_delete", "effect_phase_reset", "effect_tune"}
 SUPPORTED = EDITS | OUTPUT_ACTIONS | {"select_fixtures", "select_group", "clear", "bpm_set",
                                      "bpm_tap", "speed_master_set", "scene_flash_ping",
                                      "plan_editing", "edit_begin", "edit_end"}
@@ -62,7 +62,7 @@ ACTIONS = {category: dict.fromkeys(sorted(names)) for category, names in READINE
 ACTIONS["plan"].update(dict.fromkeys(["fixture_pos", "fixture_update", "plan_save", "scene_fade_set",
                                       "effect_create", "effect_update"]))
 ACTIONS["plan"].update(dict.fromkeys(PLAN_EDITS))
-ACTIONS["light"].update(dict.fromkeys(["pan", "tilt", "effect_phase_reset", "bpm_tap", "speed_master_set"]))
+ACTIONS["light"].update(dict.fromkeys(["pan", "tilt", "effect_phase_reset", "bpm_tap", "speed_master_set", "effect_tune"]))
 ACTIONS["general"].update(dict.fromkeys(sorted((FULL | SIMPLE) - set().union(*ACTIONS.values()))))
 
 for actions in ACTIONS.values():
@@ -347,7 +347,7 @@ class _Show:
         e = self.engine
         plan = e.plan
         hall = plan.get("hall", {})
-        return {"config": {"fixtures": plan["fixtures"], "groups": plan["groups"], "scenes": plan["scenes"],
+        return {"config": {"fixtures": plan["fixtures"], "groups": plan["groups"], "scenes": e.scenes_for_client(),
                            "hall": hall, "dmx_map": plan.get("dmx_map", {}),
                            "revision": self.revision, "show": e.show_name, "plan": plan.get("plan", {}),
                            "attrs": {"pan": {"min": -270, "max": 270}, "tilt": {"min": -135, "max": 135}},
@@ -425,7 +425,7 @@ class _Show:
             raise ValueError("Invalid action")
         if a in EDITS and msg.get("config_revision", self.revision) != self.revision:
             raise ValueError("Stale configuration")
-        if (a.startswith("scene_") or a == "effect_update") and sid is not None and a != "scene_create":
+        if (a.startswith("scene_") or a in {"effect_update", "effect_tune"}) and sid is not None and a != "scene_create":
             if sid not in e.scenes or msg.get("scene_identity", e.scenes[sid]["identity"]) != e.scenes[sid]["identity"]:
                 raise ValueError("Unknown or stale scene")
         if a == "select_fixtures":
@@ -455,6 +455,17 @@ class _Show:
             e.set_speed_master(msg.get("v", msg.get("factor", 1.0)))
         elif a == "effect_phase_reset":
             e.reset_effect_phase()
+        elif a == "effect_tune":
+            persist = msg.get("persist", True)
+            if type(persist) is not bool:
+                raise ValueError("Expected boolean persist")
+            e.tick(time.monotonic())
+            scene = e.tune_effect(msg["id"], speed_mult=msg.get("speed_mult"), rate_hz=msg.get("rate_hz"),
+                                  smoothness=msg.get("smoothness"), step_fade=msg.get("step_fade"),
+                                  persist=persist)
+            if persist:
+                self.version += 1
+            return {"scene": scene}
         elif a in {"blackout", "blackout_clear"}:
             target = msg.get("target", "restore" if msg.get("release") is True else "blackout")
             if target not in {"restore", "blackout"}:
@@ -468,6 +479,8 @@ class _Show:
         elif a in {"scene_go", "scene_off"}:
             method = e.scene_go if a == "scene_go" else e.scene_off
             method(sid, msg.get("fade"))
+            if a == "scene_off":
+                self.flash_owners.pop(sid, None)
         elif a == "scene_fader":
             e.scene_fader(sid, msg["v"])
         elif a in {"scene_flash_start", "scene_flash_ping", "scene_flash_stop"}:
@@ -645,7 +658,7 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
                                err=show.output_error, code="action_failed")
                 await queue.put(json.dumps(ack))
                 # Local state changes survive a failed send and will be retried on the next tick.
-                if msg["a"] in EDITS:
+                if msg["a"] in EDITS or msg["a"] == "effect_tune":
                     show.broadcast(show.config())
                 if msg["a"] in PLAN_EDITS:
                     frames = show.render_merged(time.monotonic())

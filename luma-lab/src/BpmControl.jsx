@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { ButtonGroup } from "@astryxdesign/core/ButtonGroup";
@@ -25,6 +25,17 @@ export default function BpmControl({
   onSetBpm,
 }) {
   const { t, language } = useLanguage();
+  const [downbeatFlash, setDownbeatFlash] = useState(false);
+  const flashTimer = useRef(null);
+  useEffect(() => () => clearTimeout(flashTimer.current), []);
+
+  function syncDownbeat() {
+    clearTimeout(flashTimer.current);
+    setDownbeatFlash(true);
+    flashTimer.current = setTimeout(() => setDownbeatFlash(false), 180);
+    onSyncPhase();
+  }
+
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState(typeof bpm === "number" ? bpm : 120);
 
@@ -67,6 +78,21 @@ export default function BpmControl({
         />
         <span>{t("bpm.tap")}</span>
       </button>
+
+      {onSyncPhase && (
+        <Button
+          className={`bpm-downbeat-btn ${downbeatFlash ? "flash" : ""}`.trim()}
+          data-bpm-downbeat=""
+          size="sm"
+          variant="secondary"
+          label={t("artnet.downbeat")}
+          aria-label={t("artnet.syncPhase")}
+          title={blockTitle || t("artnet.syncPhase")}
+          isDisabled={disabled}
+          disabled={disabled}
+          onClick={syncDownbeat}
+        />
+      )}
 
       <Popover
         isOpen={open}
@@ -179,15 +205,6 @@ export default function BpmControl({
                         </button>
                       ))}
                     </div>
-                    {onSyncPhase && (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        label={t("artnet.syncPhase")}
-                        isDisabled={disabled}
-                        onClick={onSyncPhase}
-                      />
-                    )}
                   </div>
                 )}
                 <p className="bpm-menu-hint">{t("bpm.hint")}</p>

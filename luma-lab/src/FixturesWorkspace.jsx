@@ -1,4 +1,8 @@
 import { useLanguage } from "./Language.jsx";
+import { Banner } from "@astryxdesign/core/Banner";
+import { Button } from "@astryxdesign/core/Button";
+import { NumberInput } from "@astryxdesign/core/NumberInput";
+import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { InternationalizationProvider } from "@astryxdesign/core/i18n";
 import { errorMessage } from "./errors.mjs";
@@ -104,7 +108,128 @@ export function GroupEditor({state, visuals, initial, onClose, onSaved}) {
   </Modal>;
 }
 
-export default function FixturesWorkspace({state, visuals, onSelect, onSelectGroup, onEditor, onDeleted, onSelectAll}) {
+const FIXTURE_TEMPLATE_IDS = [
+  "dimmer_1ch", "rgb_3ch", "rgbw_4ch", "dim_rgbw_5ch", "dim_rgbw_shutter_6ch", "wwcw_3ch", "head_rgbw_12ch",
+];
+const FALLBACK_TEMPLATES = FIXTURE_TEMPLATE_IDS.map((id) => ({ id }));
+
+function useFixtureTemplates(artnetMode) {
+  const [templates, setTemplates] = useState(FALLBACK_TEMPLATES);
+  useEffect(() => {
+    if (!artnetMode) return;
+    const controller = new AbortController();
+    async function load() {
+      try {
+        const res = await fetch("/api/artnet/templates", { signal: controller.signal });
+        if (!res.ok) return;
+        const data = await res.json();
+        const list = data.templates ?? data;
+        if (!Array.isArray(list) || controller.signal.aborted) return;
+        const valid = list.filter((template) => typeof template?.id === "string" && template.id);
+        if (valid.length) setTemplates(valid);
+      } catch {
+        // The built-in profiles are available while the template service is unreachable.
+      }
+    }
+    load();
+    return () => controller.abort();
+  }, [artnetMode]);
+  return templates;
+}
+
+function FixturePatchDialog({ mode, fixture, revision, templates, onClose }) {
+  const { t } = useLanguage();
+  const editing = mode === "update";
+  const deleting = mode === "delete";
+  const originalTemplate = fixture?.template_id;
+  const [templateId, setTemplateId] = useState(editing ? originalTemplate || "" : "");
+  const [label, setLabel] = useState(fixture?.label ?? "");
+  const [universe, setUniverse] = useState(fixture?.universe ?? 1);
+  const [address, setAddress] = useState(fixture?.address ?? null);
+  const [count, setCount] = useState(1);
+  const [entryErrors, setEntryErrors] = useState({});
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const lock = useRef(false);
+  const action = `fixture_${mode}`;
+  const title = t(`artnet.fixture.${mode}Title`);
+  const selectedTemplate = templateId || (!editing ? templates[0].id : "");
+  const options = templates.map(({ id, label: templateLabel }) => ({
+    value: id,
+    label: FIXTURE_TEMPLATE_IDS.includes(id) ? t(`artnet.template.${id}`) : templateLabel || id,
+  }));
+  if (editing && !options.some(({ value }) => value === selectedTemplate)) {
+    options.unshift({ value: selectedTemplate, label: t("artnet.fixture.keepTemplate") });
+  }
+  const valid = deleting || (
+    !Object.values(entryErrors).some(Boolean) &&
+    (!editing || (label.trim() && address != null))
+  );
+  function entryError(field) {
+    return (next) => setEntryErrors((previous) =>
+      Boolean(next) === Boolean(previous[field]) ? previous : { ...previous, [field]: Boolean(next) },
+    );
+  }
+  function close() {
+    if (!lock.current) onClose();
+  }
+  async function submit(event) {
+    event.preventDefault();
+    if (lock.current || !valid) return;
+    lock.current = true;
+    setBusy(true);
+    setError(null);
+    const payload = {
+      a: action,
+      cmd: action,
+      config_revision: revision,
+      ...(fixture && { id: fixture.id }),
+      ...(!deleting && { label: label.trim(), universe, address }),
+      ...(mode === "add" && { template_id: selectedTemplate, count }),
+      // Changing a profile can clear stored DMX scene values for that fixture.
+      ...(editing && selectedTemplate && selectedTemplate !== originalTemplate && { template_id: selectedTemplate }),
+    };
+    try {
+      await bridge.action(payload);
+      onClose();
+    } catch (failure) {
+      setError(failure);
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title={title} onClose={close}>
+      <form className="artnet-fixture-form" onSubmit={submit}>
+        {deleting ? <p>{t("artnet.fixture.deleteHint", { name: fixture.label || fixture.id })}</p> : <>
+          <Selector label={t("artnet.fixture.template")} options={options} value={selectedTemplate}
+            onChange={setTemplateId} isDisabled={busy} />
+          <TextInput label={t(editing ? "artnet.fixture.label" : "artnet.fixture.optionalLabel")}
+            value={label} onChange={setLabel} isDisabled={busy} />
+          <div className="artnet-fixture-numbers">
+            <NumberInput label={t("artnet.fixture.universe")} min={1} max={64} isIntegerOnly
+              value={universe} onChange={setUniverse} onEntryErrorChange={entryError("universe")} isDisabled={busy} />
+            <NumberInput label={t("artnet.fixture.address")} min={1} max={512} isIntegerOnly
+              value={address} onChange={setAddress} onEntryErrorChange={entryError("address")} isDisabled={busy}
+              hasClear placeholder={editing ? undefined : t("artnet.fixture.addressAuto")} />
+            {!editing && <NumberInput label={t("artnet.fixture.count")} min={1} max={32} isIntegerOnly
+              value={count} onChange={setCount} onEntryErrorChange={entryError("count")} isDisabled={busy} />}
+          </div>
+        </>}
+        {!deleting && Object.values(entryErrors).some(Boolean) && <Banner status="error" title={t("artnet.fixture.invalidNumber")} />}
+        {error && <Banner status="error" title={errorMessage(error, t)} />}
+        <footer className="group-form-footer">
+          <Button size="sm" variant="ghost" label={t("common.cancel")} isDisabled={busy} onClick={close} />
+          <Button size="sm" type="submit" label={t(`artnet.fixture.${mode}Submit`)} isLoading={busy} isDisabled={busy || !valid} />
+        </footer>
+      </form>
+    </Modal>
+  );
+}
+
+export default function FixturesWorkspace({state, visuals, onSelect, onSelectGroup, onEditor, onDeleted, onSelectAll, artnetMode = false}) {
   const { language, t } = useLanguage();
   const fixtures=state.config?.fixtures || [], groups=state.config?.groups || [], ready=bridge.ready("select_fixtures"), groupReady=bridge.ready("group_save"),
     deleteReady=bridge.ready("group_delete");
@@ -112,6 +237,11 @@ export default function FixturesWorkspace({state, visuals, onSelect, onSelectGro
   const [error,setError]=useState(""), [busy,setBusy]=useState(false);
   const [deleteRevision,setDeleteRevision]=useState(null);
   const deleteLock=useRef(false);
+  const [patchDialog, setPatchDialog] = useState(null);
+  const templates = useFixtureTemplates(artnetMode);
+  function openPatch(mode, fixture) {
+    setPatchDialog({ mode, fixture, revision: state.config?.revision });
+  }
   const allGroups = selectionGroups(state.config, t);
   const local = allGroups.filter(isLocal), deskGroups = allGroups.filter(g => !isLocal(g));
   const active=scope.startsWith("group:") ? allGroups.find(g=>`group:${g.id}`===scope) : null;
@@ -146,7 +276,7 @@ export default function FixturesWorkspace({state, visuals, onSelect, onSelectGro
         </div></details>}
       </header>
       {active && <div className="group-primary-actions">{isLocal(active) && <><Action variant="primary" disabled={!groupReady} onClick={()=>onEditor({group:active})}><Icon name="plus"/>{t("fixtures.addFixtures")}</Action><Action disabled={!groupReady} onClick={()=>onEditor({group:active})}>{t("fixtures.editMembers")}</Action></>}<Action disabled={!availableGroupIds(active, fixtures).length} onClick={()=>onSelectGroup(active)}>{t("fixtures.selectGroup")}</Action></div>}
-      <div className="catalog-toolbar">
+      <div className={artnetMode ? "catalog-toolbar artnet-fixture-toolbar" : "catalog-toolbar"}>
         <div className="catalog-search">
           <InternationalizationProvider locale={language} overrides={{
             [language]: {
@@ -170,13 +300,31 @@ export default function FixturesWorkspace({state, visuals, onSelect, onSelectGro
           </InternationalizationProvider>
         </div>
         <Action disabled={!filtered.some(f=>!f.missing)} onClick={()=>onSelectAll(filtered.filter(f=>!f.missing).map(f=>f.id))}>{t("fixtures.selectAll")}</Action>
+        {artnetMode && <Button size="sm" label={t("artnet.fixture.addButton")} isDisabled={!bridge.ready("fixture_add")}
+          onClick={() => openPatch("add")} />}
       </div>
       <div className="catalog-caption"><span>{t("fixtures.results", { found: filtered.length, selected: state.selected.length })}<small>{t("fixtures.multiSelect")}</small></span><Action disabled={!groupReady || !state.selected.length || state.selecting} onClick={()=>onEditor({mode:"choose",ids:[...state.selected]})}>{t("fixtures.addToGroup")}<Icon name="plus" size={15}/></Action></div>
-      <div className="fixture-grid">{filtered.map(f=><button key={f.id} data-catalog-fixture={f.id} disabled={f.missing} aria-pressed={state.selected.includes(f.id)} className={`fixture-card ${state.selected.includes(f.id) ? "selected" : ""}`} onClick={e=>onSelect(f.id,e.shiftKey)}>
+      <div className="fixture-grid">{filtered.map(f=>{
+        const card = <button key={f.id} data-catalog-fixture={f.id} disabled={f.missing} aria-pressed={state.selected.includes(f.id)} className={`fixture-card ${state.selected.includes(f.id) ? "selected" : ""}`} onClick={e=>onSelect(f.id,e.shiftKey)}>
         <span className="fixture-card-glyph"><FixtureGlyph kind={kind(f,visuals)} size={32}/></span><div><b>{f.label || f.id}</b><span>ID {String(f.id).padStart(2,"0")} · {t(`kind.${kind(f,visuals)}`)}</span><small>{[f.type, f.missing && t("fixtures.missing")].filter(Boolean).join(" · ")}</small><span className="fixture-memberships">{local.filter(g=>g.fixtures?.includes(f.id)).map(g=><span key={g.id} style={{"--group":groupColor(g)}}><Icon name={groupIcon(g)} size={10}/>{g.label}</span>)}</span></div><span className="selection-check">{state.selected.includes(f.id) && <Icon name="check" size={13}/>}</span>
-      </button>)}</div>
+        </button>;
+        if (!artnetMode) return card;
+        const name = f.label || f.id;
+        return <div key={f.id} className="artnet-fixture-entry">
+          {card}
+          <div className="artnet-fixture-actions">
+            <Button size="sm" variant="ghost" label={t("artnet.fixture.editButton")}
+              aria-label={t("artnet.fixture.editNamed", { name })} isDisabled={!bridge.ready("fixture_update")}
+              onClick={() => openPatch("update", f)} />
+            <Button size="sm" variant="ghost" label={t("artnet.fixture.deleteButton")}
+              aria-label={t("artnet.fixture.deleteNamed", { name })} isDisabled={!bridge.ready("fixture_delete")}
+              onClick={() => openPatch("delete", f)} />
+          </div>
+        </div>;
+      })}</div>
       {!filtered.length && <Empty title={active && !active.fixtures?.length ? t("fixtures.emptyGroup") : t("fixtures.emptyCatalog")}>{active && !active.fixtures?.length ? t("fixtures.emptyGroupHint") : t("fixtures.emptyCatalogHint")}</Empty>}
     </section>
+    {artnetMode && patchDialog && <FixturePatchDialog {...patchDialog} templates={templates} onClose={() => setPatchDialog(null)} />}
     {confirm && <Modal title={t("fixtures.confirmDelete")} onClose={()=>{if(!deleteLock.current)setConfirm(null);}}><div className="group-editor"><p>{t("fixtures.deleteHint", { name: confirm.label })}</p>{error && <p role="alert" className="group-error">{t("fixtures.deleteError", { error: errorMessage(error, t) })}</p>}<footer className="group-form-footer"><Action disabled={busy} onClick={()=>setConfirm(null)}>{t("common.cancel")}</Action><Action className="danger" disabled={busy || !deleteReady} onClick={remove}>{busy ? t("fixtures.deleting") : t("fixtures.deleteGroup")}</Action></footer></div></Modal>}
   </div>;
 }

@@ -113,6 +113,39 @@
   flex-wrap: wrap;
 }
 
+.artnet-sniff-sources {
+  margin: 0;
+  padding-inline-start: 1.25rem;
+  overflow-wrap: anywhere;
+}
+
+.artnet-fixture-toolbar,
+.artnet-fixture-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.artnet-fixture-entry,
+.artnet-fixture-form,
+.artnet-fixture-numbers {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.artnet-fixture-entry {
+  grid-template-rows: 1fr auto;
+}
+
+.artnet-fixture-form {
+  gap: 12px;
+}
+
+.artnet-fixture-numbers {
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+}
+
 .artnet-effect-types,
 .artnet-chip-row,
 .artnet-palette-list,

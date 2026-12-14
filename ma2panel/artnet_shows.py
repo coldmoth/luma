@@ -76,15 +76,20 @@ def list_saved_shows(shows_dir: Path) -> list[dict]:
     return items
 
 
-def save_portable_show(shows_dir: Path, name: str, data: dict) -> Path:
+def save_portable_show(shows_dir: Path, name: str, data: dict, *, overwrite: bool = True) -> Path:
     shows_dir.mkdir(parents=True, exist_ok=True)
     target = _show_path(shows_dir, name)
     payload = dict(data)
     payload["format"] = "luma.show.v1"
     payload["show_name"] = sanitize_show_name(name)
+    encoded = json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+    if not overwrite:
+        with target.open("x", encoding="utf-8") as fh:
+            fh.write(encoded)
+        return target
     temp = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
     try:
-        temp.write_text(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+        temp.write_text(encoded, encoding="utf-8")
         temp.replace(target)
     finally:
         temp.unlink(missing_ok=True)

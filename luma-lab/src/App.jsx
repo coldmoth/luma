@@ -1107,6 +1107,7 @@ export default function App() {
             <FixturesWorkspace
               key={show}
               {...{ state, visuals }}
+              artnetMode={isArtNetDriver(state.status) && state.status?.artnet?.fixture_crud !== false}
               onSelect={select}
               onSelectGroup={selectGroup}
               onEditor={setGroupEditor}

@@ -43,18 +43,24 @@ def build_artpoll_packet() -> bytes:
     return ARTNET + b"\x00\x20\x00\x0e\x00\x10"
 
 
-def parse_artpoll_reply(data: bytes, addr: tuple[str, int]) -> dict | None:
+def parse_artpoll_reply(data: bytes, addr: tuple[str, int], *, include_universes=False) -> dict | None:
     if len(data) < 207 or not data.startswith(ARTNET + b"\x00\x21"):
         return None
 
     def name(field):
         return field.partition(b"\0")[0].decode(errors="replace").strip()
 
-    return {"ip": socket.inet_ntoa(data[10:14]) if any(data[10:14]) else addr[0],
+    node = {"ip": socket.inet_ntoa(data[10:14]) if any(data[10:14]) else addr[0],
             "port": int.from_bytes(data[14:16], "little") or addr[1],
             "short_name": name(data[26:44]), "long_name": name(data[44:108]),
             "num_ports": int.from_bytes(data[172:174], "big"),
             "bind_index": data[211] if len(data) > 211 else 0}
+    if include_universes:
+        base = (data[18] & 127) << 8 | (data[19] & 15) << 4
+        ports = range(min(4, node["num_ports"]))
+        node["out_universes"] = [base + (data[190 + i] & 15) for i in ports if data[174 + i] & 128]
+        node["in_universes"] = [base + (data[186 + i] & 15) for i in ports if data[174 + i] & 64]
+    return node
 
 
 class ArtNetTransport:
@@ -154,7 +160,7 @@ class ArtNetTransport:
             while (remaining := deadline - time.monotonic()) > 0:
                 poll.settimeout(remaining)
                 try:
-                    node = parse_artpoll_reply(*poll.recvfrom(1024))
+                    node = parse_artpoll_reply(*poll.recvfrom(1024), include_universes=True)
                 except TimeoutError:
                     break
                 if node:
@@ -179,6 +185,22 @@ def _percent(byte):
 
 def _byte(percent):
     return round(percent * 255 / 100)
+
+
+def _white_amber(rgb, emitters):
+    red, green, blue = rgb
+    peak = max(red, green, blue)
+    if not peak:
+        return dict.fromkeys(emitters, 0)
+    level = max(1, _byte(peak))
+    if len(emitters) == 1:
+        return dict.fromkeys(emitters, level)
+    amber = round(level * (peak + red - blue) / (2 * peak))
+    if red > blue:
+        amber = max(amber, level // 2 + 1)
+    else:
+        amber = min(amber, (level - 1) // 2)
+    return {"white": level - amber, "amber": amber}
 
 
 def _patch(fixture):
@@ -505,28 +527,32 @@ class DMXEngine:
             if level > 0:
                 order = self._flash_order.get(sid, self._scene_order.get(sid, 0))
                 if scene.get("effect") is not None:
+                    effect = scene["effect"]
                     layer_map = evaluate_effect(
-                        scene["effect"],
+                        effect,
                         beat_phase=self.beat_phase,
                         elapsed_s=self.elapsed_s,
                         patch=self.patch,
                         scenes=self.scenes,
                     )
-                    active.append((order, level / 100, layer_map, True))
+                    active.append((order, level / 100, layer_map, effect))
                 else:
-                    active.append((order, level / 100, scene["dmx_channels"], False))
+                    active.append((order, level / 100, scene["dmx_channels"], None))
         active.sort(key=lambda item: item[0])
         master = (0 if self.blackout else self.master / 100) if output else 1
         for fid, (universe, start, roles, has_dim) in self.patch.items():
             manual = self.manual.get(fid, {})
             key = str(fid)
             fixture_layers = []
-            for order, scale, data, is_effect in active:
+            for order, scale, data, effect in active:
                 if key not in data:
                     continue
-                if is_effect:
+                if effect is not None:
                     entry = data[key]
-                    fixture_layers.append((order, scale, entry["channels"], entry.get("dim_override")))
+                    channels = entry["channels"]
+                    if "dimmer2" in roles and "source_scene_ids" not in effect:
+                        channels = [None if role == "dimmer2" else ch for role, ch in zip(roles, channels)]
+                    fixture_layers.append((order, scale, channels, entry.get("dim_override")))
                 else:
                     fixture_layers.append((order, scale, data[key], None))
 
@@ -536,15 +562,18 @@ class DMXEngine:
                 if dim_ov is not None:
                     last_dim_override = (order, scale, dim_ov)
 
+            emitters = {"white", "amber"}.intersection(roles) if not set(RGB).issubset(roles) else set()
+            color = _white_amber(manual["rgb"], emitters) if emitters and "rgb" in manual else {}
+            levels = []
             for i, role in enumerate(roles):
                 if role in DIMMERS:
                     htp = 0.0
                     for _, scale, ch, dim_ov in fixture_layers:
-                        if dim_ov is not None:
+                        if dim_ov is not None and role == "dimmer":
                             htp = htp * (1.0 - scale) + (dim_ov * 255.0) * scale
                         elif ch[i] is not None:
                             htp = max(htp, ch[i] * scale)
-                    manual_dim = manual.get("dim", 0) * 255 / 100
+                    manual_dim = manual.get("dim", 0) * 255 / 100 if role == "dimmer" else 0
                     if last_dim_override is not None and self._manual_order.get((fid, "dim"), -1) < last_dim_override[0]:
                         value = htp * master
                     else:
@@ -558,7 +587,11 @@ class DMXEngine:
                     value = ch_val
                     attr = "rgb" if role in RGB else ATTRS.get(role)
                     override = attr in manual and self._manual_order.get((fid, attr), self._order + 1) > ch_order
-                    if override:
+                    if role in color and self._manual_order[fid, "rgb"] > ch_order and (
+                        not override or self._manual_order[fid, "rgb"] > self._manual_order[fid, attr]
+                    ):
+                        value, override = color[role], True
+                    elif override:
                         v = manual[attr]
                         if attr == "rgb":
                             v = v[RGB.index(role)]
@@ -578,7 +611,15 @@ class DMXEngine:
                             value *= master
                         elif output and self.blackout:
                             value = 0
-                frames[universe][start + i] = max(0, min(255, round(value)))
+                levels.append(max(0, min(255, round(value))))
+            newer_black = color and not any(color.values()) and (
+                self._manual_order[fid, "rgb"] > self._manual_order.get((fid, "dim"), -1)
+            )
+            if emitters and manual.get("dim", 0) > 0 and not newer_black and not (output and self.blackout):
+                if not any(value for role, value in zip(roles, levels) if role in emitters):
+                    fallback = roles.index("white" if "white" in emitters else "amber")
+                    levels[fallback] = 255 if has_dim else round(manual["dim"] * 255 / 100 * master)
+            frames[universe][start:start + len(roles)] = bytes(levels)
         return frames
 
     def render_universes(self, now=None) -> dict[int, bytearray]:
@@ -591,7 +632,9 @@ class DMXEngine:
         for fid, (universe, start, roles, has_dim) in self.patch.items():
             data = dict(zip(roles, frames[universe][start:start + len(roles)]))
             rgb = [_percent(data.get(k, 0)) for k in RGB]
-            dim = max((data.get(k, 0) for k in DIMMERS), default=0) if has_dim else max((data.get(k, 0) for k in INTENSITIES), default=0)
+            dim = data.get("dimmer", data.get("dimmer2", 0)) if has_dim else max(
+                (data.get(k, 0) for k in INTENSITIES), default=0
+            )
             entry = {"dim": _percent(dim), "rgb": rgb, "w": _percent(data.get("white", 0)),
                      "focus": _percent(data.get("focus", 0)), "zoom": _percent(data.get("zoom", 0)),
                      "strobe": _percent(data.get("strobe", data.get("shutter", 0)))}

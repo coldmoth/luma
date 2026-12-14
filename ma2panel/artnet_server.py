@@ -2,7 +2,10 @@
 import argparse
 import asyncio
 from contextlib import asynccontextmanager, suppress
+from copy import deepcopy
+from datetime import datetime, timezone
 import json
+import math
 from pathlib import Path
 import time
 from urllib.parse import urlsplit
@@ -12,8 +15,21 @@ from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconn
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from .artnet_diag import ArtNetDiagUploader, build_artnet_relay_report, sniff_dmx
 from .artnet_driver import ArtNetTransport, DMXEngine, SCENE_KINDS, number
 from .artnet_merge import ArtNetInMerger
+from .artnet_plan_ops import (
+    add_fixtures,
+    create_empty_plan,
+    delete_fixture,
+    delete_focus_marker,
+    delete_truss,
+    list_fixture_templates,
+    save_focus_marker,
+    save_hall,
+    save_truss,
+    update_fixture,
+)
 from .artnet_shows import (
     default_empty_plan,
     delete_portable_show,
@@ -25,9 +41,14 @@ from .artnet_shows import (
     save_portable_show,
 )
 from .commands import FULL, READINESS_ACTIONS, SIMPLE
+from .diagnostic_upload import UploadError
+from .update import version as panel_version
 
 
-EDITS = {"group_save", "group_delete", "fixture_pos", "fixture_update", "layout_save", "plan_save",
+PLAN_SAVES = {"hall_save": save_hall, "truss_save": save_truss, "focus_marker_save": save_focus_marker}
+PLAN_DELETES = {"truss_delete": delete_truss, "focus_marker_delete": delete_focus_marker}
+PLAN_EDITS = PLAN_SAVES.keys() | PLAN_DELETES.keys() | {"fixture_add", "fixture_update", "fixture_delete"}
+EDITS = PLAN_EDITS | {"group_save", "group_delete", "fixture_pos", "layout_save", "plan_save",
          "scene_create", "scene_local_update", "scene_delete", "scene_rename", "scene_reorder",
          "scene_kind_set", "scene_fade_set", "scene_fade",
          "chaser_create", "chaser_generate", "effect_create", "effect_update"}
@@ -40,6 +61,7 @@ SUPPORTED = EDITS | OUTPUT_ACTIONS | {"select_fixtures", "select_group", "clear"
 ACTIONS = {category: dict.fromkeys(sorted(names)) for category, names in READINESS_ACTIONS.items()}
 ACTIONS["plan"].update(dict.fromkeys(["fixture_pos", "fixture_update", "plan_save", "scene_fade_set",
                                       "effect_create", "effect_update"]))
+ACTIONS["plan"].update(dict.fromkeys(PLAN_EDITS))
 ACTIONS["light"].update(dict.fromkeys(["pan", "tilt", "effect_phase_reset", "bpm_tap", "speed_master_set"]))
 ACTIONS["general"].update(dict.fromkeys(sorted((FULL | SIMPLE) - set().union(*ACTIONS.values()))))
 
@@ -204,6 +226,78 @@ def _edit(engine, msg, selected):
             raise
 
 
+class _ArtNetEngine(DMXEngine):
+    def __init__(self, plan, state_path=None):
+        state_path = Path(state_path) if state_path else None
+        if state_path and state_path.exists():
+            saved = json.loads(state_path.read_text(encoding="utf-8"))
+            if "artnet_plan" in saved:
+                super().__init__(saved["artnet_plan"])
+                self.state_path = state_path
+                return
+        super().__init__(plan, state_path)
+
+    def export_show(self):
+        return {**super().export_show(),
+                **{key: self.plan[key] for key in ("trusses", "focus_markers", "markers") if key in self.plan}}
+
+    def save(self):
+        if not self.state_path:
+            return
+        # Retain the legacy overlay fields for callers that load the same patch with DMXEngine.
+        state = {key: self.plan[key] for key in ("groups", "scenes", "scene_fade")}
+        state.update(artnet_plan=self.plan, show_name=self.show_name, patch=self.patch_key(),
+                     positions={str(fid): {key: fixture[key] for key in ("x", "y", "z", "rot") if key in fixture}
+                                for fid, fixture in self.fixtures.items()})
+        path = self.state_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+        try:
+            temp.write_text(json.dumps(state, ensure_ascii=False, allow_nan=False), encoding="utf-8")
+            temp.replace(path)
+        finally:
+            temp.unlink(missing_ok=True)
+
+    def prepare_plan(self, plan):
+        prepared = _ArtNetEngine(plan)
+        prepared.state_path = self.state_path
+        return prepared
+
+    def apply_plan_edit(self, prepared):
+        discarded = {fid for fid, patch in self.patch.items()
+                     if fid not in prepared.patch or patch[2] != prepared.patch[fid][2]}
+        prepared.save()
+        self.plan, self.fixtures, self.patch, self.scenes = (
+            prepared.plan, prepared.fixtures, prepared.patch, prepared.scenes
+        )
+        for fid in discarded:
+            self.manual.pop(fid, None)
+        self._manual_order = {key: value for key, value in self._manual_order.items() if key[0] not in discarded}
+        self._ramps = {key: value for key, value in self._ramps.items() if key[0] not in discarded}
+
+
+def _edit_plan(plan, msg):
+    action = msg["a"]
+    if action in PLAN_SAVES:
+        payload = msg
+        if action == "hall_save" and "hall" not in msg:
+            payload = {key: value for key, value in msg.items() if key not in {"a", "request_id", "config_revision"}}
+        PLAN_SAVES[action](plan, payload)
+    elif action in PLAN_DELETES:
+        if not PLAN_DELETES[action](plan, msg["id"]):
+            raise ValueError(f"Unknown geometry ID {msg['id']!r}")
+    elif action == "fixture_add":
+        args = {key: msg[key] for key in ("label", "universe", "address", "count", "x", "y", "z") if key in msg}
+        return {"added": add_fixtures(plan, template_id=msg["template_id"], **args)}
+    else:
+        fixture_id = int(msg["id"])
+        if action == "fixture_update":
+            update_fixture(plan, fixture_id=fixture_id, patch=msg)
+        elif not delete_fixture(plan, fixture_id=fixture_id):
+            raise ValueError(f"Unknown fixture ID {fixture_id}")
+    return {}
+
+
 class _Show:
     def __init__(self, engine, transport, merger: ArtNetInMerger | None = None):
         self.engine = engine
@@ -216,7 +310,7 @@ class _Show:
         self._last_sent_frames = None
         self._last_send_at = 0
         self.flash_owners = {}
-        self.clients = set()
+        self.clients = {}
 
     @property
     def revision(self):
@@ -233,6 +327,7 @@ class _Show:
             "nodes": self.nodes,
             "error": self.output_error,
             "merge_in": self.merger.status(),
+            "fixture_crud": True,
         }
 
     def status(self):
@@ -251,12 +346,16 @@ class _Show:
     def config(self):
         e = self.engine
         plan = e.plan
+        hall = plan.get("hall", {})
         return {"config": {"fixtures": plan["fixtures"], "groups": plan["groups"], "scenes": plan["scenes"],
-                           "hall": plan.get("hall", {}), "dmx_map": plan.get("dmx_map", {}),
+                           "hall": hall, "dmx_map": plan.get("dmx_map", {}),
                            "revision": self.revision, "show": e.show_name, "plan": plan.get("plan", {}),
                            "attrs": {"pan": {"min": -270, "max": 270}, "tilt": {"min": -135, "max": 135}},
                            "presets": [], "pages": [1], "scene_order_version": 1, "scene_fade": plan["scene_fade"],
-                           "plans": [], "focus_markers": [], "trusses": []}}
+                           "plans": [],
+                           "focus_markers": plan.get("focus_markers", plan.get("markers",
+                                                       hall.get("focus_markers", hall.get("markers", [])))),
+                           "trusses": plan.get("trusses", hall.get("trusses", []))}}
 
     def light(self, frames=None):
         e = self.engine
@@ -269,16 +368,23 @@ class _Show:
                 "speed_master": f"×{round(e.speed_master, 2):g}", "speed_master_factor": round(e.speed_master, 2),
                 "shown": values, "tracked": {}, "page": 1, "live": values, "values_meta": meta}
 
-    def switch_plan(self, plan: dict, *, persist: bool = True):
+    def _validate_universes(self, plan):
         if self.transport.protocol != "sacn":
             for f in plan.get("fixtures") or []:
                 u = int(f.get("universe", 1))
                 if u - 1 + self.transport.universe_offset > 32767:
                     raise ValueError("Art-Net universe out of range")
-        self.engine.load_plan(plan, persist=persist)
+
+    def switch_plan(self, plan: dict, *, persist: bool = True):
+        self._validate_universes(plan)
+        prepared = self.engine.prepare_plan(plan)
+        if persist:
+            prepared.save()
+        self.engine.load_plan(prepared.plan, persist=False)
+        for selected in self.clients.values():
+            selected.clear()
         self.flash_owners.clear()
         self.version += 1
-        self._last_sent_frames = None
         frames = self.render_merged(time.monotonic())
         self.flush(frames, time.monotonic(), force=True)
         self.broadcast(self.status())
@@ -306,7 +412,7 @@ class _Show:
         for queue in tuple(self.clients):
             if queue.full():
                 # Never let a stalled tablet delay DMX or the flash watchdog.
-                self.clients.remove(queue)
+                self.clients.pop(queue)
                 queue.get_nowait()
                 queue.put_nowait(None)
             else:
@@ -377,6 +483,16 @@ class _Show:
                 else:
                     self.flash_owners.pop(sid)
                     e.scene_flash_stop(sid)
+        elif a in PLAN_EDITS and not (a == "fixture_update" and
+                                     any(key in msg for key in ("pos", "fixtures", "positions", "fixture"))):
+            plan = deepcopy(e.plan)
+            result = _edit_plan(plan, msg)
+            self._validate_universes(plan)
+            e.apply_plan_edit(e.prepare_plan(plan))
+            for selection in self.clients.values():
+                selection[:] = [fid for fid in selection if fid in e.fixtures]
+            self.version += 1
+            return result
         elif a in EDITS:
             _edit(e, msg, selected)
             self.version += 1
@@ -384,10 +500,16 @@ class _Show:
             raise ValueError("Unsupported Art-Net action")
 
     def flush(self, frames, now, *, force=False):
+        removed = (set(self._last_sent_frames) - set(frames)) if self._last_sent_frames else set()
+        if removed:
+            outgoing = {**{u: bytes(512) for u in removed}, **frames}
+            force = True
+        else:
+            outgoing = frames
         if (not force and not self.output_error and frames == self._last_sent_frames
                 and now - self._last_send_at < 1):
             return True
-        sent = self.transport.send_frame(frames)
+        sent = self.transport.send_frame(outgoing)
         if sent:
             self._last_sent_frames, self._last_send_at = frames, now
         error = None if sent else "UDP send failed"
@@ -433,13 +555,28 @@ async def _write(ws, queue):
     await ws.close(code=1013)
 
 
+async def _json_object(request, *, limit=None):
+    raw = bytearray()
+    async for chunk in request.stream():
+        if limit is not None and len(raw) + len(chunk) > limit:
+            raise HTTPException(400, f"Request body must be at most {limit} bytes")
+        raw.extend(chunk)
+    try:
+        body = json.loads(raw) if raw else {}
+    except ValueError as exc:
+        raise HTTPException(400, "Invalid JSON") from exc
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Expected JSON object")
+    return body
+
+
 def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1", protocol: str = "artnet",
                       dry_run: bool = False, universe_offset: int = 0,
                       merge_in: bool = False, merge_mode: str = "htp", merge_port: int = 6454,
                       state_path: Path | None = None, shows_dir: Path | None = None,
                       static_dir: Path | None = None) -> FastAPI:
     active_plan = plan if plan is not None else default_empty_plan()
-    engine = DMXEngine(active_plan, state_path)
+    engine = _ArtNetEngine(active_plan, state_path)
     if protocol != "sacn" and any(u - 1 + universe_offset > 32767 for u, *_ in engine.patch.values()):
         raise ValueError("Art-Net universe out of range")
     transport = ArtNetTransport(target_host, protocol=protocol, fps=30, dry_run=dry_run,
@@ -450,6 +587,10 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
     library_dir = Path(shows_dir) if shows_dir else (
         Path(state_path).parent / "shows" if state_path else Path.home() / ".luma" / "artnet-shows"
     )
+    diag_uploader = ArtNetDiagUploader()
+    last_sniff = None
+    last_sniff_at = None
+    sniff_task = None
 
     @asynccontextmanager
     async def lifespan(app):
@@ -465,6 +606,7 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
 
     app = FastAPI(lifespan=lifespan)
     app.state.engine, app.state.transport, app.state.merger, app.state.show = engine, transport, merger, show
+    app.state.diagnostic_uploader = diag_uploader
 
     @app.websocket("/ws")
     async def websocket(ws: WebSocket):
@@ -475,7 +617,7 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
         selected, queue = [], asyncio.Queue(maxsize=64)
         for frame in (show.status(), show.config(), show.light(), {"history": []}, show.scenes(), {"chaser_draft": None}):
             queue.put_nowait(json.dumps(frame))
-        show.clients.add(queue)
+        show.clients[queue] = selected
         writer = asyncio.create_task(_write(ws, queue))
         try:
             while queue in show.clients:
@@ -487,7 +629,7 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
                     msg = {}
                 ack = {"a": msg.get("a"), "request_id": msg.get("request_id")}
                 try:
-                    show.command(msg, selected, queue)
+                    result = show.command(msg, selected, queue)
                     sent = (msg["a"] not in OUTPUT_ACTIONS
                             or show.flush(show.render_merged(time.monotonic()), time.monotonic(), force=True))
                 except (KeyError, ValueError, TypeError, OSError, OverflowError) as exc:
@@ -496,6 +638,8 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
                     continue
                 if sent:
                     ack.update(ok=True, outcome="sent", command_evidence=["sent"])
+                    if result:
+                        ack.update(result)
                 else:
                     ack.update(ok=False, outcome="failed", command_evidence=["failed"],
                                err=show.output_error, code="action_failed")
@@ -503,12 +647,16 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
                 # Local state changes survive a failed send and will be retried on the next tick.
                 if msg["a"] in EDITS:
                     show.broadcast(show.config())
+                if msg["a"] in PLAN_EDITS:
+                    frames = show.render_merged(time.monotonic())
+                    show.broadcast(show.light(frames))
+                    show.broadcast(show.scenes())
                 if msg["a"] in {"blackout", "blackout_clear"}:
                     show.broadcast(show.status())
         except WebSocketDisconnect:
             pass
         finally:
-            show.clients.discard(queue)
+            show.clients.pop(queue, None)
             for sid, (owner, _) in list(show.flash_owners.items()):
                 if owner is queue:
                     engine.scene_flash_stop(sid)
@@ -526,6 +674,57 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
     async def status():
         frames = show.render_merged(time.monotonic())
         return {**show.artnet(), "universes": {str(u): list(data) for u, data in frames.items()}}
+
+    @app.get("/api/artnet/templates")
+    async def templates():
+        return {"templates": list_fixture_templates()}
+
+    async def capture_dmx(seconds):
+        nonlocal last_sniff, last_sniff_at
+        last_sniff = await asyncio.to_thread(sniff_dmx, seconds=seconds, merger=merger)
+        last_sniff_at = last_sniff.get("captured_at") or datetime.now(timezone.utc).isoformat()
+        return last_sniff
+
+    @app.post("/api/artnet/sniff")
+    async def sniff(request: Request):
+        nonlocal sniff_task
+        body = await _json_object(request)
+        seconds = body.get("seconds", 4.0)
+        if type(seconds) not in (int, float) or (type(seconds) is float and not math.isfinite(seconds)):
+            raise HTTPException(400, "seconds must be a finite number")
+        if sniff_task is not None and not sniff_task.done():
+            raise HTTPException(409, "DMX capture already running")
+        sniff_task = asyncio.create_task(capture_dmx(float(max(0.5, min(10.0, seconds)))))
+        try:
+            result = await asyncio.shield(sniff_task)
+        except OSError as exc:
+            raise HTTPException(503, str(exc)) from exc
+        return {"ok": True, "sniff": result}
+
+    def sniff_status():
+        return {"last_sniff_at": last_sniff_at, "sniff_running": sniff_task is not None and not sniff_task.done()}
+
+    @app.get("/api/diag/upload")
+    async def diag_status():
+        return {**diag_uploader.status(), **sniff_status()}
+
+    @app.post("/api/diag/queue")
+    async def diag_queue(request: Request):
+        if request.headers.get("x-diag-upload") != "1":
+            raise HTTPException(403, "X-Diag-Upload: 1 required")
+        body = await _json_object(request, limit=8192)
+        description = body.get("description", "")
+        if "report_id" not in body or not isinstance(description, str):
+            raise HTTPException(400, "Expected report_id and a text description")
+        report = build_artnet_relay_report(
+            status=await status(), plan=engine.plan, sniff=last_sniff,
+            note=description, panel_version=panel_version(Path(__file__).resolve().parents[1]),
+        )
+        try:
+            result = await asyncio.to_thread(diag_uploader.queue, body["report_id"], report)
+        except UploadError as exc:
+            raise HTTPException(409 if exc.code == "busy" else 400, exc.code) from exc
+        return {**result, **sniff_status()}
 
     @app.post("/api/artnet/config")
     async def configure_artnet(request: Request):
@@ -593,6 +792,23 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
     @app.get("/api/artnet/shows")
     async def shows_list():
         return {"current": engine.show_name, "shows": list_saved_shows(library_dir)}
+
+    @app.post("/api/artnet/shows/new")
+    async def shows_new(request: Request):
+        body = await _json_object(request)
+        name = body.get("name", "New Show")
+        if not isinstance(name, str):
+            raise HTTPException(400, "Show name must be a string")
+        try:
+            plan = create_empty_plan(sanitize_show_name(name), hall=body.get("hall"))
+            save_portable_show(library_dir, plan["show_name"], plan, overwrite=False)
+            show.switch_plan(plan)
+        except FileExistsError as exc:
+            raise HTTPException(409, f"Show {sanitize_show_name(name)!r} already exists") from exc
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"ok": True, "current": engine.show_name, "fixtures": 0, "groups": 0, "scenes": 0,
+                "shows": list_saved_shows(library_dir)}
 
     @app.get("/api/artnet/shows/export")
     async def shows_export():

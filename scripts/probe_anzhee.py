@@ -2,10 +2,12 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import ipaddress
+import json
 from pathlib import Path
 import shlex
 import socket
 import struct
+import sys
 import time
 import uuid
 
@@ -128,20 +130,81 @@ def ramp(sock, ip, universe, channel):
         send(0)
 
 
+def run_diagnostics(args):
+    if not __package__:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from ma2panel.anzhee_import import parse_anzhee_show
+    from ma2panel.artnet_diag import build_artnet_relay_report, sniff_dmx, summarize_artnet_diag
+    from ma2panel.diagnostic_relay import Relay
+    from ma2panel.diagnostic_upload import UploadError
+
+    plan = parse_anzhee_show(args.show) if args.show else {}
+    nodes = []
+    error = None
+    ip = str(args.ip) if args.ip else None
+    if ip and (args.upload_diag or args.broadcast or args.test_light):
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                sock.bind(("", 6454))
+                for node in discover(sock, ip, broadcast=args.broadcast):
+                    base = node["net"] << 8 | node["sub"] << 4
+                    nodes.append({
+                        "ip": ip, "short_name": node["short_name"],
+                        "out_universes": [base + port["sw_out"] for port in node["ports"] if port["output"]],
+                        "in_universes": [base + port["sw_in"] for port in node["ports"] if port["input"]],
+                    })
+                if args.test_light:
+                    ramp(sock, ip, args.universe, args.channel)
+        except OSError as exc:
+            if args.test_light:
+                raise
+            error = str(exc)
+    sniff = sniff_dmx(args.sniff if args.sniff is not None else 5.0)
+    if args.out_json:
+        args.out_json.write_text(json.dumps(sniff, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    status = {"host": ip, "protocol": "both", "dry_run": False, "nodes": nodes, "error": error}
+    if args.upload_diag:
+        report = build_artnet_relay_report(status, plan, sniff)
+        print(report["description"], flush=True)
+        report_id = str(uuid.uuid4())
+        print(f"report_id={report_id}", flush=True)
+        try:
+            receipt = Relay().put(report_id, report)
+        except UploadError as exc:
+            raise SystemExit(f"Ошибка загрузки диагностики: {exc.code}") from exc
+        issue = f" issue=#{receipt['number']}" if "number" in receipt else ""
+        print(f"state={receipt['state']}{issue}")
+    else:
+        print(summarize_artnet_diag(status, plan, sniff))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("ip", type=ipaddress.IPv4Address)
+    parser.add_argument("ip", type=ipaddress.IPv4Address, nargs="?")
     parser.add_argument("--broadcast", action="store_true",
                         help="Разрешить резервный broadcast, если узел не ответит на ArtPoll unicast")
     parser.add_argument("--test-light", action="store_true",
                         help="0–25–0%% за 3 с. Остальные каналы вселенной будут обнулены!")
     parser.add_argument("--universe", type=int, default=0)
     parser.add_argument("--channel", type=int, default=60)
+    parser.add_argument("--sniff", nargs="?", const=5.0, type=float, metavar="SECONDS",
+                        help="Пассивный приём Art-Net и sACN на протяжении 5 с по умолчанию")
+    parser.add_argument("--out-json", type=Path, metavar="PATH", help="Сохранить входящие кадры в JSON")
+    parser.add_argument("--show", type=Path, metavar="FILE.pro", help="Добавить имя и счётчики шоу в отчёт")
+    parser.add_argument("--upload-diag", action="store_true",
+                        help="Отправить диагностический отчёт на diag.shmyrev52.ru")
     args = parser.parse_args()
-    if args.ip.is_multicast or args.ip.is_unspecified or args.ip.is_reserved:
+    if args.ip is None and (args.sniff is None or args.broadcast or args.test_light):
+        parser.error("Нужен IPv4-адрес узла. Для пассивного приёма можно указать --sniff без IP.")
+    if args.ip is not None and (args.ip.is_multicast or args.ip.is_unspecified or args.ip.is_reserved):
         parser.error("Нужен IPv4-адрес одного узла")
     if not 0 <= args.universe <= 32767 or not 1 <= args.channel <= 512:
         parser.error("Art-Net universe 0..32767, канал 1..512")
+    if (args.out_json or args.show) and args.sniff is None and not args.upload_diag:
+        parser.error("--out-json и --show требуют --sniff или --upload-diag")
+    if args.sniff is not None or args.upload_diag:
+        run_diagnostics(args)
+        return
     ip = str(args.ip)
     ports = scan(ip)
     print("Открытые TCP-порты:", ports or "не обнаружены")

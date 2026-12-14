@@ -89,10 +89,10 @@ def test_htp_ltp_blackout_master(plan):
     assert e.render_universes()[1][2:9] == bytes([100, 0, 0, 255, 2, 99, 130])
     e.set_manual([1], "dim", 80)
     e.set_manual([1], "rgb", [0, 100, 0])
-    assert e.render_universes()[1][2:9] == bytes([204, 0, 255, 0, 2, 99, 204])
+    assert e.render_universes()[1][2:9] == bytes([204, 0, 255, 0, 2, 99, 130])
     e.scene_go("red")
     e.master = 50
-    assert e.render_universes()[1][2:9] == bytes([102, 255, 0, 0, 0, 77, 102])
+    assert e.render_universes()[1][2:9] == bytes([102, 255, 0, 0, 0, 77, 65])
     assert e.render_universes()[2][-4:] == bytes([50, 0, 0, 40])
     e.blackout = True
     assert e.render_universes()[1][2:9] == bytes([0, 0, 0, 0, 0, 77, 0])
@@ -134,7 +134,7 @@ def test_capture_and_restore(plan, tmp_path):
     e.set_manual([1], "rgb", [100, 0, 0])
     e.master = 50
     scene = e.capture_scene("Look", "selected", [1])
-    assert scene["dmx_channels"] == {"1": [255, 255, 0, 0, 0, 0, 255]}
+    assert scene["dmx_channels"] == {"1": [255, 255, 0, 0, 0, 0, 0]}
     assert scene["snapshot"]["1"]["rgb"] == [255, 0, 0]
     assert json.loads(path.read_text())["scenes"][-1] == scene
     reloaded = DMXEngine(plan, path)
@@ -197,6 +197,8 @@ def test_luma_ws_and_http(plan, tmp_path):
                 "scene_reorder", "scene_kind_set", "chaser_create", "chaser_generate",
                 "effect_create", "effect_update", "group_save", "group_delete", "layout_save",
                 "fixture_pos", "fixture_update", "plan_save", "plan_editing", "edit_begin", "edit_end",
+                "hall_save", "truss_save", "truss_delete", "focus_marker_save", "focus_marker_delete",
+                "fixture_add", "fixture_delete",
             }
             for group in actions.values():
                 for name, block in group.items():

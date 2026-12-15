@@ -198,7 +198,7 @@ const assert = require('node:assert/strict');
         await category('Diagnostics');
         await page.getByRole('heading', {name:'Diagnostics', exact:true}).waitFor();
         await page.locator('.diag-log-list').waitFor();
-        assert.match(await page.locator('.diag-log-list').innerText(), /\d{2}:\d{2}:\d{2}[\s\S]*\bdim\b/);
+        assert.match(await page.locator('.diag-log-list').innerText(), /\d{2}:\d{2}:\d{2}[\s\S]*select_fixtures/);
         await nav('Layout');
         await page.getByRole('button', {name:'MA2 Layout XML', exact:true}).click();
         const xml = page.getByRole('dialog');

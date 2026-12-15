@@ -5,9 +5,9 @@ import { Children, createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
-import { createServer } from "vite";
+import { createTestViteServer } from "./vite-test-server.mjs";
 
-const vite = await createServer({ server: { middlewareMode: true, hmr: false, ws: false }, appType: "custom" });
+const vite = await createTestViteServer({ server: { middlewareMode: true, hmr: false, ws: false }, appType: "custom" });
 after(() => vite.close());
 const { LanguageProvider } = await vite.ssrLoadModule("/src/Language.jsx");
 const { bridge } = await vite.ssrLoadModule("/src/client.mjs");

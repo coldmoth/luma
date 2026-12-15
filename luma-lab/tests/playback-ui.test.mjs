@@ -2,10 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createElement as element } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { createServer } from "vite";
+import { createTestViteServer } from "./vite-test-server.mjs";
 
 test("local playback controls and uncalibrated follow controls render in the operator UI", async () => {
-  const vite = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });
+  const vite = await createTestViteServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });
   try {
     const { LanguageProvider } = await vite.ssrLoadModule("/src/Language.jsx");
     const { default: Desk } = await vite.ssrLoadModule("/src/ScenesDesk.jsx");

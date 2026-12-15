@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createServer as createHttpServer } from "node:http";
 import { once } from "node:events";
 import { chromium } from "playwright";
-import { createServer } from "vite";
+import { createTestViteServer } from "./vite-test-server.mjs";
 
 const pageSource = `
   <div id="root"></div>
@@ -73,7 +73,7 @@ const pageSource = `
 `;
 
 test("Stage 3 fixture locking", async () => {
-  const vite = await createServer({
+  const vite = await createTestViteServer({
     server: { middlewareMode: true, ws: false },
     appType: "custom",
     plugins: [{
@@ -94,7 +94,8 @@ test("Stage 3 fixture locking", async () => {
     browser = await chromium.launch();
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     await page.route("**/api/artnet/templates", (route) => route.fulfill({ json: [] }));
-    page.setDefaultTimeout(5000);
+    page.setDefaultTimeout(10000);
+    page.setDefaultNavigationTimeout(30000);
     const url = `http://127.0.0.1:${http.address().port}/stage3-test`;
     await page.goto(`${url}#hall`);
     const actions = () => page.evaluate(() => window.actions.splice(0));
@@ -199,8 +200,11 @@ test("Stage 3 fixture locking", async () => {
     await trigger.waitFor({ state: "detached" });
     await popover.waitFor({ state: "detached" });
   } finally {
-    await browser?.close();
-    http.closeAllConnections();
-    await Promise.all([vite.close(), new Promise((resolve) => http.close(resolve))]);
+    try {
+      await browser?.close();
+    } finally {
+      http.closeAllConnections();
+      await Promise.all([vite.close(), new Promise((resolve) => http.close(resolve))]);
+    }
   }
 });

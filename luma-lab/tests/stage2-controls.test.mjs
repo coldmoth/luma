@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createServer as createHttpServer } from "node:http";
 import { once } from "node:events";
 import { chromium } from "playwright";
-import { createServer } from "vite";
+import { createTestViteServer } from "./vite-test-server.mjs";
 
 const fixtures = [
   { id: 1, label: "RGBW", color: "rgb", channels: [{ role: "white" }], type: "par", x: 120, y: 120 },
@@ -12,7 +12,7 @@ const fixtures = [
 const cue = { id: "cue", label: "Test cue", storage: "local", kind: "scene", fade_in_s: 0, fade_out_s: 3 };
 
 test("Stage 2 controls send independent RGBW and cue fade actions and save the selected scene options", async () => {
-  const vite = await createServer({
+  const vite = await createTestViteServer({
     server: { middlewareMode: true, ws: false },
     appType: "custom",
     plugins: [{
@@ -126,7 +126,8 @@ test("Stage 2 controls send independent RGBW and cue fade actions and save the s
     await once(http, "listening");
     browser = await chromium.launch();
     const page = await browser.newPage();
-    page.setDefaultTimeout(5000);
+    page.setDefaultTimeout(10000);
+    page.setDefaultNavigationTimeout(30000);
     await page.goto(`http://127.0.0.1:${http.address().port}/stage2-test`);
     const actions = () => page.evaluate(() => window.actions.splice(0));
     const slider = (channel) => page.locator(`[data-rgbw-channel="${channel}"]`);
@@ -353,8 +354,11 @@ test("Stage 2 controls send independent RGBW and cue fade actions and save the s
     await desk.getByRole("button", { name: "Done" }).click();
     assert.deepEqual(await position(bank), bankPosition);
   } finally {
-    await browser?.close();
-    await vite.close();
-    if (http.listening) await new Promise((resolve) => http.close(resolve));
+    try {
+      await browser?.close();
+    } finally {
+      await vite.close();
+      if (http.listening) await new Promise((resolve) => http.close(resolve));
+    }
   }
 });

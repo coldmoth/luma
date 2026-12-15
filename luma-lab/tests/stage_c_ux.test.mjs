@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement as element } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { createServer } from "vite";
+import { createTestViteServer } from "./vite-test-server.mjs";
 import { en, ru } from "../src/messages.mjs";
 
 test("Russian translations use localized scene terminology", () => {
@@ -32,7 +32,7 @@ test("Stage C controls and statuses have English and Russian translations", () =
 });
 
 test("the MA2 finish status and Art-Net empty-hall card follow setup state", async () => {
-  const vite = await createServer({ server: { middlewareMode: true, ws: false }, optimizeDeps: { noDiscovery: true }, appType: "custom" });
+  const vite = await createTestViteServer({ server: { middlewareMode: true, ws: false }, optimizeDeps: { noDiscovery: true }, appType: "custom" });
   const previousMatchMedia = globalThis.matchMedia;
   globalThis.matchMedia = () => ({ matches: false });
   try {
@@ -68,7 +68,7 @@ test("the MA2 finish status and Art-Net empty-hall card follow setup state", asy
 });
 
 test("demo and import use the Art-Net show API request formats", async (t) => {
-  const vite = await createServer({ server: { middlewareMode: true, ws: false }, optimizeDeps: { noDiscovery: true }, appType: "custom" });
+  const vite = await createTestViteServer({ server: { middlewareMode: true, ws: false }, optimizeDeps: { noDiscovery: true }, appType: "custom" });
   try {
     const { loadArtNetDemoShow, importArtNetShow } = await vite.ssrLoadModule("/src/ArtNetSettings.jsx");
     const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ ok: true }));

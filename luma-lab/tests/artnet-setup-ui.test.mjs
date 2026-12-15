@@ -2,11 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createElement as element } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { createServer } from "vite";
+import { createTestViteServer } from "./vite-test-server.mjs";
 import { en, ru } from "../src/messages.mjs";
 
 test("Art-Net setup controls render only in the relevant modes and settings sections", async () => {
-  const vite = await createServer({ server: { middlewareMode: true, ws: false }, optimizeDeps: { noDiscovery: true }, appType: "custom" });
+  const vite = await createTestViteServer({ server: { middlewareMode: true, ws: false }, optimizeDeps: { noDiscovery: true }, appType: "custom" });
   const previousWindow = globalThis.window;
   try {
     const { LanguageProvider } = await vite.ssrLoadModule("/src/Language.jsx");

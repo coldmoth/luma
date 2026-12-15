@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createServer as createHttpServer } from "node:http";
 import { once } from "node:events";
 import { chromium } from "playwright";
-import { createServer } from "vite";
+import { createTestViteServer } from "./vite-test-server.mjs";
 import { en, ru } from "../src/messages.mjs";
 
 const fixtures = [
@@ -12,7 +12,7 @@ const fixtures = [
 ];
 
 test("Interface settings and bulk fixture height controls", async (t) => {
-  const vite = await createServer({
+  const vite = await createTestViteServer({
     server: { middlewareMode: true, ws: false },
     appType: "custom",
     plugins: [{
@@ -68,7 +68,8 @@ test("Interface settings and bulk fixture height controls", async (t) => {
     await once(http, "listening");
     browser = await chromium.launch();
     const page = await browser.newPage();
-    page.setDefaultTimeout(5000);
+    page.setDefaultTimeout(10000);
+    page.setDefaultNavigationTimeout(30000);
     await page.goto(`http://127.0.0.1:${http.address().port}/bulk-z-test`);
 
     await t.test("Interface shows five enabled inspector switches and the MOCK badge", async () => {
@@ -139,8 +140,11 @@ test("Interface settings and bulk fixture height controls", async (t) => {
       }
     });
   } finally {
-    await browser?.close();
-    await vite.close();
-    if (http.listening) await new Promise((resolve) => http.close(resolve));
+    try {
+      await browser?.close();
+    } finally {
+      await vite.close();
+      if (http.listening) await new Promise((resolve) => http.close(resolve));
+    }
   }
 });

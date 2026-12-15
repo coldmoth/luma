@@ -3,10 +3,10 @@ import { after, test } from "node:test";
 import react from "@vitejs/plugin-react";
 import { createElement as element } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { createServer } from "vite";
+import { createTestViteServer } from "./vite-test-server.mjs";
 import { en, ru } from "../src/messages.mjs";
 
-const vite = await createServer({
+const vite = await createTestViteServer({
   configFile: false,
   plugins: [react()],
   server: { middlewareMode: true, ws: false },

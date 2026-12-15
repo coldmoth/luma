@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { createElement as element } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { chromium } from "playwright";
-import { createServer } from "vite";
+import { createTestViteServer } from "./vite-test-server.mjs";
 import { TAP_RESET_MS } from "../src/bpm.mjs";
 import { en, ru } from "../src/messages.mjs";
 import { activeCues, effectSmoothness, formatNavHash, parseNavState } from "../src/model.mjs";
@@ -44,7 +44,7 @@ test("stage 1 labels exist in EN and RU", () => {
 });
 
 test("downbeat is absent from the closed BPM control, and active cues render empty and populated states", async () => {
-  const vite = await createServer({
+  const vite = await createTestViteServer({
     server: { middlewareMode: true, ws: false },
     optimizeDeps: { noDiscovery: true },
     appType: "custom",
@@ -77,7 +77,7 @@ test("downbeat is absent from the closed BPM control, and active cues render emp
 test("BPM and active cue controls dispatch operator actions in Chromium", {
   skip: existsSync(chromium.executablePath()) ? false : "Playwright Chromium is not installed",
 }, async () => {
-  const vite = await createServer({
+  const vite = await createTestViteServer({
     server: { host: "127.0.0.1", port: 0, ws: false },
     plugins: [{
       name: "stage1-test-fixture",
@@ -147,7 +147,7 @@ test("BPM and active cue controls dispatch operator actions in Chromium", {
     await vite.listen(0);
     browser = await chromium.launch();
     const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
-    await page.goto(`http://127.0.0.1:${vite.httpServer.address().port}/stage1-test`);
+    await page.goto(`http://127.0.0.1:${vite.httpServer.address().port}/stage1-test`, { timeout: 30000 });
     const actions = () => page.evaluate(() => window.operatorActions.splice(0));
     const downbeat = page.locator(".bpm-menu [data-bpm-downbeat]");
     const bpmReadout = page.locator("[data-bpm-readout]");
@@ -287,7 +287,10 @@ test("BPM and active cue controls dispatch operator actions in Chromium", {
       }
     }
   } finally {
-    await browser?.close();
-    await vite.close();
+    try {
+      await browser?.close();
+    } finally {
+      await vite.close();
+    }
   }
 });

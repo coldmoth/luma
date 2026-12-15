@@ -2,10 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer as createHttpServer } from "node:http";
 import { once } from "node:events";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { chromium } from "playwright";
-import { createServer } from "vite";
+import { createTestViteServer } from "./vite-test-server.mjs";
 import {
   DEFAULT_UI_PREFS,
   SCENE_TILE_COL_OPTIONS,
@@ -195,8 +193,7 @@ const pageSource = `
 `;
 
 test("Stage 2 Interface Settings customize Hall, Inspector, Scenes, Console and reset cleanly", async () => {
-  const vite = await createServer({
-    cacheDir: join(tmpdir(), `luma-vite-interface-prefs-${process.pid}`),
+  const vite = await createTestViteServer({
     server: { middlewareMode: true, ws: false },
     appType: "custom",
     plugins: [{
@@ -227,7 +224,7 @@ test("Stage 2 Interface Settings customize Hall, Inspector, Scenes, Console and 
     const url = `http://127.0.0.1:${http.address().port}/interface-prefs-test`;
     const takeActions = () => page.evaluate(() => window.actions.splice(0));
 
-    await page.goto(url);
+    await page.goto(url, { timeout: 30000 });
     await page.locator(".shell").waitFor();
 
     // 1. Default state: density=desktop, blackout double-click confirmation enabled, restore 1-click
@@ -398,8 +395,11 @@ test("Stage 2 Interface Settings customize Hall, Inspector, Scenes, Console and 
       `Desk fader shifted vertically when On Air appeared: ${idleFaderBox.y} -> ${liveFaderBox.y}`,
     );
   } finally {
-    await browser?.close();
-    http.close();
-    await vite.close();
+    try {
+      await browser?.close();
+    } finally {
+      http.close();
+      await vite.close();
+    }
   }
 });

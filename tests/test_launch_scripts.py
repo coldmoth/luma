@@ -165,10 +165,12 @@ def test_mac_launcher_handles_ondemand_conflict(tmp_path, fake_python, answer):
 
 def test_windows_launcher_menu_and_restart_structure():
     script = WIN_START.read_text(encoding="ascii")
-    parse, rest = script.split(":parse_args\n", 1)[1].split(":args_done\n", 1)
+    header, after_parse = script.split(":parse_args\n", 1)
+    parse, rest = after_parse.split(":args_done\n", 1)
     menu, run = rest.split(":run_bridge\n", 1)
+    assert 'set "SHOW_MENU=0"' in header
     assert all(flag in parse for flag in (
-        "--no-menu", "--no-ma2", "--no-browser", "--settings", "--mode", "--driver", "--mock"
+        "--menu", "--no-menu", "--no-ma2", "--no-browser", "--settings", "--mode", "--driver", "--mock"
     ))
     assert 'set "FIRST_RUN_ARGS=%FIRST_RUN_ARGS% --mock"' in parse
     assert "set FIRST_RUN_ARGS=%FIRST_RUN_ARGS% %1" in parse
@@ -176,6 +178,7 @@ def test_windows_launcher_menu_and_restart_structure():
     assert all(option in menu for option in ("[1] Art-Net / sACN", "[2] grandMA2", "[3] Demo (Mock)"))
     assert "--get-mode" in menu and "--set-mode" in menu and "--ensure-lan-bind" in menu
     assert "ma2panel.artnet_settings" in menu
+    assert menu.index(r".updates\recovery.py") < menu.index("ma2panel.artnet_settings")
     onpc = menu.split(":launch_onpc\n", 1)[1]
     assert "ma2panel.launcher" in onpc and "%LAUNCHER_MODE%" in onpc
     assert run.index(r".updates\recovery.py") < run.index("call :launch_onpc") < run.index("bridge.py")

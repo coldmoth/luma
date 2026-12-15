@@ -8,7 +8,7 @@ if not exist "python\python.exe" (
 )
 set "OPEN_PAGE=--open-browser"
 set "LAUNCH_MA2=1"
-set "SHOW_MENU=1"
+set "SHOW_MENU=0"
 set "BRIDGE_ARGS="
 set "FIRST_RUN_ARGS="
 set "EXPLICIT_MODE="
@@ -20,6 +20,11 @@ set "SETTINGS_PATH=%~dp0settings.json"
 if "%~1"=="" goto args_done
 if /i "%~1"=="--no-ma2" (
   set "LAUNCH_MA2=0"
+  shift
+  goto parse_args
+)
+if /i "%~1"=="--menu" (
+  set "SHOW_MENU=1"
   shift
   goto parse_args
 )
@@ -78,7 +83,17 @@ rem Match bridge.py precedence when callers pass more than one mode flag.
 set "EXPLICIT_MODE=%MOCK_ARG%"
 if defined DRIVER_ARG set "EXPLICIT_MODE=%DRIVER_ARG%"
 if defined MODE_ARG set "EXPLICIT_MODE=%MODE_ARG%"
+if defined EXPLICIT_MODE set "SHOW_MENU=0"
 if "%SHOW_MENU%"=="0" goto run_bridge
+
+if exist "%~dp0.updates\recovery.py" (
+  "%~dp0python\python.exe" "%~dp0.updates\recovery.py" --recover "%~dp0."
+  if errorlevel 1 (
+    echo Update recovery failed. Do not start the bridge before resolving this error.
+    pause
+    exit /b 1
+  )
+)
 
 set "SAVED_MODE=ma2"
 for /f "delims=" %%M in ('""%~dp0python\python.exe" -m ma2panel.artnet_settings --settings "%SETTINGS_PATH%" --get-mode"') do (

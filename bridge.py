@@ -18,17 +18,23 @@ if __name__ == '__main__':
 if __name__ == "__main__":
     import argparse
 
-    from ma2panel.artnet_settings import resolve_runtime_mode
-    from ma2panel.safety import read_settings_pair
-
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     parser.add_argument("--mode", choices=("artnet", "ma2", "mock"))
     parser.add_argument("--driver", choices=("ma2", "artnet"))
     parser.add_argument("--mock", action="store_true")
     parser.add_argument("--settings", type=Path, default=Path("settings.json"))
     options, remaining = parser.parse_known_args()
-    stored = read_settings_pair(options.settings)[0]
     selected = options.mode or options.driver or ("mock" if options.mock else None)
+    try:
+        from ma2panel.artnet_settings import resolve_runtime_mode
+        from ma2panel.safety import read_settings_pair
+    except ModuleNotFoundError as exc:
+        if selected == "artnet" or exc.name not in ("ma2panel.artnet_settings", "ma2panel.safety"):
+            raise
+        from ma2panel.bridge import main
+        main()
+        raise SystemExit(0)
+    stored = read_settings_pair(options.settings)[0]
     mode = resolve_runtime_mode(stored, selected)
     if any(arg in remaining for arg in ("--check", "--probe", "--stop")):
         mode = "ma2"

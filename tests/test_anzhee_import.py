@@ -172,23 +172,30 @@ def test_default_probe_only_sends_poll(monkeypatch, capsys, show):
 
     monkeypatch.setattr("sys.argv", ["probe_anzhee.py", "192.0.2.1"])
     monkeypatch.setattr(probe, "scan", lambda ip: [])
-    monkeypatch.setattr(probe.socket, "socket", lambda *args: Socket())
-    home = show.parent / "Local User"
-    path = home / "Desktop" / "soboreeeee.pro"
-    path.parent.mkdir(parents=True)
-    show.rename(path)
-    monkeypatch.setattr(Path, "home", lambda: home)
-    probe.main()
+    with monkeypatch.context() as probe_patch:
+        probe_patch.setattr(probe.socket, "socket", lambda *args: Socket())
+        home = show.parent / "Local User"
+        path = home / "Desktop" / "soboreeeee.pro"
+        path.parent.mkdir(parents=True)
+        show.rename(path)
+        monkeypatch.setattr(Path, "home", lambda: home)
+        probe.main()
     assert sent == [(probe.art_poll(), ("192.0.2.1", 6454))]
     output = capsys.readouterr().out
     assert "Вариант D" in output and "unicast на 192.0.2.1" in output and "--broadcast" in output
     command = shlex.split(output.splitlines()[-1].split(": ", 1)[1])
     assert command == ["python3", "bridge.py", "--driver", "artnet", "--anzhee-show", str(path),
                        "--artnet-host", "192.0.2.1"]
-    run = Mock()
-    monkeypatch.setattr("uvicorn.run", run)
-    run_artnet_server(command[4:])
-    app = run.call_args.args[0]
+    captured = {}
+
+    async def fake_serve(self):
+        captured["app"] = self.config.app
+
+    monkeypatch.setattr("uvicorn.Server.serve", fake_serve)
+    with pytest.raises(SystemExit) as exc:
+        run_artnet_server(command[4:])
+    assert exc.value.code == 0
+    app = captured["app"]
     assert app.state.engine.show_name == "soboreeeee" and app.state.transport.target_host == "192.0.2.1"
 
 

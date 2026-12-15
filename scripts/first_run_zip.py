@@ -17,7 +17,7 @@ import zipfile
 GUARDED = r'''
 import json,runpy,socket,sys
 from pathlib import Path
-record=Path(sys.argv[1]); entry=sys.argv[2]; sys.argv=[entry]
+record=Path(sys.argv[1]); entry=sys.argv[2]; sys.argv=sys.argv[2:]
 sys.path.insert(0,str(Path(entry).parent))
 def guard(event,args):
     if event=='socket.connect':
@@ -73,7 +73,8 @@ def check_program(program, executable, evidence, scenario='pristine'):
         launch_executable = sys._base_executable
         launch_env['__PYVENV_LAUNCHER__'] = sys.executable
     with (evidence/'bridge.log').open('wb') as log:
-        process = subprocess.Popen([launch_executable, '-c', GUARDED, str(record), str(program/'bridge.py')],
+        extra_args = ['--mode', 'ma2'] if sys.platform == 'darwin' else []
+        process = subprocess.Popen([launch_executable, '-c', GUARDED, str(record), str(program/'bridge.py'), *extra_args],
                                    cwd=program, env=launch_env, stdout=log, stderr=subprocess.STDOUT)
         try:
             if fail:

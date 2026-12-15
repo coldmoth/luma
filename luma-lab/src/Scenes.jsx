@@ -268,7 +268,7 @@ export function SceneCardSettings({ scene, disabled, isArtNet, onEditEffect }) {
               >
                 <SegmentedControlItem value="scene" label={t("scenes.kindScene")} />
                 <SegmentedControlItem value="layer" label={t("scenes.kindLayer")} />
-                <SegmentedControlItem value="flash" label="Flash" />
+                <SegmentedControlItem value="flash" label={t("activeCues.flash")} />
                 <SegmentedControlItem value="chaser" label={t("scenes.kindChaser")} />
               </SegmentedControl>
             </div>
@@ -354,7 +354,7 @@ export function SceneKindSwitcher({ scene }) {
   const [open, setOpen] = useState(false);
   const kind = scene.kind || "scene";
   const block = bridge.blockReason("scene_kind_set");
-  const label = kind === "flash" ? "Flash" : t({ scene: "scenes.kindScene", layer: "scenes.kindLayer", chaser: "scenes.kindChaser" }[kind] || "scenes.kindScene");
+  const label = t({ scene: "scenes.kindScene", layer: "scenes.kindLayer", chaser: "scenes.kindChaser", flash: "activeCues.flash" }[kind] || "scenes.kindScene");
   const stop = (e) => e.stopPropagation();
   return <span onClick={stop} onPointerDown={stop} onPointerUp={stop} onDoubleClick={stop}>
     <Popover isOpen={open} onOpenChange={setOpen} placement="below" presentation="popover" padding={3} width={280} label={t("scenes.kindLabel")} content={open && <div onClick={stop} onPointerDown={stop} onPointerUp={stop}><SegmentedControl value={kind} onChange={(next) => { if (!block) { bridge.action({ a: "scene_kind_set", id: scene.id, kind: next }).catch((e) => bridge.report(e)); setOpen(false); } }} label={t("scenes.kindLabel")} size="sm">{["scene", "layer", "chaser"].map((k) => <SegmentedControlItem key={k} value={k} label={t({scene:"scenes.kindScene",layer:"scenes.kindLayer",chaser:"scenes.kindChaser"}[k])} />)}</SegmentedControl></div>}>
@@ -1257,7 +1257,7 @@ export function RecordSceneModal({ state, onClose }) {
         <SegmentedControl value={kind} onChange={setKind} label={t("scenes.kindLabel")} layout="fill" size="sm">
           <SegmentedControlItem value="scene" label={t("scenes.kindScene")} />
           <SegmentedControlItem value="layer" label={t("scenes.kindLayer")} />
-          <SegmentedControlItem value="flash" label="Flash" />
+          <SegmentedControlItem value="flash" label={t("activeCues.flash")} />
         </SegmentedControl>
         <small className="muted">{t({
           scene: "scenes.recordSceneHint",
@@ -1585,9 +1585,7 @@ export default function Scenes({
               .catch((e) => bridge.report(e))
           }
         />
-        <p>
-          {t("scenes.fadeHint")}
-        </p>
+        {!artNet && <p>{t("scenes.fadeHint")}</p>}
       </div>
       {groupByKind && filter === "all" && groupPlaybackScenes(allScenes).length > 1 ? groupPlaybackScenes(allScenes).map(group => <section className="scenes-group" key={group.key}><div className="scenes-group-head"><h3>{t({ scene: "scenes.filterScenes", layer: "scenes.filterLayers", flash: "scenes.filterFlash", chaser: "scenes.filterChasers" }[group.kind])}</h3><Badge variant="neutral" label={String(group.scenes.length)} /></div><SceneCards state={state} slots={slots} filter={group.kind} full deleteMode={deleteMode} selectedDeleteIds={selectedDeleteIds} onToggleDeleteSelect={toggleDeleteSelect} onQuickDelete={quickDeleteScene} onEditEffect={onEditEffect} tileCols={tileCols} showFadeBadge={showFadeBadge} /></section>) : <SceneCards state={state} slots={slots} filter={filter} full deleteMode={deleteMode} selectedDeleteIds={selectedDeleteIds} onToggleDeleteSelect={toggleDeleteSelect} onQuickDelete={quickDeleteScene} onEditEffect={onEditEffect} tileCols={tileCols} showFadeBadge={showFadeBadge} />}
       </>}

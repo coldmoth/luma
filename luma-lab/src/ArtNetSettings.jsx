@@ -47,6 +47,20 @@ async function postJson(url, payload, failure) {
   return data;
 }
 
+export function loadArtNetDemoShow(failure) {
+  return postJson("/api/artnet/shows/demo", {}, failure);
+}
+
+export async function importArtNetShow(format, file, failure) {
+  const res = await fetch(
+    `/api/artnet/shows/import-${format}?name=${encodeURIComponent(file.name)}`,
+    { method: "POST", body: file },
+  );
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.ok === false) throw new Error(data.detail || data.err || failure);
+  return data;
+}
+
 export function DeskSniffCard({ t: translate } = {}) {
   const { t: defaultTranslate } = useLanguage();
   const t = translate ?? defaultTranslate;
@@ -263,45 +277,30 @@ export default function ArtNetSettings({
     }
   }
 
-  async function uploadAnzheePro(file) {
-    if (!file) return;
+  async function loadDemoShow() {
+    if (busyShow) return;
     setBusyShow(true);
     setErr("");
     setNotice("");
     try {
-      const res = await fetch(
-        `/api/artnet/shows/import-anzhee?name=${encodeURIComponent(file.name)}`,
-        { method: "POST", body: file },
-      );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.detail || res.statusText);
-      setShows(Array.isArray(data.shows) ? data.shows : []);
-      setNotice(
-        t("artnet.importSuccess", {
-          name: data.current,
-          fixtures: data.fixtures,
-          scenes: data.scenes,
-        }),
-      );
-    } catch (e) {
-      setErr(e.message || String(e));
+      const data = await loadArtNetDemoShow(t("artnet.demoShowError"));
+      if (Array.isArray(data.shows)) setShows(data.shows);
+      else await refreshShows();
+      setNotice(t("artnet.demoShowLoaded"));
+    } catch (error) {
+      setErr(error.message || t("artnet.demoShowError"));
     } finally {
       setBusyShow(false);
     }
   }
 
-  async function uploadLumaJson(file) {
-    if (!file) return;
+  async function uploadShow(format, file) {
+    if (busyShow || !file) return;
     setBusyShow(true);
     setErr("");
     setNotice("");
     try {
-      const res = await fetch(
-        `/api/artnet/shows/import-luma?name=${encodeURIComponent(file.name)}`,
-        { method: "POST", body: file },
-      );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.detail || res.statusText);
+      const data = await importArtNetShow(format, file, t("artnet.showImportError"));
       setShows(Array.isArray(data.shows) ? data.shows : []);
       setNotice(
         t("artnet.importSuccess", {
@@ -665,6 +664,7 @@ export default function ArtNetSettings({
             </form>
 
             <div className="artnet-upload-row">
+              <Button size="sm" variant="secondary" label={t("artnet.loadDemoShow")} isDisabled={busyShow} onClick={loadDemoShow} />
               <label className="show-upload-label artnet-file-btn">
                 <span>{t("artnet.importAnzheeBtn")}</span>
                 <input
@@ -673,7 +673,7 @@ export default function ArtNetSettings({
                   disabled={busyShow}
                   onChange={(e) => {
                     const file = e.target.files?.[0];
-                    if (file) uploadAnzheePro(file);
+                    if (file) uploadShow("anzhee", file);
                     e.target.value = "";
                   }}
                 />
@@ -687,7 +687,7 @@ export default function ArtNetSettings({
                   disabled={busyShow}
                   onChange={(e) => {
                     const file = e.target.files?.[0];
-                    if (file) uploadLumaJson(file);
+                    if (file) uploadShow("luma", file);
                     e.target.value = "";
                   }}
                 />

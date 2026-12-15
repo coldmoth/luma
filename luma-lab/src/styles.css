@@ -677,6 +677,36 @@ h1 {
   place-items: center;
   color: var(--sub);
 }
+.artnet-empty-hall {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  overflow: auto;
+  padding: 12px;
+  pointer-events: none;
+}
+.artnet-empty-hall-card {
+  width: min(100%, 480px);
+  margin: auto;
+  pointer-events: auto;
+}
+.artnet-empty-hall-heading,
+.artnet-empty-hall-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.artnet-empty-hall-heading h2 {
+  margin: 0;
+}
+.artnet-empty-hall-card > p {
+  margin: 8px 0 16px;
+  color: var(--sub);
+}
+.artnet-empty-hall-actions {
+  margin-top: 8px;
+}
 .section-heading {
   display: flex;
   align-items: center;

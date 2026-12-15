@@ -268,6 +268,8 @@ class DMXEngine:
         self._locked = self._valid_locks(self.plan, self.patch)
         self.scene_faders, self.scene_targets, self.scene_running = {}, {}, {}
         self.flashing = {}
+        self.flash_levels: dict[str, float] = {}
+        self._flash_modes: dict[str, str] = {}
         self._order = 0
         self._manual_order, self._scene_order, self._flash_order = {}, {}, {}
         self._ramps = {}
@@ -327,6 +329,8 @@ class DMXEngine:
         self.scene_targets.clear()
         self.scene_running.clear()
         self.flashing.clear()
+        self.flash_levels.clear()
+        self._flash_modes.clear()
         self._scene_order.clear()
         self._flash_order.clear()
         self._ramps.clear()
@@ -407,7 +411,7 @@ class DMXEngine:
 
     def has_active_effects(self) -> bool:
         for sid, scene in self.scenes.items():
-            if (scene.get("effect") is not None or scene.get("effects")) and (sid in self.flashing or self.scene_faders.get(sid, 0) > 0):
+            if (scene.get("effect") is not None or scene.get("effects")) and (sid in self.flashing or self.flash_levels.get(sid, 0) > 0 or self.scene_faders.get(sid, 0) > 0):
                 return True
         return False
 
@@ -448,9 +452,10 @@ class DMXEngine:
             raise
         for mapping in (self.scenes, self.scene_targets, self.scene_faders, self.scene_running,
                         self._scene_order, self._flash_order, self.flashing, self._effect_phase_bias,
-                        self._live_effects):
+                        self._live_effects, self.flash_levels, self._flash_modes):
             mapping.pop(sid, None)
         self._ramps.pop((sid, "scene"), None)
+        self._ramps.pop((sid, "flash"), None)
 
     def _ramp(self, key, start, target, fade, now):
         self._ramps[key] = (now, fade, start, target)
@@ -482,6 +487,11 @@ class DMXEngine:
             if attr == "scene":
                 self.scene_faders[ident] = value
                 self.scene_running[ident] = value > 0 or end > 0
+            elif attr == "flash":
+                self.flash_levels[ident] = value
+                if t == 1 and value <= 0 and ident not in self.flashing:
+                    self.flash_levels.pop(ident, None)
+                    self._flash_order.pop(ident, None)
             else:
                 self.manual[ident][attr] = value
 
@@ -512,17 +522,30 @@ class DMXEngine:
             self.tick(time.monotonic() if now is None else now)
             for other_id, other in self.scenes.items():
                 if other_id != sid and (other.get("kind") or "scene") == "scene" and (
-                    self.scene_faders.get(other_id, 0) > 0 or self.scene_targets.get(other_id, 0) > 0 or other_id in self.flashing
+                    self.scene_faders.get(other_id, 0) > 0 or self.scene_targets.get(other_id, 0) > 0 or other_id in self.flashing or self.flash_levels.get(other_id, 0) > 0
                 ):
-                    if other_id in self.flashing:
-                        self.scene_faders[other_id] = 100
+                    if other_id in self.flashing or self.flash_levels.get(other_id, 0) > 0:
+                        self.scene_faders[other_id] = max(self.scene_faders[other_id], self.flash_levels.get(other_id, 0))
+                        self._scene_order[other_id] = max(self._scene_order.get(other_id, 0), self._flash_order.get(other_id, 0))
                     self.flashing.pop(other_id, None)
+                    self.flash_levels.pop(other_id, None)
+                    self._flash_modes.pop(other_id, None)
+                    self._ramps.pop((other_id, "flash"), None)
                     self._flash_order.pop(other_id, None)
                     self._level(other_id, 0, effective_fade, now, False)
         self._level(sid, 100, effective_fade, now, True)
 
     def scene_off(self, sid, fade=None, now=None):
+        t = time.monotonic() if now is None else now
+        self.tick(t)
+        flash_level = self.flash_levels.get(sid, 0)
+        if sid in self.flashing or flash_level > 0:
+            self.scene_faders[sid] = max(self.scene_faders.get(sid, 0), flash_level)
+            self._scene_order[sid] = max(self._scene_order.get(sid, 0), self._flash_order.get(sid, 0))
         self.flashing.pop(sid, None)
+        self.flash_levels.pop(sid, None)
+        self._flash_modes.pop(sid, None)
+        self._ramps.pop((sid, "flash"), None)
         self._flash_order.pop(sid, None)
         if fade is None:
             fade = self.scenes[sid].get("fade_out_s")
@@ -530,7 +553,7 @@ class DMXEngine:
             effect = self.scenes[sid].get("effect")
             if effect and effect.get("type") == "blinder":
                 fade = effect.get("release_s", 0.35)
-        self._level(sid, 0, self.plan["scene_fade"] if fade is None else fade, now, False)
+        self._level(sid, 0, self.plan["scene_fade"] if fade is None else fade, t, False)
 
     def scene_fader(self, sid, level, now=None):
         self._level(sid, level, 0, now, False)
@@ -538,19 +561,39 @@ class DMXEngine:
     def set_blackout(self, active: bool):
         if active:
             self.flashing.clear()
+            self.flash_levels.clear()
+            self._flash_modes.clear()
+            self._ramps = {k: v for k, v in self._ramps.items() if k[1] != "flash"}
             self._flash_order.clear()
         if active != self.blackout:
             self.blackout = active
             self.blackout_epoch += 1
 
-    def scene_flash_start(self, sid, now=None):
+    def scene_flash_start(self, sid, now=None, *, mode=None):
         if self.blackout:
             raise ValueError("Flash disabled during blackout")
         if sid not in self.scenes:
             raise ValueError("Unknown scene")
+        scene = self.scenes[sid]
+        mode = mode if mode is not None else scene.get("flash_mode") or "flash"
+        if mode not in {"temp", "flash"}:
+            raise ValueError("Invalid flash mode")
+        now = time.monotonic() if now is None else now
+        self.tick(now)
         self._order += 1
         self._flash_order[sid] = self._order
-        self.flashing[sid] = (time.monotonic() if now is None else now) + 3
+        self.flashing[sid] = now + 3
+        self._flash_modes[sid] = mode
+        self._ramps.pop((sid, "flash"), None)
+        start = max(self.flash_levels.get(sid, 0.0), self.scene_faders.get(sid, 0.0))
+        fade = scene.get("fade_in_s")
+        if fade is None:
+            fade = scene.get("fade_s")
+        if fade is None:
+            fade = self.plan["scene_fade"]
+        self.flash_levels[sid] = start if mode == "temp" and fade > 0 and start < 100 else 100.0
+        if mode == "temp" and fade > 0 and start < 100:
+            self._ramp((sid, "flash"), start, 100.0, fade, now)
 
     def scene_flash_ping(self, sid, now=None):
         if self.blackout:
@@ -560,18 +603,37 @@ class DMXEngine:
             self.flashing[sid] = now + 3
 
     def scene_flash_stop(self, sid, now=None):
+        now = time.monotonic() if now is None else now
         was_flashing = self.flashing.pop(sid, None) is not None
+        scene = self.scenes.get(sid)
+        mode = self._flash_modes.pop(sid, None) or (scene.get("flash_mode") if scene else None) or "flash"
+        if mode == "temp":
+            if was_flashing and scene:
+                self._tick_ramps(now)
+                effect = scene.get("effect") or {}
+                fade = scene.get("fade_out_s")
+                if fade is None:
+                    fade = effect.get("release_s", 0) if effect.get("type") == "blinder" and effect.get("release_s", 0) > 0 else self.plan["scene_fade"]
+                cur = self.flash_levels.get(sid, 100.0)
+                if fade > 0 and cur > 0:
+                    self._ramp((sid, "flash"), cur, 0.0, fade, now)
+                else:
+                    self._ramps.pop((sid, "flash"), None)
+                    self.flash_levels.pop(sid, None)
+                    self._flash_order.pop(sid, None)
+            return
+        self._ramps.pop((sid, "flash"), None)
+        self.flash_levels.pop(sid, None)
         self._flash_order.pop(sid, None)
-        if was_flashing and sid in self.scenes:
-            effect = self.scenes[sid].get("effect")
+        if was_flashing and scene:
+            effect = scene.get("effect")
             if effect and effect.get("type") == "blinder" and effect.get("release_s", 0) > 0 and self.scene_faders.get(sid, 0) == 0:
-                t = time.monotonic() if now is None else now
                 self._order += 1
                 self._scene_order[sid] = self._order
                 self.scene_faders[sid] = 100.0
                 self.scene_running[sid] = True
                 self.scene_targets[sid] = 0.0
-                self._ramp((sid, "scene"), 100.0, 0.0, float(effect["release_s"]), t)
+                self._ramp((sid, "scene"), 100.0, 0.0, float(effect["release_s"]), now)
 
     def set_manual(self, ids, attr, value, fade=0, now=None):
         now = time.monotonic() if now is None else now
@@ -718,10 +780,10 @@ class DMXEngine:
     def _active_scene_entries(self):
         entries = []
         for sid, scene in self.scenes.items():
-            level = 100 if sid in self.flashing else self.scene_faders[sid]
+            level = max(self.flash_levels.get(sid, 0.0), self.scene_faders[sid])
             if level <= 0:
                 continue
-            tier = 2 if sid in self.flashing else 0 if (scene.get("kind") or "scene") == "scene" else 1
+            tier = 2 if self.flash_levels.get(sid, 0.0) > 0 else 0 if (scene.get("kind") or "scene") == "scene" else 1
             order = self._flash_order.get(sid, 0) if tier == 2 else self._scene_order.get(sid, 0)
             entries.append((tier, order, sid, scene, level))
         return sorted(entries, key=lambda entry: (entry[0], entry[1]))
@@ -1137,6 +1199,52 @@ class DMXEngine:
             if live_before is None:
                 self._live_effects.pop(sid, None)
             else:
+                self._live_effects[sid] = live_before
+            raise
+        return scene
+
+    def update_chaser(self, sid, *, direction=None, step_fade=None):
+        if sid not in self.scenes:
+            raise ValueError("Unknown scene")
+        if direction is None and step_fade is None:
+            raise ValueError("Missing chaser parameters")
+        if direction is not None and direction not in {"forward", "backward", "bounce", "random"}:
+            raise ValueError("Invalid direction")
+        if step_fade is not None:
+            step_fade = number(step_fade, 0, 100)
+        scene = self.scenes[sid]
+        before = scene.copy()
+        live_before = self._live_effects.get(sid)
+        chaser = dict(scene.get("chaser") or {})
+        if direction is not None:
+            chaser["direction"] = direction
+        if step_fade is not None:
+            chaser["step_fade"] = step_fade
+        def updated(effect):
+            effect = effect.copy()
+            has_direction = "direction" in effect
+            if direction is not None and has_direction:
+                effect["direction"] = direction
+            if step_fade is not None and effect.get("type") == "step_chaser":
+                effect["step_fade"] = step_fade
+            validated = validate_effect(effect, self.patch, self.scenes)
+            if direction is not None and has_direction and validated.get("direction") != direction:
+                raise ValueError(f"Direction {direction!r} is not supported by {effect.get('type')}")
+            return validated
+        primary = updated(self._live_effects.get(sid, scene["effect"])) if scene.get("effect") is not None else None
+        effects = [updated(effect) for effect in scene.get("effects", [])]
+        scene["chaser"] = chaser
+        if primary is not None:
+            scene["effect"] = primary
+            self._live_effects.pop(sid, None)
+        if "effects" in scene:
+            scene["effects"] = effects
+        try:
+            self.save()
+        except Exception:
+            scene.clear()
+            scene.update(before)
+            if live_before is not None:
                 self._live_effects[sid] = live_before
             raise
         return scene

@@ -7,6 +7,7 @@ import { ButtonGroup } from "@astryxdesign/core/ButtonGroup";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { Popover } from "@astryxdesign/core/Popover";
 import { Switch } from "@astryxdesign/core/Switch";
+import ArtNetEmptyHall, { showArtNetEmptyHall } from "./ArtNetEmptyHall.jsx";
 import { deskOnline } from "./client.mjs";
 import { DesignGlyph } from "./DesignGlyphs.jsx";
 import { availableGroupIds, isLocal } from "./FixturesWorkspace.jsx";
@@ -59,6 +60,8 @@ export default function Stage({
   setBeams,
   onSelect,
   onSelectMany,
+  onOpenFixtures,
+  onOpenConnection,
   editing = false,
   onPlace,
   onPlaceMany,
@@ -2222,6 +2225,9 @@ export default function Stage({
 
         {!state.config && (
           <div className="stage-empty">{t(state.status?.mock ? "hall.connectingMock" : "hall.connectingDesk")}</div>
+        )}
+        {showArtNetEmptyHall(state, fixtures, editing, draftIds) && (
+          <ArtNetEmptyHall onOpenFixtures={onOpenFixtures} onOpenConnection={onOpenConnection} />
         )}
 
         {/* Marker Popover (Hall mode, when no fixtures selected) */}

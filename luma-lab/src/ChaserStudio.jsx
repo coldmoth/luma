@@ -1364,7 +1364,7 @@ export default function ChaserStudio({ state, editScene = null, onClose, onOverl
                             <strong className="chaser-live-step-title">
                               {st.label || t("chaser.stepLabel", { num: idx + 1 })}
                             </strong>
-                            <small className="muted">Cue {st.cue}</small>
+                            <small className="muted">{t("chaser.draftCueLabel", { num: st.cue })}</small>
                           </div>
                           {Array.isArray(st.preview) && st.preview.length > 0 && (
                             <div className="chaser-step-dots" aria-hidden="true">

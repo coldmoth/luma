@@ -238,7 +238,7 @@ def test_luma_ws_and_http(plan, tmp_path):
                 "white", "fixture_mute", "fixture_release", "fixture_lock", "scene_set_fade",
                 "scene_off", "scene_fader", "scene_flash_start", "scene_flash_stop", "scene_flash_ping",
                 "scene_create", "scene_local_update", "scene_rename", "scene_delete", "scene_fade_set", "scene_fade",
-                "scene_reorder", "scene_kind_set", "chaser_create", "chaser_generate",
+                "scene_reorder", "scene_kind_set", "chaser_create", "chaser_generate", "chaser_update",
                 "effect_create", "effect_update", "effect_tune", "group_save", "group_delete", "layout_save",
                 "fixture_pos", "fixture_update", "plan_save", "plan_editing", "edit_begin", "edit_end",
                 "hall_save", "truss_save", "truss_delete", "focus_marker_save", "focus_marker_delete",

@@ -33,6 +33,7 @@ from .artnet_plan_ops import (
     save_truss,
     update_fixture,
 )
+from .artnet_demo import build_demo_plan
 from .artnet_shows import (
     default_empty_plan,
     delete_portable_show,
@@ -54,11 +55,11 @@ PLAN_EDITS = PLAN_SAVES.keys() | PLAN_DELETES.keys() | {"fixture_add", "fixture_
 EDITS = PLAN_EDITS | {"group_save", "group_delete", "fixture_pos", "layout_save", "plan_save",
          "scene_create", "scene_local_update", "scene_delete", "scene_rename", "scene_reorder",
          "scene_kind_set", "scene_fade_set", "scene_fade", "scene_set_fade",
-         "chaser_create", "chaser_generate", "effect_create", "effect_update"}
+         "chaser_create", "chaser_generate", "chaser_update", "effect_create", "effect_update"}
 OUTPUT_ACTIONS = {"programmer_clear", "dim", "color", "zoom", "focus", "strobe", "pan", "tilt",
                   "white", "fixture_mute", "fixture_release", "fixture_lock",
                   "master", "blackout", "blackout_clear", "scene_go", "scene_off", "scene_fader",
-                  "scene_flash_start", "scene_flash_stop", "scene_delete", "effect_phase_reset", "effect_tune"}
+                  "scene_flash_start", "scene_flash_stop", "scene_delete", "effect_phase_reset", "effect_tune", "chaser_update"}
 SUPPORTED = EDITS | OUTPUT_ACTIONS | {"select_fixtures", "select_group", "clear", "bpm_set",
                                      "bpm_tap", "speed_master_set", "scene_flash_ping",
                                      "plan_editing", "edit_begin", "edit_end"}
@@ -66,7 +67,8 @@ ACTIONS = {category: dict.fromkeys(sorted(names)) for category, names in READINE
 ACTIONS["plan"].update(dict.fromkeys(["fixture_pos", "fixture_update", "plan_save", "scene_fade_set",
                                       "scene_set_fade", "effect_create", "effect_update"]))
 ACTIONS["plan"].update(dict.fromkeys(PLAN_EDITS))
-ACTIONS["light"].update(dict.fromkeys(["pan", "tilt", "effect_phase_reset", "bpm_tap", "speed_master_set", "effect_tune"]))
+ACTIONS["plan"].update(dict.fromkeys(["chaser_update"]))
+ACTIONS["light"].update(dict.fromkeys(["pan", "tilt", "effect_phase_reset", "bpm_tap", "speed_master_set", "effect_tune", "chaser_update"]))
 ACTIONS["light"].update(dict.fromkeys(["white", "fixture_mute", "fixture_release", "fixture_lock"]))
 ACTIONS["general"].update(dict.fromkeys(sorted((FULL | SIMPLE) - set().union(*ACTIONS.values()))))
 
@@ -316,6 +318,11 @@ class _ArtNetEngine(DMXEngine):
                      if fid not in prepared.patch or patch[2] != prepared.patch[fid][2]}
         prepared.save()
         with self._manual_lock:
+            self.flashing.clear()
+            self.flash_levels.clear()
+            self._flash_modes.clear()
+            self._flash_order.clear()
+            self._ramps = {k: v for k, v in self._ramps.items() if k[1] != "flash"}
             self._locked = {k: v.copy() for k, v in prepared._locked.items()}
             if discarded:
                 self.release_fixtures(list(discarded))
@@ -452,7 +459,7 @@ class _Show:
 
     def scenes(self):
         e = self.engine
-        running = {sid: on or sid in e.flashing for sid, on in e.scene_running.items()}
+        running = {sid: on or sid in e.flashing or e.flash_levels.get(sid, 0) > 0 for sid, on in e.scene_running.items()}
         meta = {"source": "artnet", "freshness": "stale" if self.output_error else "fresh",
                 "updated_at": time.time()}
         return {"running": running, "running_meta": dict.fromkeys(running, meta),
@@ -479,7 +486,7 @@ class _Show:
             raise ValueError("Invalid action")
         if a in EDITS and msg.get("config_revision", self.revision) != self.revision:
             raise ValueError("Stale configuration")
-        if (a.startswith("scene_") or a in {"effect_update", "effect_tune"}) and sid is not None and a != "scene_create":
+        if (a.startswith("scene_") or a in {"effect_update", "effect_tune", "chaser_update"}) and sid is not None and a != "scene_create":
             if sid not in e.scenes or msg.get("scene_identity", e.scenes[sid]["identity"]) != e.scenes[sid]["identity"]:
                 raise ValueError("Unknown or stale scene")
         if a == "select_fixtures":
@@ -532,6 +539,11 @@ class _Show:
             e.set_speed_master(msg.get("v", msg.get("factor", 1.0)))
         elif a == "effect_phase_reset":
             e.reset_effect_phase()
+        elif a == "chaser_update":
+            e.tick(time.monotonic())
+            scene = e.update_chaser(msg["id"], direction=msg.get("direction"), step_fade=msg.get("step_fade"))
+            self.version += 1
+            return {"scene": scene}
         elif a == "effect_tune":
             persist = msg.get("persist", True)
             if type(persist) is not bool:
@@ -565,7 +577,14 @@ class _Show:
                 raise ValueError("Flash disabled during blackout")
             token = (owner, msg.get("flash_token"))
             if a == "scene_flash_start":
-                e.scene_flash_start(sid)
+                if sid not in e.scenes:
+                    raise ValueError("Unknown scene")
+                mode = msg.get("mode")
+                if mode is None:
+                    mode = e.scenes[sid].get("flash_mode") or "temp"
+                if mode not in {"temp", "flash"}:
+                    raise ValueError("Invalid flash mode")
+                e.scene_flash_start(sid, mode=mode)
                 self.flash_owners[sid] = token
             elif self.flash_owners.get(sid) == token:
                 if a == "scene_flash_ping":
@@ -625,7 +644,7 @@ class _Show:
             self.flush(frames, now)
             changed = previous != frames
             previous = frames
-            state = (dict(e.scene_faders), dict(e.scene_running), set(e.flashing), e.master, e.bpm, e.speed_master, e.blackout)
+            state = (dict(e.scene_faders), dict(e.scene_running), set(e.flashing), dict(e.flash_levels), e.master, e.bpm, e.speed_master, e.blackout)
             mstat = self.merger.status(now)
             current_status = (mstat["enabled"], mstat["active"], tuple(mstat["sources"]), mstat["error"],
                               e.manual_override_state())
@@ -743,7 +762,7 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
                                err=show.output_error, code="action_failed")
                 await queue.put(json.dumps(ack))
                 # Local state changes survive a failed send and will be retried on the next tick.
-                if msg["a"] in EDITS or msg["a"] == "effect_tune":
+                if msg["a"] in EDITS or msg["a"] in {"effect_tune", "chaser_update"}:
                     show.broadcast(show.config())
                 if msg["a"] in PLAN_EDITS:
                     frames = show.render_merged(time.monotonic())
@@ -961,6 +980,25 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
         except (ValueError, OSError) as exc:
             raise HTTPException(400, str(exc)) from exc
         return {"ok": True, "current": engine.show_name, "fixtures": 0, "groups": 0, "scenes": 0,
+                "shows": list_saved_shows(library_dir)}
+
+    @app.post("/api/artnet/shows/demo")
+    async def shows_demo(request: Request):
+        body = await _json_object(request)
+        name, save = body.get("name", "Демо-зал"), body.get("save", True)
+        if not isinstance(name, str) or type(save) is not bool:
+            raise HTTPException(400, "Invalid name or save flag")
+        try:
+            plan = build_demo_plan(sanitize_show_name(name))
+            show._validate_universes(plan)
+            prepared = engine.prepare_plan(plan)
+            if save:
+                save_portable_show(library_dir, plan["show_name"], prepared.plan)
+            show.switch_plan(prepared.plan, persist=save)
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"ok": True, "current": engine.show_name, "fixtures": len(engine.fixtures),
+                "groups": len(engine.plan["groups"]), "scenes": len(engine.scenes),
                 "shows": list_saved_shows(library_dir)}
 
     @app.get("/api/artnet/shows/export")

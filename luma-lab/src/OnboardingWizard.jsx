@@ -29,6 +29,11 @@ const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 const UNCONFIGURED_HOST = "ma2-unconfigured.invalid";
 const RESTART_TIMEOUT_MS = 25000;
 
+export function wizardFinishStatus(ma2Ready, fixturesCount) {
+  if (!ma2Ready) return "disconnected";
+  return fixturesCount > 0 ? "ready" : "no_fixtures";
+}
+
 function MenuPath({ items }) {
   return (
     <span className="wizard-menu-path" aria-label={items.join(" -> ")}>
@@ -445,6 +450,8 @@ export default function OnboardingWizard({ state, onClose, onOpenHall, onOpenLay
   const planSelection = state.status?.plan_selection;
   const planDecision = planSelection?.state === "operator" ? planSelection : null;
   const fixtures = state.config?.fixtures || [];
+  const finishStatus = wizardFinishStatus(ma2Ready, fixtures.length);
+  const finishReady = finishStatus === "ready";
   const scenes = state.config?.scenes || [];
   const ma2Layout = state.config?.ma2_layout || null;
   const connectBlock = bridge.blockReason("link_connect");
@@ -1238,9 +1245,10 @@ export default function OnboardingWizard({ state, onClose, onOpenHall, onOpenLay
             {step === 3 && (
               <div className="wizard-step-pane" data-wizard-step="3">
                 <div className="wizard-step-head">
-                  <h3>{t("wizard.step3.title")}</h3>
-                  <p>{t("wizard.step3.intro")}</p>
+                  <h3>{t(finishReady ? "wizard.step3.title" : `wizard.step3.${finishStatus}.title`)}</h3>
+                  {finishReady && <p>{t("wizard.step3.intro")}</p>}
                 </div>
+                {!finishReady && <Banner status="warning" title={t(`wizard.step3.${finishStatus}.hint`)} />}
 
                 <Card variant="default" padding={4} className="wizard-summary-card">
                   <div className="wizard-summary-grid">
@@ -1248,8 +1256,8 @@ export default function OnboardingWizard({ state, onClose, onOpenHall, onOpenLay
                       <small>{t("wizard.step3.summaryShow")}</small>
                       <strong>{deskShow || planShow}</strong>
                       <Badge
-                        variant={isMock ? "info" : ma2Ready ? "success" : "warning"}
-                        label={isMock ? t("wizard.step1.liveMockBadge") : ma2Ready ? t("wizard.step1.liveConnectedBadge") : t(bridge.connectionKey())}
+                        variant={finishReady ? "success" : "warning"}
+                        label={t(finishReady && isMock ? "wizard.step1.liveMockBadge" : `wizard.step3.${finishStatus}.badge`)}
                       />
                     </div>
                     <div className="wizard-summary-tile">
@@ -1384,12 +1392,22 @@ export default function OnboardingWizard({ state, onClose, onOpenHall, onOpenLay
                 />
               )}
               {step === 3 && (
-                <Button
-                  label={t("wizard.step3.openConsole")}
-                  variant="primary"
-                  size="md"
-                  onClick={onOpenHall}
-                />
+                <>
+                  {finishStatus === "disconnected" && (
+                    <Button
+                      label={t("wizard.step3.checkConnection")}
+                      variant="secondary"
+                      size="md"
+                      onClick={() => setStep(1)}
+                    />
+                  )}
+                  <Button
+                    label={t("wizard.step3.openConsole")}
+                    variant="primary"
+                    size="md"
+                    onClick={onOpenHall}
+                  />
+                </>
               )}
             </div>
           </div>

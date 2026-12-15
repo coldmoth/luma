@@ -1110,6 +1110,8 @@ export default function App() {
                 selection={draftIds ?? state.selected}
                 onSelect={toggleHallFixture}
                 onSelectMany={selectManyHall}
+                onOpenFixtures={() => setPage("fixtures")}
+                onOpenConnection={() => openSettings("connection")}
                 selectionReady={ready}
                 clearReady={bridge.ready("clear")}
                 draftIds={draftIds}

@@ -304,7 +304,7 @@ function DeskChannel({
         <small className="desk-ch-meta">
           <span title={meta}>{meta}</span>
           {(flashing || on || kind === "flash") && (
-            <span className="desk-live-tag">{flashing || kind === "flash" ? "FLASH" : "ON AIR"}</span>
+            <span className="desk-live-tag">{flashing || kind === "flash" ? t("scenes.flashActionUpper") : "ON AIR"}</span>
           )}
         </small>
 
@@ -336,7 +336,7 @@ function DeskChannel({
             className={`desk-flash-button is-primary ${flashing ? "active" : ""}`}
             disabled={reordering || !!flashBlock}
             aria-describedby={flashReasonId}
-            title={errorMessage(flashBlock, t) || "Flash"}
+            title={errorMessage(flashBlock, t) || t("activeCues.flash")}
             onPointerDown={(e) => {
               if (reordering || flashBlock) return;
               if (e.button !== 0 && e.pointerType === "mouse") return;
@@ -348,7 +348,7 @@ function DeskChannel({
             onPointerCancel={(e) => stopFlash(scene.id, e.pointerId)}
             onLostPointerCapture={(e) => stopFlash(scene.id, e.pointerId)}
           >
-            {kind === "flash" ? "FLASH" : <><Icon name="zap" size={12} /> <span>FLASH</span></>}
+            {kind === "flash" ? t("scenes.flashActionUpper") : <><Icon name="zap" size={12} /> <span>{t("scenes.flashActionUpper")}</span></>}
           </button>
         </div>}
       </div>}

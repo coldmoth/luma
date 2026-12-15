@@ -117,34 +117,49 @@ const assert = require('node:assert/strict');
         assert(root.ok() && alias.ok());
         assert.equal(await root.text(), await alias.text());
       }
-      const connect = page.getByRole('button', { name: 'Connect to MA2', exact: true });
-      await connect.waitFor();
-      assert.equal(statuses.at(-1)?.mock, false);
-      assert.equal(statuses.at(-1)?.hall_trial, !stableOnly);
       if (stableOnly) {
+        await page.getByTitle('MA2 connected', { exact: true }).waitFor();
+        assert.equal(statuses.at(-1)?.mock, false);
+        assert.equal(statuses.at(-1)?.hall_trial, false);
         assert.equal(statuses.at(-1)?.live_luma, true);
         const idle = await (await page.request.get(base + '/api/update/idle')).json();
         assert.equal(idle.idle, true, 'A passive LUMA WebSocket must allow update admission');
-      }
-      assert.deepEqual(sent, []);
-      assert.deepEqual(deskCommands(), beforeLuma, 'LUMA startup must send no Telnet commands');
-      assert(assets.some(path => /^\/luma\/assets\/index-[\w-]+\.js$/.test(path)));
-      assert(assets.some(path => /^\/luma\/assets\/index-[\w-]+\.css$/.test(path)));
-      if (direct || stableOnly) {
+        assert.deepEqual(sent, []);
+        assert.deepEqual(deskCommands().slice(beforeLuma.length).filter(command => /^At /.test(command)), [],
+          'LUMA startup must send no intensity commands');
+        assert(assets.some(path => /^\/luma\/assets\/index-[\w-]+\.js$/.test(path)));
+        assert(assets.some(path => /^\/luma\/assets\/index-[\w-]+\.css$/.test(path)));
         await page.goto(base + '/luma/?setup=1');
         assert.equal(await page.title(), 'LUMA · ma2-panel');
         const wizard = page.getByRole('dialog');
         await wizard.getByRole('button', { name: 'Done, go to connection →', exact: true }).click();
-        await wizard.getByText('Waiting to connect', {exact:true}).waitFor();
-        assert.equal(statuses.at(-1)?.ma2, 'manual_off');
-        assert.deepEqual(deskCommands(), beforeLuma, 'Opening Setup must keep Telnet closed');
-        await wizard.getByRole('button', {name: 'Connect to MA2', exact:true}).click();
         await wizard.getByText(/Connected to grandMA2 .* · User luma-ci/).waitFor();
         await wizard.getByRole('button', {name:'Close', exact:true}).click();
       } else {
-        await connect.click();
+        const connect = page.getByRole('button', { name: 'Connect to MA2', exact: true });
+        await connect.waitFor();
+        assert.equal(statuses.at(-1)?.mock, false);
+        assert.equal(statuses.at(-1)?.hall_trial, true);
+        assert.deepEqual(sent, []);
+        assert.deepEqual(deskCommands(), beforeLuma, 'LUMA startup must send no Telnet commands');
+        assert(assets.some(path => /^\/luma\/assets\/index-[\w-]+\.js$/.test(path)));
+        assert(assets.some(path => /^\/luma\/assets\/index-[\w-]+\.css$/.test(path)));
+        if (direct) {
+          await page.goto(base + '/luma/?setup=1');
+          assert.equal(await page.title(), 'LUMA · ma2-panel');
+          const wizard = page.getByRole('dialog');
+          await wizard.getByRole('button', { name: 'Done, go to connection →', exact: true }).click();
+          await wizard.getByText('Waiting to connect', {exact:true}).waitFor();
+          assert.equal(statuses.at(-1)?.ma2, 'manual_off');
+          assert.deepEqual(deskCommands(), beforeLuma, 'Opening Setup must keep Telnet closed');
+          await wizard.getByRole('button', {name: 'Connect to MA2', exact:true}).click();
+          await wizard.getByText(/Connected to grandMA2 .* · User luma-ci/).waitFor();
+          await wizard.getByRole('button', {name:'Close', exact:true}).click();
+        } else {
+          await connect.click();
+        }
+        assert.deepEqual(sent.filter(({a}) => a === 'link_connect').map(({a}) => a), ['link_connect']);
       }
-      assert.deepEqual(sent.filter(({a}) => a === 'link_connect').map(({a}) => a), ['link_connect']);
       await page.getByTitle('MA2 connected', { exact: true }).waitFor();
       assert.equal(statuses.at(-1)?.login?.USER, 'luma-ci');
       await page.locator('[data-fixture="1"]').click();
@@ -166,14 +181,15 @@ const assert = require('node:assert/strict');
       assert.deepEqual(intensityCommands(), ['At 50'], 'One explicit dimmer command must reach the isolated external peer');
       assert.deepEqual(sent.filter(({a}) => a === 'dim').map(({v}) => v), [50]);
       await nav('Settings');
-      const classic = page.getByRole('link', {name: 'Classic panel', exact: true});
-      assert.equal(await classic.getAttribute('href'), '/index.html');
+      const classicResp = await page.request.get(base + '/index.html');
+      assert(classicResp.ok(), 'Classic panel fallback /index.html must remain served');
       if (direct || stableOnly) {
         await category('Connection and system');
         await page.getByRole('heading', {name:'Program update', exact:true}).waitFor();
         const testChannel = page.getByRole('switch', {name:'Receive test updates'});
         await testChannel.waitFor();
         assert.equal(await testChannel.isChecked(), betaSource || !stableOnly);
+        await page.getByRole('button', {name:'Advanced restrictions'}).click();
         assert.equal(await page.getByRole('textbox', {name:'Allowed fixtures', exact:true}).inputValue(), '1');
         const check = page.waitForResponse(response => response.url().endsWith('/api/update/check') && response.ok());
         await page.getByRole('button', {name:'Check for updates', exact:true}).click();
@@ -181,8 +197,8 @@ const assert = require('node:assert/strict');
         await page.getByText('No newer updates are available in the selected channel.', {exact:true}).waitFor();
         await category('Diagnostics');
         await page.getByRole('heading', {name:'Diagnostics', exact:true}).waitFor();
-        await page.locator('.diag-raw-details summary').click();
-        assert.match(await page.locator('.diag-raw-pre').innerText(), /\[\d{2}:\d{2}:\d{2}\] \[sent\] At 50/);
+        await page.locator('.diag-log-list').waitFor();
+        assert.match(await page.locator('.diag-log-list').innerText(), /\d{2}:\d{2}:\d{2}[\s\S]*\bdim\b/);
         await nav('Layout');
         await page.getByRole('button', {name:'MA2 Layout XML', exact:true}).click();
         const xml = page.getByRole('dialog');

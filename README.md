@@ -2,8 +2,8 @@
 
 # LUMA (`ma2-panel`)
 
-**Stage-first web lighting console for grandMA2 onPC**  
-Control your venue in 2D & 3D, aim moving heads with calibrated focus markers, build native MA2 chasers, and run live shows from any PC or tablet.
+**Stage-first web lighting console for Art-Net / sACN and grandMA2 onPC**  
+Control your venue in 2D & 3D, run standalone Art-Net / sACN shows or connect to grandMA2 onPC, aim moving heads with calibrated focus markers, build chasers, and operate live shows from Windows, macOS, or any tablet over LAN.
 
 [![Latest Stable](https://img.shields.io/github/v/release/coldmoth/ma2-panel?label=stable&color=7c3aed)](https://github.com/coldmoth/ma2-panel/releases/latest)
 [![Pre-release](https://img.shields.io/github/v/release/coldmoth/ma2-panel?include_prereleases&label=beta&color=0ea5e9)](https://github.com/coldmoth/ma2-panel/releases)
@@ -23,27 +23,27 @@ Inspect your rig from any angle (`Ctrl`/`Cmd` + drag orbit), see volumetric 3D b
 
 ![LUMA 3D Hall View with trusses, volumetric beams, focus markers, and Moving Heads inspector](docs/images/luma-3d-hall.png)
 
-### 2D Stage Console, Quick Scenes, Flash & Live BPM
-Operate the venue from a top-down stage map with live dimmer/color readback, Tap Tempo / SpeedMaster controls, Grand Master feedback, reversible Blackout, and dedicated Flash / Blinder pads.
+### 2D Stage Console, Concert Desk, Flash & Live BPM
+Operate the venue from a top-down stage map or the multi-fader Concert Desk with live dimmer/color readback, Tap Tempo / Downbeat sync, Grand Master feedback, reversible Blackout, Fixture Lock, and dedicated Flash / Blinder pads.
 
 ![LUMA 2D Stage Console with active scene readback, Quick Scenes, Chasers, and Blinder flash pad](docs/images/luma-stage-console.png)
 
-### Chaser Studio (`v3.5.0-beta.1`)
-Build native grandMA2 chasers right on the stage map with visual `1 → 2 → 3` route arrows, automatic or click-to-pick fixture ordering, live hall check (`Highlight`), BPM wave preview, pattern presets, and step-by-step live recording.
+### Chaser Studio
+Build chasers right on the stage map with visual `1 → 2 → 3` route arrows, automatic or click-to-pick fixture ordering, live hall check (`Highlight`), BPM wave preview, pattern presets, and step-by-step live recording.
 
 ![LUMA Chaser Studio showing numbered fixture route arrows and dimmer pattern generator](docs/images/luma-chaser-studio.png)
 
 ---
 
-## What's New in `v3.5.0-beta.1`
+## What's New in `v3.7.0`
 
-- **Chaser Studio** — non-blocking dock in the Hall view with **Pattern** (Dimmer waves, Color palettes, Groups), **Step-by-step live recording** on a verified empty Executor draft, and **From scenes** modes.
-- **Visual `1 → 2 → 3` Fixture Ordering** — numbered badges and dashed route arrows on the map, auto-sort along trusses / L→R / front→back / clockwise, click-to-pick ordering, live Highlight check, and BPM wave preview.
-- **2.5D / 3D Hall & Truss Editor** — configurable hall dimensions and stage podiums, trusses with fixture Z-height binding, `Ctrl`/`Cmd`-drag 3D orbit, and real 3D beam geometry.
-- **Focus Markers & 16-bit Followspot** — calibrate stage points per moving head, aim at markers in one click, or track live cursor/touch targets with pan-wrap awareness.
-- **Live Show Controls** — Tap Tempo / SpeedMaster (`÷2` / `×2`), non-sticking Flash / Blinder pads, and live Grand Master readback.
+- **Standalone Art-Net / sACN Mode** — drive fixtures directly over Art-Net (unicast/broadcast) or sACN without grandMA2 onPC, with built-in effects/chaser engine, smooth `flash_mode` fades, Art-Net In Merge (`HTP` / `LTP`), network diagnostics, Anzhee Eventure `.pro` import, and a 1-click Demo Hall for cold start.
+- **Unified Mode Switching & Launchers** — switch cleanly between **Art-Net / sACN**, **grandMA2**, and **Demo** right in Settings with automatic restart, interactive mode menu in `start.bat` (Windows) and `start-mac.command` (macOS), plus LAN QR pairing for tablets.
+- **Concert Desk & Independent Layers** — separate Scenes, non-exclusive Layers, Chasers, and Flash/Blinder buttons with multi-touch faders, per-scene fades, smooth color transitions, Fixture Lock, and configurable interface density presets.
+- **Chaser Studio, 3D Hall & Focus Markers** — visual `1 → 2 → 3` fixture routing, 2.5D/3D hall and truss editor with real 3D beam geometry, 16-bit moving-head calibration and live Followspot tracking.
+- **grandMA2 Safety & In-App Rollback** — `protect_desk` read-only mode, local scenes, anti-bounce adaptive DMX readback, Show Dirty guard, and in-app version picker with safe rollback.
 
-> Want to test `v3.5.0-beta.1`? See [In-app updates](#in-app-updates) below — **no manual USB download is required** when updating from `v3.4.0`.
+> Upgrading from `v3.4.0` or `v3.6.0-beta.*`? See [In-app updates](#in-app-updates) below — **no manual USB download is required**.
 
 ---
 
@@ -51,25 +51,30 @@ Build native grandMA2 chasers right on the stage map with visual `1 → 2 → 3`
 
 | Area | Capabilities |
 | :--- | :--- |
-| **Stage & Fixtures** | 2D / 3D interactive venue map, trusses, live DMX readback, Dimmer, RGB/HEX color wheel, Pan/Tilt XY pad, Zoom, Focus, Strobe, custom fixture icons & groups |
-| **Scenes & Chasers** | Manual scenes with shared fade, native MA2 Chasers, Chaser Studio, Flash / Blinder pads, BPM / Tap Tempo, Undo, and reversible Global Blackout |
-| **Focus & Layout** | 16-bit Focus Markers, live Followspot tracking, snap-to-truss Layout editor, and grandMA2 Layout XML import / export |
-| **Safety & Reliability** | Explicit fixture/executor allowlists, confirmed readback indicators, safe empty-slot search, strict draft-only chaser overwrite guards, and automatic rollback on failed updates |
-| **Multi-device & Bilingual** | Desktop + tablet-friendly responsive UI in **English** and **Russian** (`EN` / `RU`), plus a simplified scene panel |
+| **Control Modes** | Standalone **Art-Net / sACN** (with Art-Net In Merge, `.pro` import & Demo Hall), **grandMA2 onPC** (Telnet + DMX readback), and offline **Demo (Mock)** |
+| **Stage & Fixtures** | 2D / 3D interactive venue map, trusses, live DMX readback, Dimmer, RGBW/HEX color wheel, Pan/Tilt XY pad, Zoom, Focus, Strobe, Fixture Lock, custom fixture icons & groups |
+| **Concert Desk & Chasers** | Exclusive Scenes, independent Layers, Chaser Studio, Flash / Blinder pads with configurable fades, BPM / Tap Tempo / Downbeat, Undo, and reversible Global Blackout |
+| **Focus & Layout** | 16-bit Focus Markers, live Followspot tracking, snap-to-truss Layout editor, and grandMA2 Layout XML / Anzhee `.pro` import |
+| **Safety & Reliability** | `protect_desk` guard, explicit fixture/executor allowlists, confirmed readback indicators, safe empty-slot search, version picker & automatic rollback on failed updates |
+| **Multi-device & Bilingual** | Windows, macOS (`start-mac.command`), and tablet-ready responsive UI via LAN QR in **English** and **Russian** (`EN` / `RU`) |
 
 ---
 
 ## Getting Started (New Installation)
 
+### Windows 10 / 11 x64 (Standalone Bundle)
 The Windows release bundle includes embedded Python 3.12 and all runtime dependencies — **no separate Python installation or terminal setup is required**.
 
-1. Download [**ma2-panel-win.zip**](https://github.com/coldmoth/ma2-panel/releases/latest/download/ma2-panel-win.zip) (stable) or pick a prerelease from [Releases](https://github.com/coldmoth/ma2-panel/releases).
+1. Download [**ma2-panel-win.zip**](https://github.com/coldmoth/ma2-panel/releases/latest/download/ma2-panel-win.zip) (stable) or pick a version from [Releases](https://github.com/coldmoth/ma2-panel/releases).
 2. Extract the entire `ma2-panel` folder to a writable directory (outside `Program Files` or OneDrive).
-3. Double-click the outer **`start.bat`** next to the `program` folder and keep its window open.
-4. Complete the first-run setup wizard (create a dedicated grandMA2 user and enable Telnet Remote in grandMA2 onPC).
-5. Open LUMA in Chrome or Edge at [http://127.0.0.1:8080](http://127.0.0.1:8080).
+3. Double-click the outer **`start.bat`** next to the `program` folder, choose your mode (**Art-Net / sACN**, **grandMA2**, or **Demo**), and keep its window open.
+4. For grandMA2, complete the first-run setup wizard; for Art-Net, load the built-in Demo Hall or import a `.pro` / `.luma.json` show.
+5. Open LUMA in Chrome or Edge at [http://127.0.0.1:8080](http://127.0.0.1:8080) (or scan the LAN QR code in Settings from a tablet).
 
-> To explore LUMA offline without grandMA2 onPC, run `program/start-mock.bat`.
+### macOS (Art-Net / sACN & Tablet Host)
+From a source checkout with Python 3.12 (`uv sync`), run **`./start-mac.command`** (or double-click it in Finder) to pick a mode and host LUMA on LAN for your MacBook and iPad/tablet.
+
+> To explore LUMA offline without hardware, pick **Demo (Mock)** in the startup menu or run `program/start-mock.bat`.
 
 ---
 
@@ -78,14 +83,14 @@ The Windows release bundle includes embedded Python 3.12 and all runtime depende
 Starting with `v3.3.2` and `v3.4.0`, updates install **directly inside LUMA** on the bridge computer while preserving all settings, shows, layouts, passwords, and backups:
 
 1. Open LUMA locally on the bridge PC (`http://127.0.0.1:8080`) → **Settings → Program update**.
-2. *(Optional, for betas like `v3.5.0-beta.1`)* Enable **Receive test updates** (*«Получать тестовые обновления»*) — off by default, saved immediately.
-3. Click **Check for updates** (*«Проверить обновления»*), review the changelog, and click **Update** (*«Обновить»*).
+2. Click **Check for updates** (*«Проверить обновления»*), review the changelog, and click **Update** (*«Обновить»*).
+3. *(Optional)* Enable **Receive test updates** (*«Получать тестовые обновления»*) only if you want beta prereleases, or expand **Version picker / Rollback** to switch between compatible releases.
 
 | Current Version | How to Update |
 | :--- | :--- |
-| **`v3.4.0`** | **In-app** via Settings → Program update (enable **Receive test updates** for `v3.5.0-beta.1`). No USB kit needed. |
+| **`v3.4.0`** / **`v3.6.0-beta.*`** | **In-app** via Settings → Program update. No USB kit needed. |
 | **`v3.4.0-beta.2`** | **In-app** via `http://127.0.0.1:8080/settings.html` (close other LUMA tabs first; see [online-updates.md](docs/online-updates.md)). |
-| **`v3.3.0` – `v3.3.2`** | **In-app** to `v3.4.0` first, then enable **Receive test updates** for `v3.5.0-beta.1`. |
+| **`v3.3.0` – `v3.3.2`** | **In-app** to `v3.4.0` first, then **In-app** to `v3.7.0`. |
 | **`v3.2.0` – `v3.2.4`** or offline PC | Use the external [**USB updater**](https://github.com/coldmoth/ma2-panel/releases/latest/download/ma2-panel-update-usb.zip) (`update-usb.bat`). See [update-usb.txt](docs/update-usb.txt). |
 
 Every in-app update verifies HTTPS origin, SHA-256 checksums, complete file manifests, runtime compatibility, and CI quality evidence, and automatically rolls back if startup verification fails. Details: [Update channels & verification](docs/online-updates.md).
@@ -94,8 +99,8 @@ Every in-app update verifies HTTPS origin, SHA-256 checksums, complete file mani
 
 ## Requirements
 
-- **OS:** Windows 10 / 11 x64
-- **Console:** grandMA2 onPC 3.9 (tested through 3.9.63.11) with Telnet Remote enabled
+- **OS:** Windows 10 / 11 x64 (standalone ZIP) or macOS (Python 3.12 via `start-mac.command`)
+- **Lighting output:** Art-Net / sACN DMX node (standalone mode) **or** grandMA2 onPC 3.9 (tested through 3.9.63.11) with Telnet Remote enabled
 - **Browser:** Modern Chrome, Edge, or Safari (desktop or tablet on a trusted local network)
 
 ---

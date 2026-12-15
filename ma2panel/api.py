@@ -54,40 +54,18 @@ PROBE_COMMANDS = ["ListVar", "List Fixture", "List Group 1 Thru 999", "List Pres
 
 
 def _lan_urls(port, bind_host):
-    import ipaddress
-    import socket
-    import threading
-    if bind_host in ("127.0.0.1", "localhost", "::1"):
-        return []
-    addresses = []
-    def add(ip):
-        if ip and not ip.startswith(("127.", "0.", "169.254.")) and ip not in addresses:
-            addresses.append(ip)
-    if bind_host not in ("", "0.0.0.0", "::"):
-        try:
-            ip = ipaddress.ip_address(bind_host)
-            if ip.version == 4:
-                add(str(ip))
-        except ValueError:
-            pass
-    if not addresses:
-        resolved = []
-        def resolve():
-            try:
-                resolved.extend(info[4][0] for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET))
-            except OSError:
-                pass
-        worker = threading.Thread(target=resolve, daemon=True)
-        worker.start()
-        worker.join(0.1)
-        for ip in resolved[:]:
-            add(ip)
-    return [f"http://{ip}:{port}/" for ip in addresses]
+    from .network import discover_lan_urls
+    return discover_lan_urls(port, "/", bind_host=bind_host)["urls"]
 
 
 def register(app, c, is_loopback):
     HERE = c.HERE
     action_lock, broadcast, cfg, check_show, config_attrs, config_msg, config_path, errors, export_dir, export_folders, import_xml, journal, link, listing, ma2, mask, mode, password, record, run_export_probe, safe_data, safety, save_diag_json, secrets, settings, settings_path, state, throttle = c.action_lock, c.broadcast, c.cfg, c.check_show, c.config_attrs, c.config_msg, c.config_path, c.errors, c.export_dir, c.export_folders, c.import_xml, c.journal, c.link, c.listing, c.ma2, c.mask, c.mode, c.password, c.record, c.run_export_probe, c.safe_data, c.safety, c.save_diag_json, c.secrets, c.settings, c.settings_path, c.state, c.throttle
+
+    from .artnet_settings import register_mode_api
+    from .hall_trial import ENABLED as hall_trial
+    current_mode = "mock" if c.mock else "ma2"
+    register_mode_api(app, settings_path, current_mode, hall_trial, c.update_gate)
 
     @app.post("/api/fixtures/import_file")
     async def import_file(request: Request):
@@ -425,7 +403,7 @@ def register(app, c, is_loopback):
         headers = {"Cache-Control": "no-store", "Vary": "Origin"}
         if parsed.scheme == "http" and parsed.hostname in (*LOOPBACK, "localhost"):
             headers["Access-Control-Allow-Origin"] = origin
-        return JSONResponse({"ok": True, "instance": app.state.instance}, headers=headers)
+        return JSONResponse({"ok": True, "instance": app.state.instance, "mode": current_mode, "driver": "ma2"}, headers=headers)
 
     def export_report():
         """Everything about reading the fixtures that is already known, without sending anything to the console."""

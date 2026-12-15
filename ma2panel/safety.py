@@ -13,6 +13,7 @@ import threading
 from pathlib import Path
 
 MODES = ("test", "store", "full")
+RUNTIME_MODES = ("artnet", "ma2", "mock")
 
 DEFAULT_SAFETY = {
     "protect_desk": False,
@@ -425,6 +426,39 @@ def validate_settings(value):
     for key in ("ma2", "safety", "attrs", "features"):
         if key in value and not isinstance(value[key], dict):
             raise ValueError(f"{key} должен быть объектом")
+    if "mode" in value and (not isinstance(value["mode"], str) or value["mode"] not in RUNTIME_MODES):
+        raise ValueError("mode: invalid runtime mode")
+    artnet = value.get("artnet", {})
+    if not isinstance(artnet, dict):
+        raise ValueError("artnet: expected object")
+    if "host" in artnet and (not isinstance(artnet["host"], str) or not artnet["host"] or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in artnet["host"])):
+        raise ValueError("artnet.host: invalid host")
+    if "protocol" in artnet and artnet["protocol"] not in ("artnet", "sacn", "both"):
+        raise ValueError("artnet.protocol: invalid protocol")
+    if "universe_offset" in artnet and (type(artnet["universe_offset"]) is not int or not -16 <= artnet["universe_offset"] <= 32767):
+        raise ValueError("artnet.universe_offset: invalid value")
+    if "dry_run" in artnet and type(artnet["dry_run"]) is not bool:
+        raise ValueError("artnet.dry_run: expected bool")
+    merge = artnet.get("merge_in", {})
+    if not isinstance(merge, dict):
+        raise ValueError("artnet.merge_in: expected object")
+    if "enabled" in merge and type(merge["enabled"]) is not bool:
+        raise ValueError("merge_in.enabled: expected bool")
+    if "mode" in merge and merge["mode"] not in ("htp", "ltp_luma", "ltp_external"):
+        raise ValueError("merge_in.mode: invalid mode")
+    if "listen_port" in merge and (type(merge["listen_port"]) is not int or not 1 <= merge["listen_port"] <= 65535):
+        raise ValueError("merge_in.listen_port: invalid port")
+    if "timeout_s" in merge and (type(merge["timeout_s"]) not in (int, float) or not math.isfinite(merge["timeout_s"]) or not .2 <= merge["timeout_s"] <= 60):
+        raise ValueError("merge_in.timeout_s: invalid timeout")
+    if "source_filter" in merge:
+        try:
+            source = merge["source_filter"]
+            if not isinstance(source, str):
+                raise ValueError()
+            if source:
+                ipaddress.IPv4Address(source)
+        except ValueError:
+            raise ValueError("merge_in.source_filter: invalid IPv4") from None
     effective_safety(value)  # SystemExit is translated by the endpoint
     for key in ("protect_desk", "allow_fixture_read", "allow_highlight", "allow_show_load", "allow_show_save", "allow_group_store", "allow_layout_import", "allow_patch", "allow_rdm"):
         if key in value.get("safety", {}) and type(value["safety"][key]) is not bool:

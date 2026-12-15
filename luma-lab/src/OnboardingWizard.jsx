@@ -23,6 +23,7 @@ import {
   parseFixtureRange,
 } from "./allowlist.mjs";
 import { SAFETY_FLAGS, SAFETY_PRESETS } from "./Settings.jsx";
+import TabletHelp from "./TabletHelp.jsx";
 
 const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 const UNCONFIGURED_HOST = "ma2-unconfigured.invalid";
@@ -1334,14 +1335,7 @@ export default function OnboardingWizard({ state, onClose, onOpenHall, onOpenLay
                     </>
                   )}
 
-                  <div className="wizard-tablet-help">
-                    <Collapsible trigger={t("wizard.step3.tabletHelpTrigger")} defaultIsOpen={false}>
-                      <ul className="wizard-help-list">
-                        <li>{t("wizard.step3.tabletHelpFirewall")}</li>
-                        <li>{t("wizard.step3.tabletHelpPrivate")}</li>
-                      </ul>
-                    </Collapsible>
-                  </div>
+                  <TabletHelp />
                 </Card>
               </div>
             )}

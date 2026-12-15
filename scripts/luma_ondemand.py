@@ -143,6 +143,7 @@ def main(argv: list[str] | None = None) -> int:
         protocol="artnet",
         dry_run=True,
         static_dir=static_dir,
+        bind_host=args.host,
     )
     tracker = _IdleTrackerApp(app)
     sockets = _activate_launchd_sockets(args.socket_name)

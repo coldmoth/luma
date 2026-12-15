@@ -311,11 +311,24 @@ def test_edits_and_session_isolation(plan, tmp_path):
 def test_cli_default_and_alias(monkeypatch, plan, tmp_path):
     path = tmp_path / "plan.json"
     path.write_text(json.dumps(plan))
-    run = Mock()
-    monkeypatch.setattr("uvicorn.run", run)
-    run_artnet_server(["--plan", str(path), "--artnet-target", "192.0.2.1", "--dry-run"])
-    app = run.call_args.args[0]
-    assert run.call_args.kwargs == {"host": "0.0.0.0", "port": 8080}
+    captured = {}
+
+    class FakeServer:
+        def __init__(self, config):
+            captured["config"] = config
+            self.started = False
+            self.should_exit = False
+
+        async def serve(self):
+            captured["served"] = True
+
+    monkeypatch.setattr("uvicorn.Server", FakeServer)
+    with pytest.raises(SystemExit) as exc:
+        run_artnet_server(["--plan", str(path), "--artnet-target", "192.0.2.1", "--dry-run"])
+    assert exc.value.code == 0
+    config = captured["config"]
+    app = config.app
+    assert config.host == "0.0.0.0" and config.port == 8080 and captured["served"]
     assert app.state.transport.target_host == "192.0.2.1" and app.state.transport.dry_run
 
 

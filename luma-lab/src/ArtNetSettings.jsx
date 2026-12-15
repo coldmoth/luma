@@ -11,7 +11,30 @@ import { Switch } from "@astryxdesign/core/Switch";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Icon } from "./Icons.jsx";
 import { useLanguage } from "./Language.jsx";
+import ModeSwitcherCard from "./ModeSwitcherCard.jsx";
 import { qrSvgPath } from "./qr.mjs";
+import TabletHelp from "./TabletHelp.jsx";
+
+const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+
+export function selectArtNetQrUrls(networkInfo) {
+  const loopbackOnly = Boolean(networkInfo?.loopback_only);
+  if (!networkInfo || loopbackOnly) return { loopbackOnly, urls: [] };
+
+  const urls = Array.isArray(networkInfo.urls) ? networkInfo.urls.filter(Boolean) : [];
+  if (!urls.length && networkInfo.primary_url) {
+    try {
+      const { protocol, hostname } = new URL(networkInfo.primary_url);
+      if ((protocol === "http:" || protocol === "https:")
+        && !LOCAL_HOSTNAMES.has(hostname) && !hostname.startsWith("127.") && hostname !== "localhost.") {
+        urls.push(networkInfo.primary_url);
+      }
+    } catch {
+      // An invalid address cannot be opened from the tablet.
+    }
+  }
+  return { loopbackOnly, urls };
+}
 
 async function postJson(url, payload, failure) {
   const res = await fetch(url, {
@@ -71,7 +94,11 @@ export function DeskSniffCard({ t: translate } = {}) {
   );
 }
 
-export default function ArtNetSettings({ state, section = "all" }) {
+export default function ArtNetSettings({
+  state,
+  section = "all",
+  isLocal = LOCAL_HOSTNAMES.has(globalThis.window?.location?.hostname),
+}) {
   const { t, language } = useLanguage();
   const artnet = state.status?.artnet || {};
   const merge = artnet.merge_in || {};
@@ -375,7 +402,7 @@ export default function ArtNetSettings({ state, section = "all" }) {
     }
   }
 
-  const urls = networkInfo?.urls?.length ? networkInfo.urls : (networkInfo?.primary_url ? [networkInfo.primary_url] : [globalThis.window?.location.href]);
+  const { loopbackOnly, urls } = selectArtNetQrUrls(networkInfo);
   const qrUrl = urls[selectedUrlIdx] || urls[0];
   let qr = null;
   try {
@@ -422,6 +449,8 @@ export default function ArtNetSettings({ state, section = "all" }) {
                 }
               />
             </Card>
+
+            <ModeSwitcherCard isLocal={isLocal} state={state} />
 
             <Card variant="default" padding={4} className="prep-card" data-artnet-network-card="">
               <div className="artnet-card-head">
@@ -561,6 +590,7 @@ export default function ArtNetSettings({ state, section = "all" }) {
             <Card variant="default" padding={4} className="prep-card" data-artnet-qr-card="">
               <h3>{t("settings.qrTitle")}</h3>
               <p className="muted">{t("artnet.qrHint")}</p>
+              {(loopbackOnly || !urls.length) && <Banner status="warning" title={t("settings.qrUnavailable")} />}
               {qrUrl && (
                 <div className="qr-access-grid">
                   {qr && (
@@ -608,6 +638,7 @@ export default function ArtNetSettings({ state, section = "all" }) {
                   </div>
                 </div>
               )}
+              <TabletHelp />
             </Card>
           </>
         )}

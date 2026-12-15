@@ -6339,7 +6339,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         if mutation and updating():
             from fastapi.responses import JSONResponse
             return JSONResponse({'ok': False, 'err': 'идёт обновление программы'}, status_code=409)
-        tracked_mutation = mutation and request.url.path != '/api/restart'
+        tracked_mutation = mutation and request.url.path not in ('/api/restart', '/api/mode')
         if tracked_mutation:
             app.state.active_http += 1
             app.state.last_action = time.monotonic()

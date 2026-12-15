@@ -147,6 +147,7 @@ def launch_if_needed(
     settings_path: Path,
     *,
     platform: str | None = None,
+    mode: str | None = None,
     program_dirs=None,
     runner=subprocess.run,
     starter=None,
@@ -161,6 +162,13 @@ def launch_if_needed(
             print(msg, file=stream)
         except Exception:
             pass
+
+    try:
+        stored = json.loads(Path(settings_path).read_text(encoding="utf-8-sig")) if Path(settings_path).exists() else {}
+        if (mode if mode is not None else stored.get("mode", "ma2")) != "ma2":
+            return "non_ma2_mode"
+    except (OSError, ValueError, AttributeError):
+        return "settings_error"
 
     if plat != "win32":
         return "non_windows"
@@ -210,12 +218,13 @@ def launch_if_needed(
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Safe Windows grandMA2 onPC auto-launcher")
     parser.add_argument("--settings", default="settings.json", help="Path to settings.json")
+    parser.add_argument("--mode", choices=("artnet", "ma2", "mock"))
     try:
         args = parser.parse_args(argv)
     except SystemExit:
         return 0
     try:
-        launch_if_needed(Path(args.settings))
+        launch_if_needed(Path(args.settings), mode=args.mode)
     except Exception as exc:
         try:
             print(f"[launcher] Unexpected auto-launch error: {exc}")

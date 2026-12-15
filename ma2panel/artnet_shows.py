@@ -123,30 +123,4 @@ def parse_anzhee_bytes(raw: bytes, filename: str = "show.pro", *, max_scenes: in
     return plan
 
 
-def discover_lan_urls(port: int, path: str = "/luma/") -> dict:
-    """Detect local LAN IPv4 addresses so tablets on Wi-Fi can scan a QR code."""
-    found: list[str] = []
-
-    def add(ip: str):
-        if not ip or ip.startswith("127.") or ip == "0.0.0.0" or ip.startswith("169.254."):
-            return
-        if ip not in found:
-            found.append(ip)
-
-    with suppress(OSError):
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-            probe.connect(("192.0.2.1", 80))
-            add(probe.getsockname()[0])
-
-    with suppress(OSError):
-        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            add(info[4][0])
-
-    urls = [f"http://{ip}:{port}{path}" for ip in found]
-    fallback = f"http://127.0.0.1:{port}{path}"
-    return {
-        "ips": found,
-        "port": port,
-        "urls": urls,
-        "primary_url": urls[0] if urls else fallback,
-    }
+from .network import discover_lan_urls

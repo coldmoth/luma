@@ -16,6 +16,8 @@ from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconn
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from .artnet_settings import (effective_artnet_settings, open_browser_when_ready, register_artnet_restart, register_mode_api, save_artnet_settings)
+from .safety import read_settings_pair
 from .artnet_diag import ArtNetDiagUploader, build_artnet_relay_report, sniff_dmx
 from .artnet_driver import ArtNetTransport, DMXEngine, SCENE_KINDS, number
 from .artnet_merge import ArtNetInMerger
@@ -665,7 +667,8 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
                       dry_run: bool = False, universe_offset: int = 0,
                       merge_in: bool = False, merge_mode: str = "htp", merge_port: int = 6454,
                       state_path: Path | None = None, shows_dir: Path | None = None,
-                      static_dir: Path | None = None) -> FastAPI:
+                      static_dir: Path | None = None, bind_host: str = "0.0.0.0",
+                      settings_path: Path | None = None, hall_trial: bool = False) -> FastAPI:
     active_plan = plan if plan is not None else default_empty_plan()
     engine = _ArtNetEngine(active_plan, state_path)
     if protocol != "sacn" and any(u - 1 + universe_offset > 32767 for u, *_ in engine.patch.values()):
@@ -696,6 +699,10 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
             transport.close()
 
     app = FastAPI(lifespan=lifespan)
+    app.state.instance = uuid.uuid4().hex
+    app.state.exit_code = 0
+    loopback = register_mode_api(app, settings_path, 'artnet', hall_trial)
+    register_artnet_restart(app, loopback)
     app.state.engine, app.state.transport, app.state.merger, app.state.show = engine, transport, merger, show
     app.state.diagnostic_uploader = diag_uploader
 
@@ -759,9 +766,10 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
                 await writer
 
     @app.get("/api/settings")
-    async def settings():
-        return {"driver": "artnet", "settings": {"ma2": {"host": transport.target_host}, "driver": "artnet",
-                                                 "artnet": show.artnet()}}
+    async def settings(request: Request):
+        port = request.url.port or (443 if request.url.scheme == "https" else 80)
+        return {"driver": "artnet", "network": await asyncio.to_thread(discover_lan_urls, port, bind_host=bind_host),
+                "settings": {"ma2": {"host": transport.target_host}, "driver": "artnet", "artnet": show.artnet()}}
 
     @app.get("/api/artnet/status")
     async def status():
@@ -843,12 +851,35 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
             raise HTTPException(400, "Invalid JSON") from exc
         if not isinstance(body, dict):
             raise HTTPException(400, "Expected JSON object")
+        prev_transport = {
+            "target_host": transport.target_host,
+            "protocol": transport.protocol,
+            "dry_run": transport.dry_run,
+            "universe_offset": transport.universe_offset,
+        }
+        prev_merge = {
+            "enabled": merger.enabled,
+            "mode": merger.mode,
+            "listen_port": merger.listen_port,
+            "timeout_s": merger.timeout_s,
+            "source_filter": merger.source_filter,
+            "universe_offset": merger.universe_offset,
+        }
+
+        def rollback():
+            with suppress(ValueError, TypeError, OSError):
+                transport.configure(**prev_transport)
+            with suppress(ValueError, TypeError, OSError):
+                merger.configure(**prev_merge)
+
         try:
             host = body.get("host", body.get("target_host"))
             proto = body.get("protocol")
             dry = body.get("dry_run")
             offset = body.get("universe_offset")
             if offset is not None:
+                if type(offset) is bool:
+                    raise ValueError("Invalid universe_offset")
                 offset = int(offset)
             if any(v is not None for v in (host, proto, dry, offset)):
                 transport.configure(
@@ -869,7 +900,20 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
                     source_filter=merge_cfg.get("source_filter"),
                 )
         except (ValueError, TypeError) as exc:
+            rollback()
             raise HTTPException(400, str(exc)) from exc
+        if settings_path is not None:
+            snap = show.artnet()
+            cfg = {k: snap[k] for k in ('host', 'protocol', 'universe_offset', 'dry_run')}
+            cfg['merge_in'] = {k: snap['merge_in'][k] for k in ('enabled', 'mode', 'listen_port', 'timeout_s', 'source_filter')}
+            try:
+                save_artnet_settings(settings_path, cfg)
+            except OSError as exc:
+                rollback()
+                raise HTTPException(500, f"Could not save Art-Net settings: {exc}") from exc
+            except (ValueError, SystemExit) as exc:
+                rollback()
+                raise HTTPException(400, f"Could not save Art-Net settings: {exc}") from exc
         show.output_error = None
         show._last_sent_frames = None
         now = time.monotonic()
@@ -896,7 +940,7 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
     @app.get("/api/artnet/network")
     async def network(request: Request):
         port = request.url.port or (443 if request.url.scheme == "https" else 80)
-        return discover_lan_urls(port)
+        return await asyncio.to_thread(discover_lan_urls, port, bind_host=bind_host)
 
     @app.get("/api/artnet/shows")
     async def shows_list():
@@ -1026,26 +1070,39 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
     return app
 
 
-def run_artnet_server(argv):
+def run_artnet_server(argv, *, settings_path: Path | None = None):
+    import sys
     import uvicorn
-
     parser = argparse.ArgumentParser(description="LUMA standalone Art-Net / sACN server")
-    source = parser.add_mutually_exclusive_group(required=False)
+    source = parser.add_mutually_exclusive_group()
     source.add_argument("--anzhee-show", type=Path)
     source.add_argument("--plan", type=Path)
-    parser.add_argument("--artnet-host", "--artnet-target", default="127.0.0.1")
-    parser.add_argument("--artnet-protocol", choices=("artnet", "sacn", "both"), default="artnet")
-    parser.add_argument("--universe-offset", type=int, default=0)
-    parser.add_argument("--merge-in", action="store_true")
-    parser.add_argument("--merge-mode", choices=("htp", "ltp_luma", "ltp_external"), default="htp")
-    parser.add_argument("--merge-port", type=int, default=6454)
-    parser.add_argument("--port", type=int, default=8080)
-    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--settings", type=Path, default=None)
+    parser.add_argument("--artnet-host", "--artnet-target", default=None)
+    parser.add_argument("--artnet-protocol", choices=("artnet", "sacn", "both"), default=None)
+    parser.add_argument("--universe-offset", type=int, default=None)
+    merge = parser.add_mutually_exclusive_group()
+    merge.add_argument("--merge-in", dest="merge_in", action="store_true", default=None)
+    merge.add_argument("--no-merge-in", dest="merge_in", action="store_false")
+    parser.add_argument("--merge-mode", choices=("htp", "ltp_luma", "ltp_external"), default=None)
+    parser.add_argument("--merge-port", type=int, default=None)
+    parser.add_argument("--port", type=int, default=None)
+    parser.add_argument("--host", default=None)
     parser.add_argument("--max-scenes", type=int, default=24)
     parser.add_argument("--state", type=Path)
     parser.add_argument("--shows-dir", type=Path)
-    parser.add_argument("--dry-run", action="store_true")
+    dry = parser.add_mutually_exclusive_group()
+    dry.add_argument("--dry-run", dest="dry_run", action="store_true", default=None)
+    dry.add_argument("--live", dest="dry_run", action="store_false")
+    parser.add_argument("--open-browser", action="store_true")
     args = parser.parse_args(argv)
+    settings_path = args.settings if args.settings is not None else settings_path
+    settings = read_settings_pair(settings_path)[0] if settings_path is not None else {}
+    cfg = effective_artnet_settings(settings)
+    merge_cfg = cfg['merge_in']
+    pick = lambda cli, saved: cli if cli is not None else saved
+    port = pick(args.port, settings.get('port', 8080))
+    bind_host = pick(args.host, settings.get('bind', '0.0.0.0'))
     if args.anzhee_show:
         from .anzhee_import import parse_anzhee_show
         plan = parse_anzhee_show(args.anzhee_show, max_scenes=args.max_scenes)
@@ -1053,16 +1110,22 @@ def run_artnet_server(argv):
         plan = json.loads(args.plan.read_text(encoding="utf-8-sig"))
     else:
         plan = default_empty_plan()
-    app = create_artnet_app(
-        plan,
-        target_host=args.artnet_host,
-        protocol=args.artnet_protocol,
-        dry_run=args.dry_run,
-        universe_offset=args.universe_offset,
-        merge_in=args.merge_in,
-        merge_mode=args.merge_mode,
-        merge_port=args.merge_port,
-        state_path=args.state,
-        shows_dir=args.shows_dir,
-    )
-    uvicorn.run(app, host=args.host, port=args.port)
+    app = create_artnet_app(plan, target_host=pick(args.artnet_host, cfg['host']),
+        protocol=pick(args.artnet_protocol, cfg['protocol']), dry_run=pick(args.dry_run, cfg['dry_run']),
+        universe_offset=pick(args.universe_offset, cfg['universe_offset']),
+        merge_in=pick(args.merge_in, merge_cfg['enabled']), merge_mode=pick(args.merge_mode, merge_cfg['mode']),
+        merge_port=pick(args.merge_port, merge_cfg['listen_port']), state_path=args.state, shows_dir=args.shows_dir,
+        bind_host=bind_host, settings_path=settings_path, hall_trial=(Path(__file__).parent / 'HALL_TRIAL').exists())
+    app.state.merger.configure(timeout_s=merge_cfg['timeout_s'], source_filter=merge_cfg['source_filter'])
+    server = uvicorn.Server(uvicorn.Config(app, host=bind_host, port=port, log_level='info'))
+    app.state.server = server
+    async def serve():
+        task = asyncio.create_task(open_browser_when_ready(server, port, '/')) if args.open_browser and bind_host in ('127.0.0.1', '0.0.0.0', 'localhost') else None
+        try:
+            await server.serve()
+        finally:
+            if task:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+    asyncio.run(serve())
+    sys.exit(getattr(app.state, 'exit_code', 0))

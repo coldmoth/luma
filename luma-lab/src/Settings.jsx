@@ -18,6 +18,8 @@ import { bridge, isArtNetDriver } from "./client.mjs";
 import ShowsSettings from "./ShowsSettings.jsx";
 import InterfaceSettings from "./InterfaceSettings.jsx";
 import ArtNetSettings, { DeskSniffCard } from "./ArtNetSettings.jsx";
+import ModeSwitcherCard, { resolveRestartComplete } from "./ModeSwitcherCard.jsx";
+import TabletHelp from "./TabletHelp.jsx";
 import { qrSvgPath } from "./qr.mjs";
 import { errorMessage } from "./errors.mjs";
 import {
@@ -655,6 +657,7 @@ function TabletAccessCard({ settingsData, isMock }) {
     {url && <div className="qr-access-grid">{qr && <svg className="qr-plate" viewBox={`${-4} ${-4} ${qr.size + 8} ${qr.size + 8}`} shapeRendering="crispEdges" aria-label={t("settings.qrTitle")}><rect x="-4" y="-4" width={qr.size + 8} height={qr.size + 8} fill="white"/><path d={qr.d} fill="black"/></svg>}
       <div><div className="qr-url-row"><code>{url}</code><Button size="sm" variant="secondary" label={copied ? t("settings.qrCopied") : t("settings.qrCopy")} onClick={async () => { try { await navigator.clipboard.writeText(url); setCopied(true); } catch { setCopied(false); } }} /></div>
       {urls.length > 1 && <div className="qr-url-pills">{urls.map((item, index) => <button type="button" key={item} aria-pressed={index === selected} onClick={() => { setSelected(index); setCopied(false); }}>{item}</button>)}</div>}</div></div>}
+    <TabletHelp />
   </Card>;
 }
 
@@ -787,7 +790,7 @@ function ConnectionSafetySection({ state, isMock, settingsData, settingsError, b
         throw new Error(data.err || `HTTP ${res.status}`);
       }
       stopRestartWatch();
-      restartBaseRef.current = data.instance || "pending";
+      restartBaseRef.current = data.instance;
       setRestarting(true);
       setSaveNotice(t("settings.restartingBridge"));
 
@@ -795,13 +798,13 @@ function ConnectionSafetySection({ state, isMock, settingsData, settingsError, b
         if (restartInFlightRef.current || !restartBaseRef.current) return;
         restartInFlightRef.current = true;
         try {
-          const setupRes = await fetch("/api/setup", {
+          const response = await fetch("/api/restart/status", {
             cache: "no-store",
             signal: AbortSignal.timeout(4000),
           });
-          if (!setupRes.ok) return;
-          const setupJson = await setupRes.json().catch(() => ({}));
-          if (setupJson.instance && setupJson.instance !== restartBaseRef.current) {
+          if (!response.ok) return;
+          const status = await response.json();
+          if (restartBaseRef.current === data.instance && resolveRestartComplete(status, data.instance)) {
             stopRestartWatch();
             setRestartNeeded(false);
             setSaveNotice(t("settings.bridgeRestarted"));
@@ -916,6 +919,7 @@ function ConnectionSafetySection({ state, isMock, settingsData, settingsError, b
       </div>
       {state.status?.mock && <div className="inline-notice">{t("settings.mockHint")}</div>}
 
+      <ModeSwitcherCard isLocal={isLocal} state={state} />
       <TabletAccessCard settingsData={settingsData} isMock={isMock} />
       <section className="settings-section">
         <div className="settings-section-title">
@@ -1763,7 +1767,7 @@ export default function Settings({
           />
         ) : section === "system" ? (
           isArtNetDriver(state.status) ? (
-            <ArtNetSettings state={state} section="connection" />
+            <ArtNetSettings state={state} section="connection" isLocal={isLocal} />
           ) : (
             <ConnectionSafetySection
               state={state}

@@ -7,10 +7,11 @@ Control your venue in 2D & 3D, run standalone Art-Net / sACN shows or connect to
 
 [![Latest Stable](https://img.shields.io/github/v/release/coldmoth/luma?label=stable&color=7c3aed)](https://github.com/coldmoth/luma/releases/latest)
 [![Pre-release](https://img.shields.io/github/v/release/coldmoth/luma?include_prereleases&label=beta&color=0ea5e9)](https://github.com/coldmoth/luma/releases)
-[![Platform](https://img.shields.io/badge/Windows-10%2F11%20x64-1f2937)](https://github.com/coldmoth/luma/releases/latest/download/ma2-panel-win.zip)
+[![Windows](https://img.shields.io/badge/Windows-10%2F11%20x64-1f2937)](https://github.com/coldmoth/luma/releases/latest/download/ma2-panel-win.zip)
+[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon%20%2F%20Intel-1f2937)](#macos)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-emerald.svg)](LICENSE)
 
-[**Download for Windows (Stable)**](https://github.com/coldmoth/luma/releases/latest/download/ma2-panel-win.zip) · [**All Releases & Betas**](https://github.com/coldmoth/luma/releases) · [**Documentation**](docs/README.md) · [**Русский Changelog**](docs/CHANGELOG.md)
+[**Download for macOS**](#macos) · [**Download for Windows**](https://github.com/coldmoth/luma/releases/latest/download/ma2-panel-win.zip) · [**All Releases & Betas**](https://github.com/coldmoth/luma/releases) · [**Documentation**](docs/README.md) · [**Русский Changelog**](docs/CHANGELOG.md)
 
 [**Быстрый старт: от скачивания до зала (RU)**](docs/QUICKSTART-RU.md)
 
@@ -37,15 +38,15 @@ Build chasers right on the stage map with visual `1 → 2 → 3` route arrows, a
 
 ---
 
-## What's New in `v3.7.0`
+## What's New in `v3.7.1`
 
+- **Native macOS App (`LUMA.app`), DMG & 1-Line Installer** — standalone disk images for Apple Silicon (`M1–M4`) and Intel with embedded Python 3.12, a native menu bar app (status, browser launch, mode switcher, data folder, logs, restart), `~/Library/Application Support/LUMA` data storage, and `install.sh` with zero Gatekeeper prompts.
+- **Art-Net Setup Wizard ("Home → Hall")** — step-by-step workflow to prepare and back up shows (`.luma.json`), configure network & DMX/Merge with node discovery, run a safe 50% single-fixture check, and go LIVE without localhost/unsaved-config pitfalls.
 - **Standalone Art-Net / sACN Mode** — drive fixtures directly over Art-Net (unicast/broadcast) or sACN without grandMA2 onPC, with built-in effects/chaser engine, smooth `flash_mode` fades, Art-Net In Merge (`HTP` / `LTP`), network diagnostics, Anzhee Eventure `.pro` import, and a 1-click Demo Hall for cold start.
-- **Unified Mode Switching & Launchers** — switch cleanly between **Art-Net / sACN**, **grandMA2**, and **Demo** right in Settings with automatic restart, a startup menu on Windows and a menu bar app on macOS, plus LAN QR pairing for tablets.
-- **Concert Desk & Independent Layers** — separate Scenes, non-exclusive Layers, Chasers, and Flash/Blinder buttons with multi-touch faders, per-scene fades, smooth color transitions, Fixture Lock, and configurable interface density presets.
-- **Chaser Studio, 3D Hall & Focus Markers** — visual `1 → 2 → 3` fixture routing, 2.5D/3D hall and truss editor with real 3D beam geometry, 16-bit moving-head calibration and live Followspot tracking.
+- **Concert Desk, Chaser Studio, 3D Hall & Focus Markers** — separate Scenes, non-exclusive Layers, Chasers, and Flash/Blinder buttons, visual `1 → 2 → 3` fixture routing, 2.5D/3D hall and truss editor with real 3D beam geometry, 16-bit moving-head calibration, and live Followspot tracking.
 - **grandMA2 Safety & In-App Rollback** — `protect_desk` read-only mode, local scenes, anti-bounce adaptive DMX readback, Show Dirty guard, and in-app version picker with safe rollback.
 
-> Upgrading from `v3.4.0` or `v3.6.0-beta.*`? See [In-app updates](#in-app-updates) below — **no manual USB download is required**.
+> Upgrading on Windows from `v3.7.0` or earlier? Because the repository moved to `coldmoth/luma`, perform a one-time manual update to `v3.7.1` using the [USB updater](https://github.com/coldmoth/luma/releases/latest/download/ma2-panel-update-usb.zip); subsequent updates will work in-app again.
 
 ---
 

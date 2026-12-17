@@ -4,13 +4,31 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)" || exit 1
 cd "$SCRIPT_DIR" || exit 1
 
+missing_dependencies() {
+    cat >&2 <<'EOF'
+Не удалось подготовить зависимости LUMA.
+Установите uv одним из способов:
+  brew install uv
+  curl -LsSf https://astral.sh/uv/install.sh | sh
+Откройте новый Терминал, выполните uv sync в папке LUMA
+и снова откройте start-mac.command.
+EOF
+    if [[ -t 0 ]]; then
+        IFS= read -r -p 'Нажмите Enter для выхода. ' || :
+    fi
+    exit 1
+}
+
 if [[ -n ${LUMA_PYTHON:-} ]]; then
     PY="$LUMA_PYTHON"
 elif [[ -x "$SCRIPT_DIR/.venv/bin/python" ]]; then
     PY="$SCRIPT_DIR/.venv/bin/python"
-elif ! PY="$(command -v python3)"; then
-    echo "Python не найден. Установите Python 3.12 и выполните uv sync в папке LUMA." >&2
-    exit 1
+elif [[ -t 0 ]] && command -v uv >/dev/null 2>&1; then
+    echo 'Первый запуск: устанавливаю зависимости через uv sync...'
+    uv sync && [[ -x "$SCRIPT_DIR/.venv/bin/python" ]] || missing_dependencies
+    PY="$SCRIPT_DIR/.venv/bin/python"
+elif ! PY="$(command -v python3)" || ! "$PY" -c "import fastapi, uvicorn, segno" 2>/dev/null; then
+    missing_dependencies
 fi
 
 SETTINGS_PATH="$SCRIPT_DIR/settings.json"
@@ -61,10 +79,10 @@ if [[ "$SHOW_MENU" == 1 && -t 0 ]]; then
     fi
     while true; do
         echo 'LUMA — выбор режима'
-        echo '  [1] Art-Net / sACN'
-        echo '  [2] grandMA2'
+        echo '  [1] Art-Net / sACN — подготовка дома (Оффлайн) и работа в зале'
+        echo '  [2] grandMA2 — подключение к пульту / onPC'
         if [[ ! -e "$HALL_TRIAL" ]]; then
-            echo '  [3] Демо (Mock)'
+            echo '  [3] Демо (Mock) — только посмотреть интерфейс (без сохранения шоу)'
         fi
         IFS= read -r -p "Enter = прошлый режим ($SAVED_MODE): " CHOICE || exit 1
         case "$CHOICE" in

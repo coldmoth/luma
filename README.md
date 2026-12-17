@@ -12,6 +12,8 @@ Control your venue in 2D & 3D, run standalone Art-Net / sACN shows or connect to
 
 [**Download for Windows (Stable)**](https://github.com/coldmoth/ma2-panel/releases/latest/download/ma2-panel-win.zip) · [**All Releases & Betas**](https://github.com/coldmoth/ma2-panel/releases) · [**Documentation**](docs/README.md) · [**Русский Changelog**](docs/CHANGELOG.md)
 
+[**Быстрый старт: от скачивания до зала (RU)**](docs/QUICKSTART-RU.md)
+
 </div>
 
 ---
@@ -71,8 +73,13 @@ The Windows release bundle includes embedded Python 3.12 and all runtime depende
 4. For grandMA2, complete the first-run setup wizard; for Art-Net, load the built-in Demo Hall or import a `.pro` / `.luma.json` show.
 5. Open LUMA in Chrome or Edge at [http://127.0.0.1:8080](http://127.0.0.1:8080) (or scan the LAN QR code in Settings from a tablet).
 
-### macOS (Art-Net / sACN & Tablet Host)
-From a source checkout with Python 3.12 (`uv sync`), run **`./start-mac.command`** (or double-click it in Finder) to pick a mode and host LUMA on LAN for your MacBook and iPad/tablet.
+### macOS
+
+1. Download and extract **Source code (zip)** from the release or clone the repository.
+2. Install `uv` with `brew install uv` or `curl -LsSf https://astral.sh/uv/install.sh | sh`, then open a new Terminal window.
+3. In the folder containing `start-mac.command`, run `uv sync --python 3.12` and `./start-mac.command`, then choose a mode. You can also double-click the launcher in Finder. On the first interactive launch, the script runs `uv sync` if `uv` is available and the local environment is missing.
+
+For Finder launch issues and the full setup walkthrough, see [Быстрый старт: от скачивания до зала (RU)](docs/QUICKSTART-RU.md).
 
 > To explore LUMA offline without hardware, pick **Demo (Mock)** in the startup menu or run `program/start-mock.bat`.
 
@@ -107,6 +114,7 @@ Every in-app update verifies HTTPS origin, SHA-256 checksums, complete file mani
 
 ## Documentation
 
+- [Быстрый старт: от скачивания до зала (RU)](docs/QUICKSTART-RU.md)
 - [Documentation Home](docs/README.md)
 - [Installation & Rollback](docs/SETUP.md)
 - [First Connection to grandMA2](docs/FIRST-CONNECTION.md)

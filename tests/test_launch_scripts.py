@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 
@@ -73,6 +74,76 @@ def test_mac_launcher_syntax_and_permissions():
     assert os.access(MAC_START, os.X_OK)
     assert b"\r" not in MAC_START.read_bytes()
     subprocess.run(["bash", "-n", str(MAC_START)], check=True)
+    script = MAC_START.read_text(encoding="utf-8")
+    for label in (
+        "[1] Art-Net / sACN — подготовка дома (Оффлайн) и работа в зале",
+        "[2] grandMA2 — подключение к пульту / onPC",
+        "[3] Демо (Mock) — только посмотреть интерфейс (без сохранения шоу)",
+    ):
+        assert label in script
+
+
+@requires_bash
+@pytest.mark.parametrize("has_uv", [False, True])
+def test_mac_launcher_first_run_without_venv(tmp_path, fake_python, has_uv):
+    import pty
+
+    env, bridge_log, _ = fake_python
+    env["TEST_PYTHON"] = env.pop("LUMA_PYTHON")
+    start = shutil.copy2(MAC_START, tmp_path)
+    settings = tmp_path / "settings.json"
+    settings.write_text("{}", encoding="utf-8")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    env["PATH"] = str(bin_dir)
+    bash = shutil.which("bash")
+    assert bash
+    for command in ("cat", "dirname", "ln", "mkdir"):
+        executable = shutil.which(command)
+        assert executable
+        (bin_dir / command).symlink_to(executable)
+    probe_log = tmp_path / "python-probe.log"
+    env["PROBE_LOG"] = str(probe_log)
+    python = bin_dir / "python3"
+    python.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$PROBE_LOG"\nexit 1\n', encoding="utf-8")
+    python.chmod(0o755)
+    if has_uv:
+        uv = bin_dir / "uv"
+        uv.write_text(
+            '#!/bin/sh\n[ "$#" -eq 1 ] && [ "$1" = sync ] && '
+            'mkdir -p .venv/bin && ln -s "$TEST_PYTHON" .venv/bin/python\n',
+            encoding="utf-8",
+        )
+        uv.chmod(0o755)
+
+    master, slave = pty.openpty()
+    try:
+        if not has_uv:
+            os.write(master, b"\n")
+        result = subprocess.run(
+            [bash, start, "--no-menu", "--no-browser", "--settings", str(settings)],
+            env=env,
+            stdin=slave,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    finally:
+        os.close(slave)
+        os.close(master)
+
+    if has_uv:
+        assert result.returncode == 0, result.stderr
+        assert "Первый запуск: устанавливаю зависимости через uv sync..." in result.stdout
+        assert read_calls(bridge_log) == [["--settings", str(settings)]]
+        assert not probe_log.exists()
+    else:
+        assert result.returncode == 1
+        assert probe_log.read_text(encoding="utf-8").splitlines() == ["-c", "import fastapi, uvicorn, segno"]
+        for hint in ("brew install uv", "curl -LsSf https://astral.sh/uv/install.sh | sh",
+                     "uv sync", "start-mac.command", "Нажмите Enter для выхода"):
+            assert hint in result.stderr
+        assert not bridge_log.exists()
 
 
 @requires_bash

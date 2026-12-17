@@ -107,9 +107,9 @@ if "%HALL_TRIAL%"=="1" if "%SAVED_MODE%"=="mock" set "SAVED_MODE=ma2"
 
 :mode_menu
 echo LUMA - select mode:
-echo   [1] Art-Net / sACN
-echo   [2] grandMA2
-if "%HALL_TRIAL%"=="0" echo   [3] Demo (Mock)
+echo   [1] Art-Net / sACN  - prepare offline at home ^& run live at venue
+echo   [2] grandMA2        - connect to grandMA2 console / onPC
+if "%HALL_TRIAL%"=="0" echo   [3] Demo (Mock)     - sandbox preview only (no show saved)
 setlocal EnableDelayedExpansion
 set "MENU_CHOICE="
 set /p "MENU_CHOICE=Press Enter for last mode (%SAVED_MODE%): "

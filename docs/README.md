@@ -1,22 +1,27 @@
 # Documentation
 
-ma2-panel 3.2.0 is a **pre-release**. Real grandMA2 hardware validation is not yet complete. The application interface is currently in Russian; these guides are in English.
+[Быстрый старт: от скачивания до зала (RU)](QUICKSTART-RU.md)
 
-## Start here
+LUMA **v3.7.0** supports standalone Art-Net / sACN and connections to grandMA2. The interface is available in English and Russian.
 
-1. [Install the Windows package](SETUP.md) — download, extract and launch.
-2. [Make the first connection](FIRST-CONNECTION.md) — prepare grandMA2 and connect the panel.
-3. [Connect a tablet](TABLET.md) — enable access on your trusted local network.
-4. [Use the panel](USAGE.md) — scenes, fixtures, venue layout and shows.
+## Art-Net / sACN
+
+- [Prepare a show offline](QUICKSTART-RU.md#3-подготовка-шоу-дома) — import or build the patch, arrange fixtures, program scenes and export the show.
+- [Connect at the venue](QUICKSTART-RU.md#4-подключение-в-зале) — find nodes, configure DMX output or merge an incoming Art-Net stream, and pair a tablet.
+
+## grandMA2
+
+- [First connection](FIRST-CONNECTION.md) — prepare grandMA2 and connect LUMA.
+- [Use the panel](USAGE.md) — scenes, fixtures, venue layout and shows.
+- [Supervised first-session checklist](ONPC-HALL-TEST-3.2.md)
 
 ## Help and further reading
 
+- [Installation and rollback reference](SETUP.md)
+- [Tablet access reference](TABLET.md)
 - [Troubleshooting](TROUBLESHOOTING.md)
-- [Supervised first-session checklist](ONPC-HALL-TEST-3.2.md)
 - [Advanced installation, backups and development](ADVANCED.md)
-- [3.2.0 release notes](RELEASE-3.2.md)
 - [Changelog](CHANGELOG.md)
+- [Repository structure and release compatibility](repository-structure.md)
 
 [Back to the project](../README.md)
-
-- [Repository structure and release compatibility](repository-structure.md)

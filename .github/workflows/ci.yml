@@ -219,6 +219,8 @@ jobs:
         run: |
           npm ci --prefix luma-lab
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node luma-lab/node_modules/playwright/cli.js install chromium
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm test --prefix luma-lab
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:LUMA_HALL_VERSION = (Get-Content ma2panel/VERSION -Raw).Trim()

@@ -32,7 +32,7 @@ STABLE_SOURCES = {
     '3.4.0-beta.2': '2ea204c91d770cedeeeb0cb8c71bfb317e2ba660fedf5a76b5b4ff2b4b06ab5f',
 }
 REPO = 'coldmoth/luma'
-API = f'https://api.github.com/repos/{REPO}'
+LEGACY_REPO = 'coldmoth/ma2-panel'
 # External harness, not installed application code. Propagates only the fixture
 # transport into detached workers/restarts. Every non-loopback network is denied.
 HOOK = r'''
@@ -149,51 +149,55 @@ def main():
         stable_tag = 'v' + stable_version.split('+')[0]
         rc_tag = 'v' + rc_version.split('+')[0]
         routes = {'_host_smoke': args.host_runtime}
-        if test_archive is not None:
-            proof = {'schema': 1, 'source_sha': sha, 'candidate_run': 42, 'candidate_attempt': 1,
-                     'checks': dict.fromkeys(release_quality.REQUIRED, 'success'), 'blockers': [],
-                     'runtime': manifest['runtime'], 'assets': {'ma2-panel-update.zip': hashlib.sha256(test_archive.read_bytes()).hexdigest()}}
-            check = {'name': 'Candidate quality evidence', 'head_sha': sha, 'conclusion': 'success',
-                     'app': {'slug': 'github-actions'}, 'external_id': 'candidate:42:1',
-                     'details_url': f'https://github.com/{REPO}/actions/runs/42/attempts/1',
-                     'output': {'summary': release_quality.fingerprint(proof)}}
-            routes[f'{API}/actions/runs/42/attempts/1'] = {'json': {'head_sha': sha, 'conclusion': 'success',
-                     'event': 'workflow_dispatch', 'path': '.github/workflows/ci.yml', 'repository': {'full_name': REPO}}}
-            routes[f'{API}/commits/{sha}/check-runs?check_name=Candidate%20quality%20evidence&filter=all&per_page=100'] = {'json': {'total_count': 1, 'check_runs': [check]}}
-        if args.stable_from:
-            # Exact archive under test, with synthetic promotion evidence scoped to this fixture transport.
-            assets = {'ma2-panel-update.zip': hashlib.sha256(stable.read_bytes()).hexdigest()}
-            receipt = {'source_sha': sha, 'assets': assets, 'status': 'success'}
-            stable_proof = {'schema': 1, 'channel': 'stable', 'tag': stable_tag, 'source_sha': sha,
-                            'promotion_run': 43, 'promotion_attempt': 1, 'runtime': manifest['runtime'],
-                            'checks': dict.fromkeys(release_quality.REQUIRED, 'success'), 'blockers': [],
-                            'assets': assets, 'review': receipt, 'hardware': receipt, 'field_v3': 'confirmed'}
-            run_url = f'https://github.com/{REPO}/actions/runs/43/attempts/1'
-            check = {'name': release_quality.CHECK, 'head_sha': sha, 'conclusion': 'success',
-                     'app': {'slug': 'github-actions'}, 'external_id': 'quality:43:1',
-                     'details_url': run_url, 'output': {'summary': release_quality.fingerprint(stable_proof)}}
-            routes[f'{API}/actions/runs/43/attempts/1'] = {'json': {'head_sha': sha, 'conclusion': 'success',
-                     'event': 'workflow_dispatch', 'path': '.github/workflows/promote.yml', 'repository': {'full_name': REPO}}}
-            check_name = urllib.parse.quote(release_quality.CHECK)
-            routes[f'{API}/commits/{sha}/check-runs?check_name={check_name}&filter=all&per_page=100'] = {
-                'json': {'total_count': 1, 'check_runs': [check]}}
-        records = []
-        for tag, archive, test in ((stable_tag, stable, False), (rc_tag, test_archive, True)):
-            if archive is None:
-                continue
-            prefix = f'https://github.com/{REPO}/releases/download/{tag}/'
-            checksum = temp / (tag + '.sha256'); checksum.write_text(hashlib.sha256(archive.read_bytes()).hexdigest())
-            names = {'ma2-panel-update.zip': {'file': str(archive)}, 'ma2-panel-update.zip.sha256': {'file': str(checksum)}}
-            if test:
-                names['quality.json'] = {'json': proof}
-            elif args.stable_from:
-                names[release_quality.NAME] = {'json': stable_proof}
-            records.append({'tag_name': tag, 'draft': False, 'prerelease': test, 'body': 'Fixture-backed browser update acceptance',
-                            'assets': [{'name': name, 'browser_download_url': prefix + name} for name in names]})
-            routes.update({prefix + name: record for name, record in names.items()})
-            routes[f'{API}/commits/{tag}'] = {'json': {'sha': sha}}
-        routes[f'{API}/releases/latest'] = {'json': records[0]}
-        routes[f'{API}/releases?per_page=100&page=1'] = {'json': records}
+        # Published pre-rename installs (<= v3.7.1-beta.1) query coldmoth/ma2-panel,
+        # while the upgraded candidate queries coldmoth/luma; mirror fixture routes for both.
+        for repo in (REPO, LEGACY_REPO):
+            api = f'https://api.github.com/repos/{repo}'
+            if test_archive is not None:
+                proof = {'schema': 1, 'source_sha': sha, 'candidate_run': 42, 'candidate_attempt': 1,
+                         'checks': dict.fromkeys(release_quality.REQUIRED, 'success'), 'blockers': [],
+                         'runtime': manifest['runtime'], 'assets': {'ma2-panel-update.zip': hashlib.sha256(test_archive.read_bytes()).hexdigest()}}
+                check = {'name': 'Candidate quality evidence', 'head_sha': sha, 'conclusion': 'success',
+                         'app': {'slug': 'github-actions'}, 'external_id': 'candidate:42:1',
+                         'details_url': f'https://github.com/{repo}/actions/runs/42/attempts/1',
+                         'output': {'summary': release_quality.fingerprint(proof)}}
+                routes[f'{api}/actions/runs/42/attempts/1'] = {'json': {'head_sha': sha, 'conclusion': 'success',
+                         'event': 'workflow_dispatch', 'path': '.github/workflows/ci.yml', 'repository': {'full_name': repo}}}
+                routes[f'{api}/commits/{sha}/check-runs?check_name=Candidate%20quality%20evidence&filter=all&per_page=100'] = {'json': {'total_count': 1, 'check_runs': [check]}}
+            if args.stable_from:
+                # Exact archive under test, with synthetic promotion evidence scoped to this fixture transport.
+                assets = {'ma2-panel-update.zip': hashlib.sha256(stable.read_bytes()).hexdigest()}
+                receipt = {'source_sha': sha, 'assets': assets, 'status': 'success'}
+                stable_proof = {'schema': 1, 'channel': 'stable', 'tag': stable_tag, 'source_sha': sha,
+                                'promotion_run': 43, 'promotion_attempt': 1, 'runtime': manifest['runtime'],
+                                'checks': dict.fromkeys(release_quality.REQUIRED, 'success'), 'blockers': [],
+                                'assets': assets, 'review': receipt, 'hardware': receipt, 'field_v3': 'confirmed'}
+                run_url = f'https://github.com/{repo}/actions/runs/43/attempts/1'
+                check = {'name': release_quality.CHECK, 'head_sha': sha, 'conclusion': 'success',
+                         'app': {'slug': 'github-actions'}, 'external_id': 'quality:43:1',
+                         'details_url': run_url, 'output': {'summary': release_quality.fingerprint(stable_proof)}}
+                routes[f'{api}/actions/runs/43/attempts/1'] = {'json': {'head_sha': sha, 'conclusion': 'success',
+                         'event': 'workflow_dispatch', 'path': '.github/workflows/promote.yml', 'repository': {'full_name': repo}}}
+                check_name = urllib.parse.quote(release_quality.CHECK)
+                routes[f'{api}/commits/{sha}/check-runs?check_name={check_name}&filter=all&per_page=100'] = {
+                    'json': {'total_count': 1, 'check_runs': [check]}}
+            records = []
+            for tag, archive, test in ((stable_tag, stable, False), (rc_tag, test_archive, True)):
+                if archive is None:
+                    continue
+                prefix = f'https://github.com/{repo}/releases/download/{tag}/'
+                checksum = temp / (tag + '.sha256'); checksum.write_text(hashlib.sha256(archive.read_bytes()).hexdigest())
+                names = {'ma2-panel-update.zip': {'file': str(archive)}, 'ma2-panel-update.zip.sha256': {'file': str(checksum)}}
+                if test:
+                    names['quality.json'] = {'json': proof}
+                elif args.stable_from:
+                    names[release_quality.NAME] = {'json': stable_proof}
+                records.append({'tag_name': tag, 'draft': False, 'prerelease': test, 'body': 'Fixture-backed browser update acceptance',
+                                'assets': [{'name': name, 'browser_download_url': prefix + name} for name in names]})
+                routes.update({prefix + name: record for name, record in names.items()})
+                routes[f'{api}/commits/{tag}'] = {'json': {'sha': sha}}
+            routes[f'{api}/releases/latest'] = {'json': records[0]}
+            routes[f'{api}/releases?per_page=100&page=1'] = {'json': records}
         transport = temp / 'transport.json'; transport.write_text(json.dumps(routes), encoding='utf-8')
         Path(str(transport) + '.hook').write_text(HOOK, encoding='utf-8')
         ports = free_ports(3 if live_luma else 2)

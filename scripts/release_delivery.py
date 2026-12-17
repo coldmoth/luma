@@ -74,7 +74,7 @@ def gh(*args):
 
 
 def notes(tag, changes):
-    base = f'https://github.com/coldmoth/ma2-panel/releases/download/{tag}/'
+    base = f'https://github.com/coldmoth/luma/releases/download/{tag}/'
     return f'''## Скачать для Windows
 [ma2-panel-win.zip]({base}ma2-panel-win.zip) — полное приложение с Python и зависимостями.
 

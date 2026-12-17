@@ -69,6 +69,14 @@ from .safety import (
 
 log = logging.getLogger("bridge")
 HERE = Path(__file__).parent.parent
+
+
+def _data_dir() -> Path:
+    value = os.environ.get("LUMA_DATA_DIR")
+    return Path(value).expanduser().resolve() if value else HERE
+
+
+DATA_DIR = _data_dir()
 LOOPBACK = ("127.0.0.1", "::1")
 SHOW_POLL_S = 2  # ListVar while waiting for a loaded show; tests shorten it
 READ_RETRY_S = 30  # back off temporary profile/Lua failures without restarting the bridge
@@ -885,7 +893,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                     break
                 ok, reply = await link.send(cmd, quiet=True)
                 out.append(f"### {cmd}  (ok={ok})\n{reply!r}")
-        folder = HERE / "field-data" / "auto"
+        folder = _data_dir() / "field-data" / "auto"
         try:  # a full or read-only disk loses the capture, never the bridge
             folder.mkdir(parents=True, exist_ok=True)
             captured["file"] = captured["file"] or folder / f"{time.strftime('%Y%m%d-%H%M%S')}.txt"
@@ -6416,14 +6424,14 @@ async def probe(cfg: dict, settings: dict | None = None, password: str = "") -> 
             out.append(f"### {cmd}  (ok={ok})\n{reply!r}\n{reply}")
     task.cancel()
     link.close()
-    (HERE / "probe.txt").write_text("\n".join(out), encoding="utf-8")
+    (_data_dir() / "probe.txt").write_text("\n".join(out), encoding="utf-8")
     print("\n".join(out[:1]), "-> probe.txt")
 
 
 def backup_config(path: str, keep: int = 7) -> None:
     """One copy of config.json per day in backups/, the last `keep` days."""
     src = Path(path)
-    folder = HERE / "backups"
+    folder = _data_dir() / "backups"
     folder.mkdir(exist_ok=True)
     today = folder / f"config-{time.strftime('%Y%m%d')}.json"
     if src.exists() and not today.exists():
@@ -6492,21 +6500,28 @@ def main() -> None:
     for ext, kind in ((".js", "text/javascript"), (".css", "text/css"), (".svg", "image/svg+xml"),
                       (".json", "application/json"), (".html", "text/html")):
         mimetypes.add_type(kind, ext)  # Windows takes types from the registry; a wrong .js type blanks the page
+    base_data = _data_dir()
     p = argparse.ArgumentParser(description="MA2 panel bridge")
-    p.add_argument("--config", default=str(HERE / "config.json"))
-    p.add_argument("--settings", default=str(HERE / "settings.json"))
+    p.add_argument("--config", default=str(base_data / "config.json"))
+    p.add_argument("--settings", default=str(base_data / "settings.json"))
     p.add_argument("--probe", action="store_true", help="send read-only commands to MA2, save raw replies to probe.txt")
     p.add_argument("--check", action="store_true", help="print addresses and settings, test the Telnet port, send nothing")
     p.add_argument("--stop", action="store_true", help="ask a running bridge on this PC to stop")
     p.add_argument("--mock", action="store_true", help="fake MA2 on a free local port instead of the real console")
     p.add_argument("--open-browser", action="store_true", help="open the local connection wizard after HTTP startup")
     args = p.parse_args()
+    if os.environ.get("LUMA_DATA_DIR"):
+        base_data.mkdir(parents=True, exist_ok=True)
+        if not any(arg == "--config" or arg.startswith("--config=") for arg in sys.argv[1:]):
+            config = base_data / "config.json"
+            if not config.exists():
+                shutil.copyfile(HERE / "ma2panel/resources/config.example.json", config)
     from . import browser_update
     if HALL_TRIAL and args.mock:
         p.error("--mock отсутствует в пакете для зала")
     browser_update.recover_pending(HERE)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
-                        handlers=[RotatingFileHandler(HERE / "bridge.log", maxBytes=1_000_000, backupCount=3,
+                        handlers=[RotatingFileHandler(base_data / "bridge.log", maxBytes=1_000_000, backupCount=3,
                                                       encoding="utf-8"), logging.StreamHandler()])
     cfg = load_config(args.config)
     if cfg.get("ma2", {}).get("password"):
@@ -6558,7 +6573,7 @@ def main() -> None:
     server = uvicorn.Server(uvicorn.Config(app, host=bind, port=port, log_level="info"))
     app.state.server = server
     app.state.update_launch = {'args': [a for a in sys.argv[1:] if a != '--open-browser'], 'ports': [port] + ([simple_port] if simple_port is not None else [])}
-    pid = HERE / "bridge.pid"
+    pid = base_data / "bridge.pid"
     pid.write_text(str(os.getpid()))
     try:
         async def serve():

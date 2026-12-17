@@ -21,7 +21,7 @@ def published_325_transition(*, native=True, candidate=None):
     archive = ROOT / 'dist/cache/published-v3.2.5-win.zip'
     archive.parent.mkdir(parents=True, exist_ok=True)
     if not archive.exists():
-        with urllib.request.urlopen('https://github.com/coldmoth/ma2-panel/releases/download/v3.2.5/ma2-panel-win.zip', timeout=60) as response:
+        with urllib.request.urlopen('https://github.com/coldmoth/luma/releases/download/v3.2.5/ma2-panel-win.zip', timeout=60) as response:
             archive.write_bytes(response.read())
     assert hashlib.sha256(archive.read_bytes()).hexdigest() == '2bc2c8a4fc3ba9dcaf6dd5862d8ea4f5ef072a3db5439bd12d037f11c1198534'
     candidate = Path(candidate or ROOT / 'dist/update/ma2-panel-update.zip').resolve()
@@ -75,12 +75,12 @@ def legacy_transition():
     """Install the published v3.2.4 update on its full v3.2.0 runtime baseline."""
     archive = ROOT / 'dist/cache/published-v3.2.0-win.zip'
     if not archive.exists():
-        with urllib.request.urlopen('https://github.com/coldmoth/ma2-panel/releases/download/v3.2.0/ma2-panel-win.zip', timeout=60) as response:
+        with urllib.request.urlopen('https://github.com/coldmoth/luma/releases/download/v3.2.0/ma2-panel-win.zip', timeout=60) as response:
             archive.write_bytes(response.read())
     assert hashlib.sha256(archive.read_bytes()).hexdigest() == 'ebe01bdf8eabf9245830aeb61bce05f2dd49a14b0868f8f20b055919a94c487e'
     patch = ROOT / 'dist/cache/published-v3.2.4-update.zip'
     if not patch.exists():
-        with urllib.request.urlopen('https://github.com/coldmoth/ma2-panel/releases/download/v3.2.4/ma2-panel-update.zip', timeout=60) as response:
+        with urllib.request.urlopen('https://github.com/coldmoth/luma/releases/download/v3.2.4/ma2-panel-update.zip', timeout=60) as response:
             patch.write_bytes(response.read())
     assert hashlib.sha256(patch.read_bytes()).hexdigest() == 'bc8736d591d8c7dcef33d644e785b2a8b1b4538ff269fa3a6773719709ecf783'
     with tempfile.TemporaryDirectory(prefix='ma2 legacy переход ') as temp:

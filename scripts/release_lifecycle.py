@@ -22,7 +22,7 @@ from scripts.first_run_zip import clean_environment, request
 from ma2panel import release
 
 PREVIOUS_SHA256='b4d2ce6414e65f7654875af988e846b4883f4d798b5f4831aa9a757065196280'
-PREVIOUS_URL='https://github.com/coldmoth/ma2-panel/releases/download/v3.3.0/ma2-panel-update.zip'
+PREVIOUS_URL='https://github.com/coldmoth/luma/releases/download/v3.3.0/ma2-panel-update.zip'
 BOOT=r'''
 import socket,sys
 from pathlib import Path
@@ -59,7 +59,7 @@ def previous_zip(path, version="3.3.0", sha256=PREVIOUS_SHA256):
     if not path.exists():
         path.parent.mkdir(parents=True,exist_ok=True)
         opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        with opener.open(f'https://github.com/coldmoth/ma2-panel/releases/download/v{version}/ma2-panel-update.zip',timeout=30) as response:
+        with opener.open(f'https://github.com/coldmoth/luma/releases/download/v{version}/ma2-panel-update.zip',timeout=30) as response:
             data=response.read(16*1024*1024)
         if hashlib.sha256(data).hexdigest()!=sha256: raise ValueError('Previous ZIP hash mismatch')
         path.write_bytes(data)

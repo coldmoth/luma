@@ -55,7 +55,7 @@ jobs:
           digest=hashlib.sha256(archive.read_bytes()).hexdigest()
           (output/'ma2-panel-update.zip.sha256').write_text(digest+'  ma2-panel-update.zip'+chr(10),encoding='ascii')
           baseline=output/'baseline.zip'
-          urllib.request.urlretrieve('https://github.com/coldmoth/ma2-panel/releases/download/v3.2.0/ma2-panel-win.zip',baseline)
+          urllib.request.urlretrieve('https://github.com/coldmoth/luma/releases/download/v3.2.0/ma2-panel-win.zip',baseline)
           assert hashlib.sha256(baseline.read_bytes()).hexdigest()=='ebe01bdf8eabf9245830aeb61bce05f2dd49a14b0868f8f20b055919a94c487e'
           with zipfile.ZipFile(baseline) as z:
               z.extractall(output/'baseline')
@@ -64,7 +64,7 @@ jobs:
           manifest=release.check(archive,installed)
           assert manifest['runtime']['lock_sha256']=='16fc35a00aaa556f2547fa51222cf8e84adf7638e8818169dad4434358f4a592'
           previous=output/'previous-3.2.3.zip'
-          urllib.request.urlretrieve('https://github.com/coldmoth/ma2-panel/releases/download/v3.2.3/ma2-panel-update.zip',previous)
+          urllib.request.urlretrieve('https://github.com/coldmoth/luma/releases/download/v3.2.3/ma2-panel-update.zip',previous)
           assert hashlib.sha256(previous.read_bytes()).hexdigest()=='41d39b07350987e40d33ef95f2c7f403e100001783f6d6253f57ed19db42023d'
           code="""
           import json,pathlib,sys,zipfile

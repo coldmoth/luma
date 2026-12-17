@@ -231,7 +231,7 @@ def test_hall_and_candidate_protocol_links_are_shipped():
                 continue
             destination = posixpath.normpath(posixpath.join(posixpath.dirname(name), target.split('#')[0]))
             assert destination in files, (name, target, destination)
-    assert b'](https://github.com/coldmoth/ma2-panel/blob/main/.github/workflows/ci.yml)' in files['docs/browser-preflight.md']
+    assert b'](https://github.com/coldmoth/luma/blob/main/.github/workflows/ci.yml)' in files['docs/browser-preflight.md']
 
 
 def test_every_markdown_link_resolves_inside_delivered_zip(tmp_path):

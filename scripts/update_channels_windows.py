@@ -31,7 +31,7 @@ STABLE_SOURCES = {
     '3.3.2': '359d234b19a755eb14b843cd1340337ddae7026cfe7a0aebeab847adebee0f2b',
     '3.4.0-beta.2': '2ea204c91d770cedeeeb0cb8c71bfb317e2ba660fedf5a76b5b4ff2b4b06ab5f',
 }
-REPO = 'coldmoth/ma2-panel'
+REPO = 'coldmoth/luma'
 API = f'https://api.github.com/repos/{REPO}'
 # External harness, not installed application code. Propagates only the fixture
 # transport into detached workers/restarts. Every non-loopback network is denied.

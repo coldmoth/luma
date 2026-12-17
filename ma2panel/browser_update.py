@@ -30,7 +30,7 @@ else:
         _spec.loader.exec_module(_module)
         globals()[_name] = _module
 
-REPO = 'coldmoth/ma2-panel'
+REPO = 'coldmoth/luma'
 API = f'https://api.github.com/repos/{REPO}/releases/latest'
 TAG_PATTERN = re.compile(r'v?\d+\.\d+\.\d+(?:-(?:rc|beta)\.(?:0|[1-9][0-9]*))?')
 TERMINAL = {'idle', 'completed', 'rolled_back', 'failed'}

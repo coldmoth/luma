@@ -18,9 +18,9 @@ def evidence(tmp_path):
     for name in ('hardware', 'review'):
         data[name] = {'status': 'success', 'source_sha': sha, 'assets': data['assets'].copy()}
     run = {'head_sha': sha, 'conclusion': 'success', 'event': 'workflow_dispatch',
-           'path': '.github/workflows/promote.yml', 'repository': {'full_name': 'coldmoth/ma2-panel'}}
+           'path': '.github/workflows/promote.yml', 'repository': {'full_name': 'coldmoth/luma'}}
     check = {'name': quality.CHECK, 'head_sha': sha, 'conclusion': 'success', 'app': {'slug': 'github-actions'},
-             'external_id': 'quality:42:1', 'details_url': 'https://github.com/coldmoth/ma2-panel/actions/runs/42/attempts/1',
+             'external_id': 'quality:42:1', 'details_url': 'https://github.com/coldmoth/luma/actions/runs/42/attempts/1',
              'output': {'summary': quality.fingerprint(data)}}
     def fetch(url): return run if '/actions/' in url else {'total_count': 1, 'check_runs': [check]}
     return data, archive, fetch, run, check
@@ -28,7 +28,7 @@ def evidence(tmp_path):
 
 def test_authentic_report_and_exact_zip(tmp_path):
     data, archive, fetch, _, _ = evidence(tmp_path)
-    assert quality.authenticate(data, data['tag'], 'coldmoth/ma2-panel', fetch) == data
+    assert quality.authenticate(data, data['tag'], 'coldmoth/luma', fetch) == data
     quality.verify_archive(archive, data, data['tag'])
 
 
@@ -48,7 +48,7 @@ def test_fail_closed_on_missing_forged_mismatched_or_corrupt_evidence(tmp_path, 
     elif failure == 'attempt': check['external_id'] = 'quality:42:2'
     elif failure == 'hardware': data['hardware']['source_sha'] = 'b' * 40
     with pytest.raises(ValueError):
-        quality.authenticate(data, 'v3.3.1', 'coldmoth/ma2-panel', fetch)
+        quality.authenticate(data, 'v3.3.1', 'coldmoth/luma', fetch)
         quality.verify_archive(archive, data, 'v3.3.1')
 
 
@@ -121,16 +121,16 @@ def test_verified_package_is_rechecked_before_install_after_tamper(tmp_path,monk
 @pytest.mark.parametrize('bad',[None,[],{'slug':'other-app'}])
 def test_malformed_or_substituted_github_app_is_not_trusted(tmp_path,bad):
     data,_,fetch,_,check=evidence(tmp_path);check['app']=bad
-    with pytest.raises(ValueError):quality.authenticate(data,data['tag'],'coldmoth/ma2-panel',fetch)
+    with pytest.raises(ValueError):quality.authenticate(data,data['tag'],'coldmoth/luma',fetch)
 
 
 def test_github_canonical_stable_check_link_requires_matching_suite(tmp_path):
     data, archive, fetch, run, check = evidence(tmp_path)
     run['check_suite_id'] = 17
-    check.update(id=29, check_suite={'id': 17}, details_url='https://github.com/coldmoth/ma2-panel/runs/29')
-    assert quality.authenticate(data, data['tag'], 'coldmoth/ma2-panel', fetch) == data
+    check.update(id=29, check_suite={'id': 17}, details_url='https://github.com/coldmoth/luma/runs/29')
+    assert quality.authenticate(data, data['tag'], 'coldmoth/luma', fetch) == data
     check['check_suite']['id'] = 18
-    with pytest.raises(ValueError): quality.authenticate(data, data['tag'], 'coldmoth/ma2-panel', fetch)
+    with pytest.raises(ValueError): quality.authenticate(data, data['tag'], 'coldmoth/luma', fetch)
 
 
 @pytest.mark.parametrize('completed_at,ok', [
@@ -142,10 +142,10 @@ def test_github_promote_check_on_primary_commit_suite_uses_run_window(tmp_path, 
     data, archive, fetch, run, check = evidence(tmp_path)
     run.update(check_suite_id=125095421555, run_started_at='2026-11-29T08:49:06Z', updated_at='2026-11-29T08:49:22Z')
     check.update(id=141288170589, check_suite={'id': 124957282841},
-                 details_url='https://github.com/coldmoth/ma2-panel/runs/141288170589',
+                 details_url='https://github.com/coldmoth/luma/runs/141288170589',
                  completed_at=completed_at)
     if ok:
-        assert quality.authenticate(data, data['tag'], 'coldmoth/ma2-panel', fetch) == data
+        assert quality.authenticate(data, data['tag'], 'coldmoth/luma', fetch) == data
     else:
         with pytest.raises(ValueError):
-            quality.authenticate(data, data['tag'], 'coldmoth/ma2-panel', fetch)
+            quality.authenticate(data, data['tag'], 'coldmoth/luma', fetch)

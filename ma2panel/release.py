@@ -124,7 +124,7 @@ def payload(root, *, hall_trial=False):
         elif doc == 'browser-preflight.md':
             result['docs/' + doc] = result['docs/' + doc].replace(
                 b'](../.github/workflows/ci.yml)',
-                b'](https://github.com/coldmoth/ma2-panel/blob/main/.github/workflows/ci.yml)')
+                b'](https://github.com/coldmoth/luma/blob/main/.github/workflows/ci.yml)')
     # Keep operator docs offline; developer/history targets stay explicitly online.
     # Resolve against the packaged namespace (README has a different delivered name).
     for name, data in list(result.items()):
@@ -146,7 +146,7 @@ def payload(root, *, hall_trial=False):
                 return '[' + label + '](' + relative + sep + anchor + ')'
             if original.startswith('../') or not (root / original).is_file():
                 raise ValueError('missing documentation target: ' + name + ': ' + target)
-            url = 'https://github.com/coldmoth/ma2-panel/blob/main/' + quote(original) + sep + anchor
+            url = 'https://github.com/coldmoth/luma/blob/main/' + quote(original) + sep + anchor
             return '[' + label + ' — исходники, онлайн](' + url + ')'
 
         result[name] = re.sub(r'\[([^\]]+)\]\(([^)]+)\)', link, data.decode('utf-8')).encode('utf-8')

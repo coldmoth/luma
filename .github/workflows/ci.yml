@@ -14,6 +14,10 @@ on:
         description: 'Turbo mode for beta/RC prereleases (skip slow legacy/browser matrices, ~3-4 min)'
         type: boolean
         default: true
+      hall_trial:
+        description: 'Build Windows and macOS packages in Hall trial mode'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -65,8 +69,8 @@ jobs:
           if-no-files-found: ignore
 
   draft-release:
-    if: ${{ always() && !cancelled() && needs.quality-gate.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.draft_tag != '' }}
-    needs: [quality-gate]
+    if: ${{ always() && !cancelled() && needs.quality-gate.result == 'success' && needs.macos-package.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.draft_tag != '' }}
+    needs: [quality-gate, macos-package]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency:
@@ -88,6 +92,11 @@ jobs:
           fi
       - name: Download tested Windows assets
         run: gh run download "$GITHUB_RUN_ID" --name windows-release-candidate --dir release-assets
+      - name: Download and verify tested macOS assets
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name macos-release-candidate --dir macos-assets
+          cd macos-assets
+          sha256sum --strict -c LUMA-macos-arm64.dmg.sha256 LUMA-macos-x86_64.dmg.sha256
       - name: Download and verify candidate quality evidence
         run: |
           gh run download "$GITHUB_RUN_ID" --name candidate-quality --dir evidence
@@ -110,8 +119,84 @@ jobs:
             (cd "$(dirname "$checksum")" && sha256sum --check "$(basename "$checksum")")
           done < <(find release-assets -name '*.sha256' -type f -print0)
           mapfile -d '' assets < <(find release-assets -type f -print0)
-          printf 'TEST BUILD. Hardware acceptance grandMA2 is incomplete.\nCommit: %s\nWindows x64, embedded Python 3.12.10. Update requires matching runtime lock.\nCI: https://github.com/%s/actions/runs/%s\nSHA256 files accompany each ZIP. HTTPS/GitHub ownership is the trust boundary; SHA256 is integrity, not an independent signature.\n' "$CANDIDATE_SHA" "$GH_REPO" "$GITHUB_RUN_ID" > release-notes.txt
-          gh release create "$DRAFT_TAG" "${assets[@]}" evidence/quality.json --target "$CANDIDATE_SHA" --draft --prerelease --title "Test $DRAFT_TAG" --notes-file release-notes.txt
+          printf 'TEST BUILD. Hardware acceptance grandMA2 is incomplete.\nCommit: %s\nWindows x64, embedded Python 3.12.10. Update requires matching runtime lock. macOS disk images for Apple Silicon and Intel.\nCI: https://github.com/%s/actions/runs/%s\nSHA256 files accompany each ZIP and DMG. HTTPS/GitHub ownership is the trust boundary; SHA256 is integrity, not an independent signature.\n' "$CANDIDATE_SHA" "$GH_REPO" "$GITHUB_RUN_ID" > release-notes.txt
+          gh release create "$DRAFT_TAG" "${assets[@]}" macos-assets/LUMA-macos-{arm64,x86_64}.dmg{,.sha256} evidence/quality.json --target "$CANDIDATE_SHA" --draft --prerelease --title "Test $DRAFT_TAG" --notes-file release-notes.txt
+
+  macos-package:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          ref: ${{ env.CANDIDATE_SHA }}
+      - uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: Build Apple Silicon and Intel disk images
+        env:
+          HALL_TRIAL: ${{ inputs.hall_trial }}
+        run: |
+          args=(--arch all)
+          if [[ "$HALL_TRIAL" == true ]]; then args+=(--hall-trial); fi
+          uv run --no-sync python scripts/build_macos.py "${args[@]}"
+      - run: uv run --no-sync python -m pytest tests/test_build_macos.py tests/test_macos_installer.py
+      - name: Verify both disk images and smoke-test LUMA.app
+        run: |
+          set -euo pipefail
+          cd dist
+          shasum -a 256 --check LUMA-macos-arm64.dmg.sha256 LUMA-macos-x86_64.dmg.sha256
+          mount_dir=$(mktemp -d)
+          data_dir=$(mktemp -d)
+          app_pid=""
+          cleanup() {
+            if [[ -n "$app_pid" ]]; then kill -TERM "$app_pid" 2>/dev/null || true; wait "$app_pid" 2>/dev/null || true; fi
+            hdiutil detach "$mount_dir" >/dev/null 2>&1 ||
+              hdiutil detach -force "$mount_dir" >/dev/null 2>&1 || true
+            rm -rf "$mount_dir" "$data_dir"
+          }
+          trap cleanup EXIT
+          # Verify x86_64 bundle architecture and signature
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount_dir" LUMA-macos-x86_64.dmg
+          file "$mount_dir/LUMA.app/Contents/MacOS/LUMA" | grep -q 'x86_64'
+          file "$mount_dir/LUMA.app/Contents/Resources/program/python/bin/python3.12" | grep -q 'x86_64'
+          codesign --verify --deep --strict "$mount_dir/LUMA.app"
+          hdiutil detach "$mount_dir"
+          # Verify and live smoke-test arm64 bundle from read-only DMG
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount_dir" LUMA-macos-arm64.dmg
+          app="$mount_dir/LUMA.app"
+          file "$app/Contents/MacOS/LUMA" | grep -q 'arm64'
+          codesign --verify --deep --strict "$app"
+          program="$app/Contents/Resources/program"
+          PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$program:$program/lib" "$program/python/bin/python3" \
+            -c 'import fastapi, uvicorn, segno, ma2panel'
+          printf '{"port": 18893, "runtime_mode": "artnet"}\n' > "$data_dir/settings.json"
+          LUMA_DATA_DIR="$data_dir" LUMA_NO_BROWSER=1 "$app/Contents/MacOS/LUMA" &
+          app_pid=$!
+          ready=0
+          for _ in $(seq 1 50); do
+            if curl -fsS http://127.0.0.1:18893/api/mode | grep -q '"mode"'; then ready=1; break; fi
+            sleep 0.2
+          done
+          test "$ready" -eq 1
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18893/)" = "200"
+          kill -TERM "$app_pid"
+          wait "$app_pid" || true
+          app_pid=""
+          ! curl -s http://127.0.0.1:18893/api/mode >/dev/null 2>&1
+          hdiutil detach "$mount_dir"
+          trap - EXIT
+          rm -rf "$mount_dir" "$data_dir"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: macos-release-candidate
+          path: |
+            dist/LUMA-macos-arm64.dmg
+            dist/LUMA-macos-arm64.dmg.sha256
+            dist/LUMA-macos-x86_64.dmg
+            dist/LUMA-macos-x86_64.dmg.sha256
+          if-no-files-found: error
 
   windows-tests:
     name: Windows diagnostic (${{ matrix.group }})
@@ -231,7 +316,12 @@ jobs:
           $untracked = git ls-files --others -- static/luma
           if ($untracked) { throw "Uncommitted LUMA assets: $untracked" }
       - name: Build delivered Windows x64 and USB bundles
-        run: uv run --no-sync python -m scripts.build_windows --verify-reproducible
+        env:
+          HALL_TRIAL: ${{ inputs.hall_trial }}
+        run: |
+          $buildArgs = @('--verify-reproducible')
+          if ($env:HALL_TRIAL -eq 'true') { $buildArgs += '--hall-trial' }
+          uv run --no-sync python -m scripts.build_windows @buildArgs
       - name: Untouched ZIP first run (no seeded config)
         run: uv run --no-sync python scripts/first_run_zip.py
       - name: Real supported release upgrade, rollback and interrupted recovery

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       candidate_run:
-        description: 'Successful CI run with candidate-quality and tested ZIPs'
+        description: 'Successful CI run with candidate-quality, tested ZIPs and DMGs'
         required: true
         type: string
       stable_tag:
@@ -58,6 +58,7 @@ jobs:
       - name: Download exact tested artifacts
         run: |
           gh run download "$CANDIDATE_RUN" --repo "$GH_REPO" --name windows-release-candidate --dir candidate
+          gh run download "$CANDIDATE_RUN" --repo "$GH_REPO" --name macos-release-candidate --dir macos-assets
           gh run download "$CANDIDATE_RUN" --repo "$GH_REPO" --name candidate-quality --dir evidence
           python - <<'PY'
           import pathlib,json,os
@@ -67,6 +68,9 @@ jobs:
           assert data['commit']==os.environ['GITHUB_SHA']
           assert 'v'+data['version'].split('+')[0]==os.environ['STABLE_TAG']
           PY
+      - name: Verify checksums of the tested macOS disk images
+        working-directory: macos-assets
+        run: sha256sum --strict -c LUMA-macos-arm64.dmg.sha256 LUMA-macos-x86_64.dmg.sha256
       - name: Require software, V3, independent review and hardware acceptance
         run: |
           mapfile -d '' assets < <(find candidate -name '*.zip' -type f -print0)
@@ -83,5 +87,5 @@ jobs:
       - name: Prepare stable draft without rebuilding or publishing
         run: |
           mapfile -d '' assets < <(find candidate -type f -print0)
-          printf 'Verified candidate from CI run %s. Source: %s. Exact tested ZIPs; no rebuild. Hardware and independent review acceptance attached. Draft requires operator publication.\n' "$CANDIDATE_RUN" "$GITHUB_SHA" > notes.txt
-          gh release create "$STABLE_TAG" "${assets[@]}" evidence/quality.json acceptance.json stable-quality.json --repo "$GH_REPO" --target "$GITHUB_SHA" --draft --title "$STABLE_TAG" --notes-file notes.txt
+          printf 'Verified candidate from CI run %s. Source: %s. Exact tested ZIPs and DMGs; no rebuild. Hardware and independent review acceptance attached. Draft requires operator publication.\n' "$CANDIDATE_RUN" "$GITHUB_SHA" > notes.txt
+          gh release create "$STABLE_TAG" "${assets[@]}" macos-assets/LUMA-macos-{arm64,x86_64}.dmg{,.sha256} evidence/quality.json acceptance.json stable-quality.json --repo "$GH_REPO" --target "$GITHUB_SHA" --draft --title "$STABLE_TAG" --notes-file notes.txt

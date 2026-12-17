@@ -2,6 +2,7 @@
 import argparse
 import asyncio
 import copy
+import os
 import sys
 from pathlib import Path
 from .safety import RUNTIME_MODES, _settings_lock, read_settings_pair, save_settings_pair, validate_settings
@@ -146,7 +147,11 @@ def register_artnet_restart(app, loopback):
 
 def main(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument('--settings', type=Path, default=Path('settings.json'))
+    data_env = os.environ.get('LUMA_DATA_DIR')
+    data_dir = Path(data_env).expanduser().resolve() if data_env else None
+    if data_dir:
+        data_dir.mkdir(parents=True, exist_ok=True)
+    parser.add_argument('--settings', type=Path, default=data_dir / 'settings.json' if data_dir else Path('settings.json'))
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument('--get-mode', action='store_true')
     group.add_argument('--get-port', action='store_true')

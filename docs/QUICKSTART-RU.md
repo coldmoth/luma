@@ -4,20 +4,21 @@
 
 **macOS**
 
-1. Скачайте и распакуйте архив **Source code (zip)** нужной версии или склонируйте репозиторий командой `git clone https://github.com/coldmoth/ma2-panel.git`. Откройте папку, где лежат `pyproject.toml` и `start-mac.command`. [Релизы LUMA](https://github.com/coldmoth/ma2-panel/releases)
-2. Установите `uv` в Терминале командой `brew install uv` или `curl -LsSf https://astral.sh/uv/install.sh | sh`. Откройте новое окно Терминала. Если нужен Python 3.12, выполните `uv python install 3.12`. [Установка uv](https://docs.astral.sh/uv/getting-started/installation/) · [Установка Python через uv](https://docs.astral.sh/uv/concepts/python-versions/#installing-a-python-version)
-3. Дважды щёлкните `start-mac.command` в Finder. На первом запуске с доступным `uv` скрипт выполнит `uv sync` и установит зависимости в `.venv`. Для этого шага нужен интернет.
-4. Если Finder не запускает скрипт, откройте папку в Терминале. Можно набрать `cd ` с пробелом, перетащить папку в окно Терминала и нажать Enter. Выполните команды ниже. Если macOS показывает предупреждение безопасности, открывайте скрипт из доверенного источника.
+**Быстрая установка одной командой (рекомендуем).** Откройте Терминал, вставьте команду и нажмите Enter.
 
-   ```bash
-   chmod +x start-mac.command
-   uv sync --python 3.12
-   ./start-mac.command
-   ```
+```sh
+curl -fsSL https://raw.githubusercontent.com/coldmoth/luma/main/install.sh | sh
+```
+
+Установщик добавит LUMA.app в «Программы» и запустит её без предупреждения macOS. В строке меню появится значок LUMA, а интерфейс откроется в браузере. Терминал можно закрыть.
+
+**Установка из готового образа.** Скачайте [LUMA для Apple Silicon (M1–M4)](https://github.com/coldmoth/luma/releases/latest/download/LUMA-macos-arm64.dmg) или [LUMA для Intel Mac](https://github.com/coldmoth/luma/releases/latest/download/LUMA-macos-x86_64.dmg), откройте образ и перетащите LUMA в «Программы». Если macOS блокирует первый запуск, выберите **Системные настройки → Конфиденциальность и безопасность → Всё равно открыть**.
+
+Шоу и настройки хранятся в `~/Library/Application Support/LUMA` и сохраняются при обновлении. Чтобы обновить LUMA на Mac, снова выполните команду установки или замените LUMA.app новой версией из образа.
 
 **Windows**
 
-1. Скачайте и полностью распакуйте [ma2-panel-win.zip](https://github.com/coldmoth/ma2-panel/releases/latest/download/ma2-panel-win.zip) в папку, доступную для записи. Python уже входит в комплект.
+1. Скачайте и полностью распакуйте [ma2-panel-win.zip](https://github.com/coldmoth/luma/releases/latest/download/ma2-panel-win.zip) в папку, доступную для записи. Python уже входит в комплект.
 2. Дважды щёлкните внешний `start.bat` рядом с папкой `program` и выберите режим.
 
 Оставьте окно запуска открытым. Если браузер не открылся сам, на ноутбуке откройте LUMA по адресу `http://127.0.0.1:8080` или по адресу, указанному при запуске.

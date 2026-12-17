@@ -29,6 +29,8 @@ import os
 import sys
 
 args = sys.argv[1:]
+if args[:1] == ["-c"]:
+    sys.exit(1 if os.environ.get("FAKE_MISSING_DEPS") else 0)
 if args[:2] == ["-m", "ma2panel.artnet_settings"]:
     log = Path(os.environ["SETTINGS_LOG"])
     with log.open("a") as out:

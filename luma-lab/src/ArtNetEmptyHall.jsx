@@ -12,7 +12,7 @@ export function showArtNetEmptyHall(state, fixtures, editing, draftIds) {
     && fixtures.length === 0 && !editing && draftIds === undefined;
 }
 
-export default function ArtNetEmptyHall({ onOpenFixtures, onOpenConnection }) {
+export default function ArtNetEmptyHall({ onOpenFixtures, onOpenConnection, onOpenGuide }) {
   const { t } = useLanguage();
   const anzheeInput = useRef(null);
   const lumaInput = useRef(null);
@@ -48,10 +48,14 @@ export default function ArtNetEmptyHall({ onOpenFixtures, onOpenConnection }) {
           <Badge variant="neutral" label="Art-Net" />
         </div>
         <p>{t("artnet.emptyHallIntro")}</p>
+        <p>{t("artnet.emptyHallRoute")}</p>
         {error && <Banner status="error" title={error} />}
         <div className="artnet-empty-hall-actions">
+          {onOpenGuide && (
+            <Button variant="primary" label={t("artnet.wizardTitle")} isDisabled={busy} onClick={onOpenGuide} />
+          )}
           <Button
-            variant="primary"
+            variant={onOpenGuide ? "secondary" : "primary"}
             label={t("artnet.loadDemoShow")}
             isDisabled={busy}
             onClick={() => {

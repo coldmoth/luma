@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
@@ -16,6 +16,14 @@ import { qrSvgPath } from "./qr.mjs";
 import TabletHelp from "./TabletHelp.jsx";
 
 const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+
+export const ArtNetGuideContext = createContext(null);
+
+export function isLoopbackArtNetHost(host) {
+  const clean = String(host ?? "").trim().toLowerCase().replace(/\.$/, "");
+  return !clean || clean === "localhost" || clean.endsWith(".localhost")
+    || clean === "::1" || clean === "[::1]" || clean === "0.0.0.0" || clean.startsWith("127.");
+}
 
 export function selectArtNetQrUrls(networkInfo) {
   const loopbackOnly = Boolean(networkInfo?.loopback_only);
@@ -45,6 +53,15 @@ async function postJson(url, payload, failure) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok || data.ok === false) throw new Error(data.detail || data.err || failure);
   return data;
+}
+
+export function saveArtNetConfig(payload, failure) {
+  return postJson("/api/artnet/config", payload, failure);
+}
+
+export async function discoverArtNetNodes(failure) {
+  const data = await postJson("/api/artnet/discover", { force: true }, failure);
+  return Array.isArray(data.nodes) ? data.nodes : [];
 }
 
 export function loadArtNetDemoShow(failure) {
@@ -111,9 +128,12 @@ export function DeskSniffCard({ t: translate } = {}) {
 export default function ArtNetSettings({
   state,
   section = "all",
+  onOpenGuide,
   isLocal = LOCAL_HOSTNAMES.has(globalThis.window?.location?.hostname),
 }) {
   const { t, language } = useLanguage();
+  const guideFromApp = useContext(ArtNetGuideContext);
+  const openGuide = onOpenGuide ?? guideFromApp;
   const artnet = state.status?.artnet || {};
   const merge = artnet.merge_in || {};
 
@@ -126,6 +146,7 @@ export default function ArtNetSettings({
 
   const [nodes, setNodes] = useState(() => artnet.nodes || []);
   const [discovering, setDiscovering] = useState(false);
+  const [discoveryEmpty, setDiscoveryEmpty] = useState(false);
   const [savingNet, setSavingNet] = useState(false);
   const [notice, setNotice] = useState("");
   const [err, setErr] = useState("");
@@ -140,6 +161,14 @@ export default function ArtNetSettings({
   const [busyShow, setBusyShow] = useState(false);
 
   const isOffline = artnet.dry_run === true;
+  const savedHost = artnet.host || "127.0.0.1";
+  const savedProtocol = artnet.protocol || "artnet";
+  const savedOffset = Number(artnet.universe_offset || 0);
+  const unsavedNetwork = host.trim() !== savedHost
+    || protocol !== savedProtocol
+    || (Number(universeOffset) || 0) !== savedOffset;
+  const liveLoopback = isOffline && isLoopbackArtNetHost(savedHost);
+  const liveBlocked = liveLoopback || (isOffline && unsavedNetwork);
   const mergeEnabled = merge.enabled === true;
 
   useEffect(() => {
@@ -190,13 +219,7 @@ export default function ArtNetSettings({
     setErr("");
     setNotice("");
     try {
-      const res = await fetch("/api/artnet/config", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.detail || data.err || res.statusText);
+      await saveArtNetConfig(payload, t("artnet.outputError"));
       if (successMsg) setNotice(successMsg);
     } catch (e) {
       setErr(e.message || String(e));
@@ -206,6 +229,7 @@ export default function ArtNetSettings({
   }
 
   async function toggleLiveMode(liveEnabled) {
+    if (liveEnabled && (liveBlocked || isLoopbackArtNetHost(artnet.host))) return;
     await postConfig(
       { dry_run: !liveEnabled },
       liveEnabled ? t("artnet.switchedLive") : t("artnet.switchedOffline"),
@@ -253,23 +277,14 @@ export default function ArtNetSettings({
 
   async function runDiscover() {
     setDiscovering(true);
+    setDiscoveryEmpty(false);
     setErr("");
     setNotice("");
     try {
-      const res = await fetch("/api/artnet/discover?force=1", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ force: true }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.detail || res.statusText);
-      const found = Array.isArray(data.nodes) ? data.nodes : [];
+      const found = await discoverArtNetNodes(t("artnet.wizardDiscoverError"));
       setNodes(found);
-      setNotice(
-        found.length
-          ? t("artnet.nodesFound", { count: found.length })
-          : t("artnet.nodesNone"),
-      );
+      setDiscoveryEmpty(found.length === 0);
+      if (found.length) setNotice(t("artnet.nodesFound", { count: found.length }));
     } catch (e) {
       setErr(e.message || String(e));
     } finally {
@@ -436,9 +451,14 @@ export default function ArtNetSettings({
               <Switch
                 label={isOffline ? t("artnet.switchToLive") : t("artnet.liveActiveLabel")}
                 value={!isOffline}
-                isDisabled={savingNet}
+                isDisabled={savingNet || liveBlocked}
                 onChange={toggleLiveMode}
               />
+              {liveLoopback && <Banner status="warning" title={t("artnet.loopbackWarning")} />}
+              {!liveLoopback && isOffline && unsavedNetwork && <Banner status="warning" title={t("artnet.wizardUnsavedNetwork")} />}
+              {openGuide && section === "connection" && (
+                <Button size="sm" variant="secondary" label={t("artnet.openConnectionGuide")} onClick={openGuide} />
+              )}
               <Banner
                 status={isOffline ? "info" : "warning"}
                 title={
@@ -463,6 +483,7 @@ export default function ArtNetSettings({
                 />
               </div>
 
+              {discoveryEmpty && <Banner status="warning" title={t("artnet.nodesNone")} description={t("artnet.nodesNoneHint")} />}
               {nodes.length > 0 && (
                 <div className="artnet-nodes-list" data-artnet-nodes="">
                   {nodes.map((node) => (
@@ -496,6 +517,8 @@ export default function ArtNetSettings({
                   onChange={(v) => { if (typeof v === "number") setUniverseOffset(v); }}
                 />
               </div>
+
+              <p className="muted">{t("artnet.universeOffsetHint")}</p>
 
               <SegmentedControl label={t("artnet.protocolLabel")} value={protocol} onChange={setProtocol}>
                 <SegmentedControlItem value="artnet" label="Art-Net" />

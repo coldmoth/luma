@@ -455,3 +455,31 @@
   font-size: 13px;
 }
 .locked-fixtures-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.artnet-wizard,
+.artnet-wizard-card {
+  display: grid;
+  gap: var(--s-3, 12px);
+}
+
+.artnet-wizard p {
+  margin: 0;
+}
+
+.artnet-wizard-steps,
+.artnet-wizard-actions,
+.artnet-wizard-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2, 8px);
+}
+
+.artnet-wizard-footer {
+  justify-content: space-between;
+}
+
+.artnet-wizard-checklist {
+  margin: 0;
+  padding-inline-start: 1.4em;
+}

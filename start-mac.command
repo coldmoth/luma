@@ -19,15 +19,19 @@ EOF
     exit 1
 }
 
+has_deps() {
+    "$1" -c "import fastapi, uvicorn, segno" 2>/dev/null
+}
+
 if [[ -n ${LUMA_PYTHON:-} ]]; then
     PY="$LUMA_PYTHON"
-elif [[ -x "$SCRIPT_DIR/.venv/bin/python" ]]; then
+elif [[ -x "$SCRIPT_DIR/.venv/bin/python" ]] && has_deps "$SCRIPT_DIR/.venv/bin/python"; then
     PY="$SCRIPT_DIR/.venv/bin/python"
 elif [[ -t 0 ]] && command -v uv >/dev/null 2>&1; then
     echo 'Первый запуск: устанавливаю зависимости через uv sync...'
-    uv sync && [[ -x "$SCRIPT_DIR/.venv/bin/python" ]] || missing_dependencies
+    uv sync && [[ -x "$SCRIPT_DIR/.venv/bin/python" ]] && has_deps "$SCRIPT_DIR/.venv/bin/python" || missing_dependencies
     PY="$SCRIPT_DIR/.venv/bin/python"
-elif ! PY="$(command -v python3)" || ! "$PY" -c "import fastapi, uvicorn, segno" 2>/dev/null; then
+elif ! PY="$(command -v python3)" || ! has_deps "$PY"; then
     missing_dependencies
 fi
 

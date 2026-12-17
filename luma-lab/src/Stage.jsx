@@ -62,6 +62,7 @@ export default function Stage({
   onSelectMany,
   onOpenFixtures,
   onOpenConnection,
+  onOpenGuide,
   editing = false,
   onPlace,
   onPlaceMany,
@@ -2227,7 +2228,7 @@ export default function Stage({
           <div className="stage-empty">{t(state.status?.mock ? "hall.connectingMock" : "hall.connectingDesk")}</div>
         )}
         {showArtNetEmptyHall(state, fixtures, editing, draftIds) && (
-          <ArtNetEmptyHall onOpenFixtures={onOpenFixtures} onOpenConnection={onOpenConnection} />
+          <ArtNetEmptyHall onOpenFixtures={onOpenFixtures} onOpenConnection={onOpenConnection} onOpenGuide={onOpenGuide} />
         )}
 
         {/* Marker Popover (Hall mode, when no fixtures selected) */}

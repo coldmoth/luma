@@ -25,6 +25,8 @@ import BpmControl from "./BpmControl.jsx";
 import { recordTap } from "./bpm.mjs";
 import Settings, { LegacyFrame } from "./Settings.jsx";
 import OnboardingWizard from "./OnboardingWizard.jsx";
+import ArtNetWizard from "./ArtNetWizard.jsx";
+import { ArtNetGuideContext } from "./ArtNetSettings.jsx";
 import useHotkeys from "./useHotkeys.jsx";
 import { fixtureLockSet, isFixtureLocked } from "./LockedFixturesBanner.jsx";
 import { activeCues, commonValue, displayValues, rgbToHex, resolveFollowTargets, parseNavState, formatNavHash } from "./model.mjs";
@@ -114,6 +116,8 @@ export default function App() {
     }
   });
   const [wizardDismissed, setWizardDismissed] = useState(false);
+  const [guideStep, setGuideStep] = useState(0);
+  const artNetMode = isArtNetDriver(state.status);
 
   const selectedGroup = useRef(null);
   const announcedPlan = useRef(null);
@@ -155,6 +159,22 @@ export default function App() {
   function openSettings(tab = "interface") {
     setSettingsTab(tab);
     setPage("settings");
+  }
+
+  function openGuide(step = 0) {
+    setGuideStep(step);
+    setWizardOpen(true);
+  }
+
+  function closeWizard() {
+    setWizardOpen(false);
+    setWizardDismissed(true);
+  }
+
+  function navigateFromGuide(target) {
+    closeWizard();
+    if (target === "shows") openSettings("preparation");
+    else setPage(target);
   }
 
   useEffect(() => {
@@ -1111,7 +1131,8 @@ export default function App() {
                 onSelect={toggleHallFixture}
                 onSelectMany={selectManyHall}
                 onOpenFixtures={() => setPage("fixtures")}
-                onOpenConnection={() => openSettings("connection")}
+                onOpenConnection={() => openSettings("system")}
+                onOpenGuide={() => openGuide()}
                 selectionReady={ready}
                 clearReady={bridge.ready("clear")}
                 draftIds={draftIds}
@@ -1246,26 +1267,28 @@ export default function App() {
           )}
 
           {page === "settings" && (
-            <Settings
-              {...{
-                state,
-                tools,
-                setTools,
-                top,
-                setTop,
-                beams,
-                setBeams,
-                ids,
-                setIds,
-              }}
-              section={settingsTab}
-              onSectionChange={setSettingsTab}
-              uiPrefs={uiPrefs}
-              onUpdateUiPrefs={updateUiPrefs}
-              onResetUiPrefs={resetUiPrefs}
-              onShortcuts={() => setModal("shortcuts")}
-              onOpenWizard={() => setWizardOpen(true)}
-            />
+            <ArtNetGuideContext.Provider value={artNetMode ? () => openGuide(2) : null}>
+              <Settings
+                {...{
+                  state,
+                  tools,
+                  setTools,
+                  top,
+                  setTop,
+                  beams,
+                  setBeams,
+                  ids,
+                  setIds,
+                }}
+                section={settingsTab}
+                onSectionChange={setSettingsTab}
+                uiPrefs={uiPrefs}
+                onUpdateUiPrefs={updateUiPrefs}
+                onResetUiPrefs={resetUiPrefs}
+                onShortcuts={() => setModal("shortcuts")}
+                onOpenWizard={() => openGuide()}
+              />
+            </ArtNetGuideContext.Provider>
           )}
         </main>
 
@@ -1507,13 +1530,14 @@ export default function App() {
         </Modal>
       )}
 
-      {wizardOpen && (
+      {artNetMode && (
+        <ArtNetWizard isOpen={wizardOpen} state={state} initialStep={guideStep}
+          onClose={closeWizard} onNavigate={navigateFromGuide} />
+      )}
+      {wizardOpen && state.status && !artNetMode && (
         <OnboardingWizard
           state={state}
-          onClose={() => {
-            setWizardOpen(false);
-            setWizardDismissed(true);
-          }}
+          onClose={closeWizard}
           onOpenHall={() => {
             setWizardOpen(false);
             setWizardDismissed(true);

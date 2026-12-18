@@ -116,7 +116,9 @@ export class BridgeClient {
     if (status.mock !== true && status.live_luma !== true && status.hall_trial !== true)
       return issue("mock_only");
     const categories = status.readiness?.actions;
-    const category = Object.keys(categories || {}).find((key) => Object.hasOwn(categories[key], action));
+    const category = categories?.recovery && Object.hasOwn(categories.recovery, action)
+      ? "recovery"
+      : Object.keys(categories || {}).find((key) => Object.hasOwn(categories[key], action));
     if (!category) {
       if (!isArtNetDriver(status) && status.ma2 === "login_unknown")
         return issue("login_unconfirmed");

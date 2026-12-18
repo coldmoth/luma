@@ -45,6 +45,7 @@ from .artnet_shows import (
     sanitize_show_name,
     save_portable_show,
 )
+from .actions import list_action_specs
 from .commands import FULL, READINESS_ACTIONS, SIMPLE
 from .diagnostic_upload import UploadError
 from .update import version as panel_version
@@ -880,6 +881,11 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
             writer.cancel()
             with suppress(asyncio.CancelledError, WebSocketDisconnect, RuntimeError):
                 await writer
+
+    @app.get("/api/actions")
+    async def api_actions(midi_only: str = ""):
+        return {"ok": True, "driver": "artnet",
+                "actions": list_action_specs(driver="artnet", midi_only=midi_only in {"1", "true"})}
 
     @app.get("/api/settings")
     async def settings(request: Request):

@@ -52,6 +52,7 @@ from .scene_runtime import (
     confirm_desk_scene, confirm_chaser_scene, create_chaser, finalize_chaser,
     store_chaser_step_output, store_chaser_step_prog, grand_probe_command,
 )
+from .actions import list_action_specs
 from .commands import LINK_REQUIRED, READINESS_ACTIONS, fade_suffix, failure
 from .commands import nudge_step
 from .hall_trial import ENABLED as HALL_TRIAL
@@ -6462,6 +6463,11 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         async def luma_home():
             return FileResponse(HERE / "static" / "luma" / "index.html",
                                 headers={"Cache-Control": "no-cache"})
+
+    @app.get("/api/actions")
+    async def api_actions(midi_only: str = ""):
+        return {"ok": True, "driver": "ma2",
+                "actions": list_action_specs(driver="ma2", midi_only=midi_only in {"1", "true"})}
 
     app.mount("/", StaticFiles(directory=HERE / "static", html=True))
     return app

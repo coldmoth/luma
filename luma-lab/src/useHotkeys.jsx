@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
-import { bridge, sceneLaunchAction } from "./client.mjs";
-import { blackoutKey, supports, sceneRunning } from "./model.mjs";
+import { bridge } from "./client.mjs";
+import { actionBlockReason, dispatchAction, getSharedHoldManager } from "./actions/registry.mjs";
+import { blackoutKey, supports } from "./model.mjs";
 import { allFixturesLocked } from "./LockedFixturesBanner.jsx";
 const modalSelector = 'dialog[open], [role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]';
 const layerSelector = `${modalSelector}, details[data-shortcut-layer][open], [data-shortcut-layer]:not(details)`;
@@ -13,12 +14,19 @@ export default function useHotkeys(options) {
   const armed = useRef(null),
     armTimer = useRef(null),
     keys = useRef(new Set()),
-    flashHeld = useRef(new Map()),
     jogPending = useRef(false);
   const { state, enabled = true } = options;
+  const show = state.config?.show;
+  const previousShow = useRef(show);
+  useEffect(() => {
+    if (previousShow.current !== show) {
+      previousShow.current = show;
+      getSharedHoldManager(bridge).releaseAll();
+    }
+  }, [show]);
   const allLocked = allFixturesLocked(state);
   const jogBlocked = bridge.blockReason("jog")?.code;
-  const blackoutBlocked = bridge.blockReason("blackout")?.code;
+  const blackoutBlocked = actionBlockReason("blackout.toggle", bridge)?.code;
   useEffect(() => {
     armed.current = null;
     latest.current.onArm(false);
@@ -35,28 +43,11 @@ export default function useHotkeys(options) {
     enabled,
   ]);
   useEffect(() => {
-    const releaseFlash = (code = null) => {
-      const entries = code === null ? [...flashHeld.current.entries()] : flashHeld.current.has(code) ? [[code, flashHeld.current.get(code)]] : [];
-      for (const [k, held] of entries) {
-        clearInterval(held.ping);
-        flashHeld.current.delete(k);
-        if (bridge.state.connected && !bridge.blockReason("scene_flash_stop")) {
-          bridge
-            .action({
-              a: "scene_flash_stop",
-              flash_token: held.token,
-              id: held.scene.id,
-              mode: held.mode,
-              scene_identity: held.scene.identity,
-              config_revision: bridge.state.config?.revision,
-            })
-            .catch(() => {});
-        }
-      }
-    };
+    const report = (error) => bridge.report(error);
+    const flash = getSharedHoldManager(bridge);
     const clear = () => {
       keys.current.clear();
-      releaseFlash();
+      flash.releaseAll("key:");
       armed.current = null;
       latest.current.onArm(false);
       clearTimeout(armTimer.current);
@@ -65,7 +56,7 @@ export default function useHotkeys(options) {
     let layers = [];
     const reordering = () => document.querySelector('[data-scenes-reordering="true"]');
     function syncLayers() {
-      if (flashHeld.current.size && reordering()) releaseFlash();
+      if (flash.size() && reordering()) flash.releaseAll("key:");
       const visible = [...document.querySelectorAll(layerSelector)];
       const opened = visible.filter(layer => !layers.includes(layer));
       layers = [...layers.filter(layer => visible.includes(layer)), ...opened];
@@ -83,7 +74,6 @@ export default function useHotkeys(options) {
       attributeFilter: ["open", "data-shortcut-layer", "data-scenes-reordering"],
     });
     const unavailable = () => !latest.current.enabled || document.hidden || !document.hasFocus();
-    const act = (a) => bridge.action(a).catch((e) => bridge.report(e));
 
     function down(e) {
       const layer = syncLayers();
@@ -125,7 +115,7 @@ export default function useHotkeys(options) {
       }
       if (e.code === "KeyB") {
         e.preventDefault();
-        const reason = bridge.blockReason("blackout");
+        const reason = actionBlockReason("blackout.toggle", bridge);
         if (reason) {
           bridge.report(reason);
           return;
@@ -135,8 +125,9 @@ export default function useHotkeys(options) {
         armed.current = result.armedAt;
         onArm(result.armedAt !== null);
         clearTimeout(armTimer.current);
-        if (result.send) act({ a: "blackout", target: phase === "active" ? "restore" : "blackout", release: true });
-        else
+        if (result.send) {
+          dispatchAction("blackout.toggle", { client: bridge, state, extra: { release: true }, onReport: report });
+        } else
           armTimer.current = setTimeout(() => {
             armed.current = null;
             latest.current.onArm(false);
@@ -158,29 +149,7 @@ export default function useHotkeys(options) {
         const scene = slots[index];
         if (scene) {
           e.preventDefault();
-          if (!flashHeld.current.has(e.code)) {
-            const reason = bridge.blockReason("scene_flash_start");
-            if (reason) {
-              bridge.report(reason);
-              return;
-            }
-            const mode = scene.flash_mode || "temp";
-            const token = bridge.nextFlashToken();
-            const ping = setInterval(() => {
-              if (bridge.state.connected && !bridge.blockReason("scene_flash_ping")) {
-                bridge.action({ a: "scene_flash_ping", id: scene.id, flash_token: token }).catch(() => {});
-              }
-            }, 1000);
-            flashHeld.current.set(e.code, { scene, mode, ping, token });
-            act({
-              a: "scene_flash_start",
-              flash_token: token,
-              id: scene.id,
-              mode,
-              scene_identity: scene.identity,
-              config_revision: state.config.revision,
-            });
-          }
+          flash.press(scene, { sourceKey: `key:${e.code}` });
         } else if (invalidSlots[index]) {
           e.preventDefault();
           bridge.report({ code: "scene_shortcut_unverified" });
@@ -193,31 +162,9 @@ export default function useHotkeys(options) {
         if (scene) {
           e.preventDefault();
           if (scene.kind === "flash") {
-            if (!flashHeld.current.has(e.code)) {
-              const reason = bridge.blockReason("scene_flash_start");
-              if (reason) {
-                bridge.report(reason);
-                return;
-              }
-              const mode = scene.flash_mode || "temp";
-              const token = bridge.nextFlashToken();
-              const ping = setInterval(() => {
-                if (bridge.state.connected && !bridge.blockReason("scene_flash_ping")) {
-                  bridge.action({ a: "scene_flash_ping", id: scene.id, flash_token: token }).catch(() => {});
-                }
-              }, 1000);
-              flashHeld.current.set(e.code, { scene, mode, ping, token });
-              act({
-                a: "scene_flash_start",
-                flash_token: token,
-                id: scene.id,
-                mode,
-                scene_identity: scene.identity,
-                config_revision: state.config.revision,
-              });
-            }
+            flash.press(scene, { sourceKey: `key:${e.code}` });
           } else {
-            act({ a: sceneLaunchAction(scene, sceneRunning(state, scene.id)), id: scene.id, scene_identity: scene.identity, config_revision: state.config.revision });
+            dispatchAction("scene.toggle", { client: bridge, state, target: scene, onReport: report });
           }
         } else if (invalidSlots[index]) {
           e.preventDefault();
@@ -237,9 +184,7 @@ export default function useHotkeys(options) {
     }
     function up(e) {
       keys.current.delete(e.key);
-      if (flashHeld.current.has(e.code)) {
-        releaseFlash(e.code);
-      }
+      flash.release(`key:${e.code}`);
     }
     function focusChanged(e) {
       if (ownsFocus(e.target)) clear();
@@ -294,7 +239,7 @@ export default function useHotkeys(options) {
       observer.disconnect();
       clearInterval(interval);
       clearTimeout(armTimer.current);
-      releaseFlash();
+      flash.releaseAll("key:");
       keys.current.clear();
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up, true);

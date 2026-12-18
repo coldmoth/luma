@@ -1,5 +1,5 @@
 import { isLocalScene } from "./model.mjs";
-import React, { useCallback, useEffect, useId, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
@@ -9,117 +9,14 @@ import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/Segme
 import { Action, Modal, Range } from "./ui.jsx";
 import { Icon } from "./Icons.jsx";
 import { bridge } from "./client.mjs";
+import { useActionHold } from "./actions/useActionHold.jsx";
 import { useLanguage } from "./Language.jsx";
 import { errorMessage } from "./errors.mjs";
 
 let chaserSlotSeq = 0;
 
 export function useFlashHold(state) {
-  const heldRef = useRef(new Map());
-  const [localFlashing, setLocalFlashing] = useState([]);
-
-  const syncLocal = useCallback(() => {
-    setLocalFlashing([...heldRef.current.keys()]);
-  }, []);
-
-  const stopFlash = useCallback(
-    (sceneId, pointerId = null) => {
-      const entry = heldRef.current.get(sceneId);
-      if (!entry || entry.pointerId !== pointerId) return;
-      clearInterval(entry.pingTimer);
-      heldRef.current.delete(sceneId);
-      syncLocal();
-      if (bridge.state.connected && !bridge.blockReason("scene_flash_stop")) {
-        bridge
-          .action({
-            a: "scene_flash_stop",
-            flash_token: entry.token,
-            id: entry.scene.id,
-            mode: entry.mode,
-            scene_identity: entry.scene.identity,
-            config_revision: bridge.state.config?.revision,
-          })
-          .catch((e) => bridge.report(e));
-      }
-    },
-    [syncLocal],
-  );
-
-  const stopAll = useCallback(() => {
-    for (const [id, entry] of heldRef.current) {
-      stopFlash(id, entry.pointerId);
-    }
-  }, [stopFlash]);
-
-  const startFlash = useCallback(
-    (scene, modeOverride = null, pointerId = null) => {
-      if (!scene || heldRef.current.has(scene.id)) return;
-      const reason = bridge.blockReason("scene_flash_start");
-      if (reason) {
-        bridge.report(reason);
-        return;
-      }
-      const mode = modeOverride || scene.flash_mode || "temp";
-      const token = bridge.nextFlashToken();
-      const pingTimer = setInterval(() => {
-        if (!bridge.state.connected || bridge.blockReason("scene_flash_ping")) return;
-        bridge.action({ a: "scene_flash_ping", id: scene.id, flash_token: token }).catch(() => {});
-      }, 1000);
-      heldRef.current.set(scene.id, { scene, mode, pingTimer, token, pointerId });
-      syncLocal();
-      bridge
-        .action({
-          a: "scene_flash_start",
-          flash_token: token,
-          id: scene.id,
-          mode,
-          scene_identity: scene.identity,
-          config_revision: bridge.state.config?.revision,
-        })
-        .catch((e) => {
-          clearInterval(pingTimer);
-          if (heldRef.current.get(scene.id)?.token === token) heldRef.current.delete(scene.id);
-          syncLocal();
-          bridge.report(e);
-        });
-    },
-    [syncLocal],
-  );
-
-  useEffect(() => {
-    const onBlur = () => stopAll();
-    const onVis = () => {
-      if (document.hidden) stopAll();
-    };
-    const onUp = (e) => {
-      for (const [id, entry] of heldRef.current) {
-        if (entry.pointerId === e.pointerId) stopFlash(id, e.pointerId);
-      }
-    };
-    window.addEventListener("blur", onBlur);
-    document.addEventListener("visibilitychange", onVis);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
-    return () => {
-      window.removeEventListener("blur", onBlur);
-      document.removeEventListener("visibilitychange", onVis);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
-      stopAll();
-    };
-  }, [stopAll, stopFlash]);
-
-  useEffect(() => {
-    stopAll();
-  }, [state.config?.show, stopAll]);
-
-  const serverFlashing = Array.isArray(state.flashing) ? state.flashing : [];
-  const isFlashing = useCallback(
-    (sceneId) => localFlashing.includes(sceneId) || serverFlashing.includes(sceneId),
-    [localFlashing, serverFlashing],
-  );
-
-  return { startFlash, stopFlash, stopAll, isFlashing };
+  return useActionHold(state);
 }
 
 export function ChaserBuilderModal({ state, onClose }) {

@@ -6,6 +6,7 @@ import { bridge, supportsLocalFlash } from "../client.mjs";
 import { errorMessage } from "../errors.mjs";
 import { useLanguage } from "../Language.jsx";
 import { isLocalScene, sceneRunning } from "../model.mjs";
+import { actionBlockReason, dispatchAction, getActionFeedback } from "../actions/registry.mjs";
 import { useFlashHold } from "../ChaserBuilderModal.jsx";
 import FaderStrip from "./FaderStrip.jsx";
 import GroupMastersRack from "./GroupMastersRack.jsx";
@@ -25,16 +26,14 @@ function report(error) {
 export const LIVE_DESK_ID = "live-desk";
 
 export function StopAllScenes({ state, t }) {
-  const active = (state.config?.scenes ?? EMPTY).filter(({ id }) => sceneRunning(state, id) === true);
-  const blocked = bridge.blockReason("scene_off");
+  const active = (state.config?.scenes ?? EMPTY).filter((scene) => getActionFeedback("scene.off", state, scene).active);
+  const blocked = actionBlockReason("scene.off", bridge);
   return <Button className="desk-stop-all" size="sm" variant="destructive"
     label={t("desk.stopAllCount", { count: active.length })} isDisabled={!active.length || !!blocked}
     title={errorMessage(blocked, t) || undefined}
     onClick={() => {
       for (const scene of active) {
-        bridge.action({
-          a: "scene_off", id: scene.id, scene_identity: scene.identity, config_revision: state.config?.revision,
-        }).catch(report);
+        dispatchAction("scene.off", { client: bridge, state, target: scene, onReport: report });
       }
     }} />;
 }
@@ -146,23 +145,24 @@ function FlashButton({ scene, flash, t, disabled }) {
 function SceneStrip({ scene, state, flash, t }) {
   if (!scene) return <FaderStrip variant="scene" empty label={t("scenes.emptyChannel")} />;
   const isFlash = scene.kind === "flash";
-  const running = isFlash ? flash.isFlashing(scene.id) : sceneRunning(state, scene.id);
-  const readback = state.faders?.[scene.id];
-  const level = Number.isFinite(readback) ? readback : running === false ? 0 : null;
-  const command = running ? "scene_off" : "scene_go";
-  const canFade = bridge.ready("scene_fader") &&
+  const feedback = getActionFeedback("scene.level", state, scene, { client: bridge });
+  const running = isFlash ? flash.isFlashing(scene.id) : feedback.active;
+  const knownOff = isFlash ? !running : sceneRunning(state, scene.id) === false;
+  const level = Number.isFinite(feedback.value) ? feedback.value : knownOff ? 0 : null;
+  const command = running ? "scene.off" : "scene.go";
+  const canFade = !feedback.blocked &&
     (!isLocalScene(scene) || state.status?.capabilities?.local_faders === true);
-  const payload = { id: scene.id, scene_identity: scene.identity, config_revision: state.config?.revision };
+  const dispatch = (id, value) => dispatchAction(id, { client: bridge, state, target: scene, value, onReport: report });
   return <FaderStrip variant="scene" label={scene.label || String(scene.id)} color={scene.color}
     value={level} active={running === true} status={running ? t("desk.running") : undefined}
-    onChange={canFade ? (v) => bridge.action({ a: "scene_fader", ...payload, v }).catch(report) : undefined}
+    onChange={canFade ? (v) => dispatch("scene.level", v) : undefined}
     actionSlot={isFlash ? <FlashButton scene={scene} flash={flash} t={t}
-      disabled={!supportsLocalFlash(state.status) || !bridge.ready("scene_flash_start")} /> : undefined}
+      disabled={!supportsLocalFlash(state.status) || !!actionBlockReason("scene.flash", bridge)} /> : undefined}
     action={{
       label: t(running ? "desk.stop" : "desk.go"),
       variant: running ? "secondary" : "primary",
-      disabled: !bridge.ready(command),
-      onClick: () => bridge.action({ a: command, ...payload }).catch(report),
+      disabled: !!actionBlockReason(command, bridge),
+      onClick: () => dispatch(command),
     }} />;
 }
 
@@ -229,8 +229,10 @@ export default function DeskWorkspace({
       aria-labelledby={!hidePageBar || liveMode ? `${id}-tab-${pages.indexOf(page)}` : undefined}>
       <SceneBank key={JSON.stringify([show, page.id, size])} scenes={page.scenes} size={size} state={state} t={t} />
       {hasGroups && <GroupMastersRack key={show} items={groups} t={t}
-        onSet={bridge.ready("group_master_set") ? (group, v) => bridge.setGroupMaster(group, v).catch(report) : undefined}
-        onReset={bridge.ready("group_masters_reset") ? () => bridge.resetGroupMasters().catch(report) : undefined} />}
+        onSet={!getActionFeedback("group.master", state, null, { client: bridge }).blocked
+          ? (target, value) => dispatchAction("group.master", { client: bridge, state, target, value, onReport: report }) : undefined}
+        onReset={!actionBlockReason("group.reset_all", bridge)
+          ? () => dispatchAction("group.reset_all", { client: bridge, state, onReport: report }) : undefined} />}
       <MasterRail key={show} value={state.masterEvidence?.value ?? state.master} blackoutActive={blackoutActive} t={t}
         onSet={bridge.ready("master") ? (v) => bridge.action({ a: "master", v }).catch(report) : undefined}
         onBlackout={onBlackout} onBlackoutClear={onBlackoutClear} />

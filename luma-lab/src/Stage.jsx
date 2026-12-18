@@ -2665,7 +2665,7 @@ export default function Stage({
                       if (document.activeElement === document.body) groupToggle.current?.focus();
                     }}
                   >
-                    <strong>{group.label}</strong>
+                    <strong>{group.label || group.name || group.id}</strong>
                     <small>
                       {t(isLocal(group) ? "fixtures.localGroup" : "fixtures.consoleGroup")} ·{" "}
                       {t("shell.fixtureCount", { count: total })}

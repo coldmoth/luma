@@ -4,7 +4,7 @@ import { chromium } from "playwright";
 const url = new URL(process.env.LUMA_URL || "http://127.0.0.1:5178");
 assert.equal(url.hostname, "127.0.0.1");
 const browser = await chromium.launch();
-const sizes = [[1440, 900], [1024, 768], [1180, 820], [820, 1180]];
+const sizes = [[1440, 900], [1024, 768], [1180, 820], [820, 1180], [768, 1024]];
 
 try {
   const misses = [];
@@ -40,9 +40,10 @@ try {
               visible: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight &&
                 label.scrollWidth <= label.clientWidth,
               height: r.height,
+              overflow: document.documentElement.scrollWidth > innerWidth,
             };
           });
-          if (!points.visible || points.hits.some(hit => hit !== true) || points.height < 44) {
+          if (!points.visible || points.hits.some(hit => hit !== true) || points.height < (size[0] / scale >= 768 && size[0] / scale <= 1080 ? 48 : 44) || points.overflow) {
             misses.push({ language, scale, size, label, inspector, ...points });
             if (size[0] === 820) console.log("Portrait hit failure:", JSON.stringify(misses.at(-1)));
           }
@@ -57,6 +58,10 @@ try {
       await page.locator('[data-fixture="9"]').click();
       await page.locator(".unselect").waitFor();
       await measure("Blackout", true);
+      await page.setViewportSize({ width: 1180, height: 820 });
+      await button.click();
+      await button.evaluate(el => { if (!el.classList.contains("armed")) throw new Error("Blackout confirmation not armed"); });
+      await measure("armed", true);
       await page.setViewportSize({ width: 1180, height: 820 });
       await button.click();
       await phase("active");
@@ -81,7 +86,7 @@ try {
         await button.click();
       }
       await phase("idle");
-      assert.deepEqual(actions.slice(before), [{ a: "blackout" }]);
+      assert.deepEqual(actions.slice(before), [{ a: "blackout", target: "restore", release: true }]);
       assert.deepEqual(actions.map(action => action.a), ["select_fixtures", "blackout", "blackout"]);
       console.log(language, scale, JSON.stringify(actions));
       await page.close();

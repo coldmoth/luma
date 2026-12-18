@@ -13,8 +13,9 @@ import { Switch } from "@astryxdesign/core/Switch";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import {
   DeskSniffCard, discoverArtNetNodes, importArtNetShow, isLoopbackArtNetHost,
-  loadArtNetDemoShow, saveArtNetConfig,
+  loadArtNetDemoShow, saveArtNetConfig, UniverseMappingPreview, useUniverseOffsetDraft,
 } from "./ArtNetSettings.jsx";
+import { artNetUniverseMapping } from "./artnetMapping.mjs";
 import { bridge, isArtNetDriver } from "./client.mjs";
 import { useLanguage } from "./Language.jsx";
 
@@ -47,18 +48,27 @@ export function buildWizardNetworkPayload({ host, protocol, offset, scenario, me
   };
 }
 
-export async function clearTest(job, client = bridge) {
-  if (!job) return;
-  job.cancelled = true;
-  await job.promise?.catch(() => {});
-  if (!job.needsClear) return;
-  const action = job.fixtureId != null && client.state?.status?.capabilities?.fixture_release !== false
-    ? { a: "fixture_release", ids: [job.fixtureId] }
-    : { a: "programmer_clear" };
-  job.clearing ??= client.action(action)
-    .then(() => { job.needsClear = false; })
-    .finally(() => { job.clearing = null; });
-  await job.clearing;
+export function startFixtureTest(id, client = bridge) {
+  return client.action({ a: "fixture_test_start", id, dim: 50, ttl_s: 20 });
+}
+
+export function stopFixtureTest(id, client = bridge) {
+  return client.action({ a: "fixture_test_stop", id });
+}
+
+function useTestCountdown(activeTestId, remainingSeconds) {
+  const [seconds, setSeconds] = useState(() => Math.ceil(remainingSeconds));
+
+  useEffect(() => {
+    const deadline = performance.now() + remainingSeconds * 1000;
+    const update = () => setSeconds(Math.max(0, Math.ceil((deadline - performance.now()) / 1000)));
+    update();
+    if (activeTestId == null || remainingSeconds <= 0) return;
+    const timer = setInterval(update, 500);
+    return () => clearInterval(timer);
+  }, [activeTestId, remainingSeconds]);
+
+  return seconds;
 }
 
 export default function ArtNetWizard({ isOpen, ...props }) {
@@ -72,7 +82,6 @@ function WizardSession({ open, state, initialStep = 0, onClose, onNavigate }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const showInputs = useRef({});
-  const testJob = useRef(null);
 
   const artnet = state.status?.artnet ?? {};
   const effective = readNetwork(artnet);
@@ -82,17 +91,30 @@ function WizardSession({ open, state, initialStep = 0, onClose, onNavigate }) {
   const [nodes, setNodes] = useState(null);
   const [discovering, setDiscovering] = useState(false);
   const [fixtureId, setFixtureId] = useState("");
-  const [testActive, setTestActive] = useState(false);
+  const activeTestId = artnet.test_fixture?.fixture_id;
+  const testActive = activeTestId != null;
+  const testRemaining = useTestCountdown(activeTestId, artnet.test_fixture?.remaining_s ?? 0);
+  const selectedFixtureId = testActive ? String(activeTestId) : fixtureId;
+
+  useEffect(() => {
+    if (activeTestId != null) setFixtureId(String(activeTestId));
+  }, [activeTestId]);
 
   const { host, protocol, universe_offset: offset } = { ...effective, ...draft };
   const merge = { ...effective.merge_in, ...mergeDraft };
   const fixtures = (state.config?.fixtures ?? []).filter((fixture) => !fixture.missing);
   const scenes = state.scenes ?? state.config?.scenes ?? [];
-  const fixture = fixtures.find(({ id }) => String(id) === fixtureId);
+  const fixture = fixtures.find(({ id }) => String(id) === selectedFixtureId);
+  const fixtureOptions = [{ value: "", label: "—" },
+    ...fixtures.map(({ id, label }) => ({ value: String(id), label: label || String(id) }))];
+  if (testActive && !fixture) fixtureOptions.push({ value: selectedFixtureId, label: selectedFixtureId });
+  const offsetDraft = useUniverseOffsetDraft(offset);
+  const mapping = artNetUniverseMapping(fixtures, protocol, offsetDraft.value, t);
+  const invalidMapping = offsetDraft.invalid || mapping.outOfRange;
   const isOffline = artnet.dry_run !== false;
   const localHost = isLoopbackArtNetHost(effective.host);
   const unsavedNetwork = host.trim() !== effective.host || protocol !== effective.protocol
-    || offset !== effective.universe_offset || (scenario === "merge" && merge.enabled) !== effective.merge_in.enabled
+    || offsetDraft.value !== effective.universe_offset || (scenario === "merge" && merge.enabled) !== effective.merge_in.enabled
     || (scenario === "merge" && merge.mode !== effective.merge_in.mode);
 
   useEffect(() => {
@@ -101,10 +123,6 @@ function WizardSession({ open, state, initialStep = 0, onClose, onNavigate }) {
       setMergeDraft((old) => Object.keys(old).length ? {} : old);
     }
   }, [unsavedNetwork, draft, mergeDraft]);
-
-  useEffect(() => () => {
-    clearTest(testJob.current).catch((err) => bridge.report(err));
-  }, []);
 
   function updateNetwork(key, value) {
     setDraft((old) => ({ ...old, [key]: value }));
@@ -127,14 +145,12 @@ function WizardSession({ open, state, initialStep = 0, onClose, onNavigate }) {
   }
 
   async function stopTest() {
-    await clearTest(testJob.current);
-    testJob.current = null;
-    setTestActive(false);
+    if (testActive) await stopFixtureTest(activeTestId);
   }
 
   function leaveStep(next) {
     if (busy) return;
-    if (testJob.current) {
+    if (testActive) {
       run("clear", async () => { await stopTest(); next(); });
     } else {
       setError("");
@@ -171,9 +187,10 @@ function WizardSession({ open, state, initialStep = 0, onClose, onNavigate }) {
   }
 
   function saveNetwork() {
+    if (invalidMapping) return;
     run("network", async () => {
       await saveArtNetConfig(
-        buildWizardNetworkPayload({ host, protocol, offset, scenario, merge }),
+        buildWizardNetworkPayload({ host, protocol, offset: offsetDraft.value, scenario, merge }),
         t("artnet.outputError"),
       );
     }, "artnet.configSaved");
@@ -181,11 +198,12 @@ function WizardSession({ open, state, initialStep = 0, onClose, onNavigate }) {
 
   function toggleLive(enabled) {
     const actual = bridge.state.status;
-    if (enabled && (!isArtNetDriver(actual) || localHost || unsavedNetwork
-      || actual.artnet?.host !== effective.host || isLoopbackArtNetHost(actual.artnet?.host))) return;
+    if (enabled && (!isArtNetDriver(actual) || localHost || unsavedNetwork || invalidMapping
+      || actual.artnet?.host !== effective.host || isLoopbackArtNetHost(actual.artnet?.host)
+      || artNetUniverseMapping(fixtures, actual.artnet.protocol, actual.artnet.universe_offset ?? 0, t).outOfRange)) return;
     run("live", async () => {
       if (!enabled) {
-        if (testJob.current) await stopTest();
+        if (testActive) await stopTest();
         await saveArtNetConfig({ dry_run: true }, t("artnet.outputError"));
       } else {
         await saveArtNetConfig({ dry_run: false }, t("artnet.outputError"));
@@ -194,33 +212,21 @@ function WizardSession({ open, state, initialStep = 0, onClose, onNavigate }) {
   }
 
   function startTest() {
-    if (!fixture || isOffline || localHost || testJob.current) return;
-    run("test", async () => {
-      const job = { fixtureId: fixture.id, needsClear: false, cancelled: false };
-      testJob.current = job;
-      job.promise = (async () => {
-        try {
-          await bridge.action({ a: "select_fixtures", ids: [fixture.id] });
-          if (job.cancelled) return;
-          const current = bridge.state.status;
-          if (!isArtNetDriver(current) || current.artnet?.dry_run !== false || isLoopbackArtNetHost(current.artnet.host)) {
-            throw new Error(t("artnet.wizardTestRequiresLive"));
-          }
-          job.needsClear = true;
-          setTestActive(true);
-          await bridge.action({ a: "dim", v: 50 });
-        } finally {
-          await bridge.syncSelection();
-        }
-      })();
-      try {
-        await job.promise;
-      } catch (err) {
-        await stopTest().catch(() => {});
-        throw err;
-      }
-    });
+    const current = bridge.state.status;
+    if (!fixture || testActive || current?.artnet?.test_fixture || !isArtNetDriver(current)
+      || current.artnet?.dry_run !== false || isLoopbackArtNetHost(current.artnet.host)) return;
+    run("test", () => startFixtureTest(fixture.id));
   }
+
+  const testControl = (
+    <div>
+      <Button size="sm" variant="secondary" label={t(testActive ? "artnet.wizardStopTest" : "artnet.wizardTest")}
+        isDisabled={!!busy || (!testActive && (isOffline || localHost || !fixture))}
+        tooltip={t(isOffline && !testActive ? "artnet.wizardTestRequiresLive" : "artnet.wizardTestClearHint")}
+        onClick={testActive ? () => run("clear", stopTest) : startTest} />
+      {testActive && <p className="muted" role="timer">{t("artnet.wizardTestRemaining", { seconds: testRemaining })}</p>}
+    </div>
+  );
 
   return (
     <InternationalizationProvider locale={language}>
@@ -236,6 +242,7 @@ function WizardSession({ open, state, initialStep = 0, onClose, onNavigate }) {
           </nav>
           {error && <Banner status="error" title={error} />}
           {notice && <Banner status="success" title={notice} />}
+          {step !== 3 && testActive && testControl}
 
           {step === 0 && (
             <Card variant="default" padding={4} className="artnet-wizard-card">
@@ -311,10 +318,14 @@ function WizardSession({ open, state, initialStep = 0, onClose, onNavigate }) {
                 <div className="artnet-form-grid">
                   <TextInput label={t("artnet.targetHost")} value={host} placeholder="192.168.1.255"
                     isDisabled={!!busy} onChange={(value) => updateNetwork("host", value)} />
-                  <NumberInput label={t("artnet.universeOffset")} value={offset} min={-16} max={32767} step={1}
-                    isDisabled={!!busy} onChange={(value) => { if (typeof value === "number") updateNetwork("universe_offset", value); }} />
+                  <div onInput={offsetDraft.readInput}>
+                    <NumberInput label={t("artnet.universeOffset")} value={offset} min={-16} max={32767} step={1}
+                      isIntegerOnly isDisabled={!!busy} {...offsetDraft.inputProps}
+                      onChange={(value) => updateNetwork("universe_offset", value)} />
+                  </div>
                 </div>
                 <p className="muted">{t("artnet.universeOffsetHint")}</p>
+                <UniverseMappingPreview mapping={mapping} t={t} />
                 <SegmentedControl label={t("artnet.protocolLabel")} value={protocol}
                   onChange={(value) => updateNetwork("protocol", value)} isDisabled={!!busy}>
                   <SegmentedControlItem value="artnet" label="Art-Net" />
@@ -337,7 +348,7 @@ function WizardSession({ open, state, initialStep = 0, onClose, onNavigate }) {
                 {isLoopbackArtNetHost(host) && <Banner status="warning" title={t("artnet.loopbackWarning")} />}
                 <div>
                   <Button size="sm" variant="primary" label={t("artnet.wizardSaveNetwork")} isLoading={busy === "network"}
-                    isDisabled={!!busy || !host.trim()} onClick={saveNetwork} />
+                    isDisabled={!!busy || !host.trim() || invalidMapping} onClick={saveNetwork} />
                 </div>
               </Card>
               <DeskSniffCard t={t} />
@@ -352,25 +363,21 @@ function WizardSession({ open, state, initialStep = 0, onClose, onNavigate }) {
                 scenario: t(effective.merge_in.enabled ? "artnet.wizardMergeShort" : "artnet.wizardDirectShort"),
                 offset: effective.universe_offset,
               })}</p>
-              {(localHost || unsavedNetwork) && (
+              {(localHost || unsavedNetwork || invalidMapping) && (
                 <div className="artnet-wizard-card">
-                  <Banner status="warning" title={t(localHost ? "artnet.loopbackWarning" : "artnet.wizardUnsavedNetwork")} />
+                  {(localHost || unsavedNetwork) && <Banner status="warning" title={t(localHost ? "artnet.loopbackWarning" : "artnet.wizardUnsavedNetwork")} />}
+                  {mapping.outOfRange && <Banner status="warning" title={t("artnet.universeMappingInvalid")} />}
                   <div><Button size="sm" variant="secondary" label={t("artnet.wizardReturnNetwork")} onClick={() => leaveStep(() => setStep(2))} /></div>
                 </div>
               )}
               <Switch label={t(isOffline ? "artnet.switchToLive" : "artnet.liveActiveLabel")}
-                value={!isOffline} isDisabled={!!busy || (isOffline && (localHost || unsavedNetwork))} onChange={toggleLive} />
-              <Selector label={t("artnet.wizardFixture")} value={fixtureId}
+                value={!isOffline} isDisabled={!!busy || (isOffline && (localHost || unsavedNetwork || invalidMapping))} onChange={toggleLive} />
+              <Selector label={t("artnet.wizardFixture")} value={selectedFixtureId}
                 isDisabled={!!busy || testActive || !fixtures.length}
-                options={[{ value: "", label: "—" }, ...fixtures.map(({ id, label }) => ({ value: String(id), label: label || String(id) }))]}
+                options={fixtureOptions}
                 onChange={setFixtureId} />
-              <div>
-                <Button size="sm" variant="secondary" label={t(testActive ? "artnet.wizardStopTest" : "artnet.wizardTest")}
-                  isDisabled={!!busy || (!testActive && (isOffline || localHost || !fixture || state.selecting))}
-                  tooltip={t(isOffline ? "artnet.wizardTestRequiresLive" : "artnet.wizardTestClearHint")}
-                  onClick={testActive ? () => run("clear", stopTest) : startTest} />
-              </div>
-              {testActive && <p className="muted">{t("artnet.wizardTestHint")} {t("artnet.wizardTestClearHint")}</p>}
+              {testControl}
+              {testActive && <p className="muted">{t("artnet.wizardTestHint")}</p>}
             </Card>
           )}
 

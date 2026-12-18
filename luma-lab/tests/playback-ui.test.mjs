@@ -9,6 +9,7 @@ test("local playback controls and uncalibrated follow controls render in the ope
   try {
     const { LanguageProvider } = await vite.ssrLoadModule("/src/Language.jsx");
     const { default: Desk } = await vite.ssrLoadModule("/src/ScenesDesk.jsx");
+    const { HallScenesPanel, SceneCards } = await vite.ssrLoadModule("/src/Scenes.jsx");
     const { default: Inspector } = await vite.ssrLoadModule("/src/Inspector.jsx");
     const { default: Stage } = await vite.ssrLoadModule("/src/Stage.jsx");
     const render = (component, props) => renderToStaticMarkup(
@@ -21,6 +22,16 @@ test("local playback controls and uncalibrated follow controls render in the ope
       assert.match(desk, /class="desk-channel-card"[^>]*>.*ON AIR/);
       assert.doesNotMatch(desk, /Update snapshot/);
       assert.doesNotMatch(desk, /role="slider"|class="desk-flash-button/);
+    }
+
+    const scene = { id: "s1", label: "Local flash", storage: "local", kind: "flash" };
+    for (const [component, padClass] of [[HallScenesPanel, "hall-scene-tile is-flash"], [SceneCards, "scene-flash-pad"]]) {
+      const props = { slots: [], state: { connected: true, config: { scenes: [scene] } } };
+      const unsupported = render(component, props);
+      assert.doesNotMatch(unsupported, new RegExp(padClass));
+      const supported = render(component, { ...props, state: { ...props.state, status: { driver: "artnet" } } });
+      assert.match(supported, new RegExp(padClass));
+      assert.match(supported, />Hold</);
     }
 
     const head = { id: 1, type: "Head", params: ["Pan", "Tilt"] };

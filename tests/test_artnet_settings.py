@@ -73,10 +73,13 @@ def test_config_negative_offset_and_rollback(monkeypatch, tmp_path):
     path.write_text(json.dumps({}))
     app = srv.create_artnet_app(dry_run=True, settings_path=path)
     with TestClient(app) as client:
-        ok = client.post('/api/artnet/config', json={'universe_offset': -2})
+        invalid = client.post('/api/artnet/config', json={'universe_offset': -2})
+        assert invalid.status_code == 400
+        assert app.state.transport.universe_offset == 0
+        ok = client.post('/api/artnet/config', json={'universe_offset': 2})
         assert ok.status_code == 200, ok.text
-        assert app.state.transport.universe_offset == -2
-        assert json.loads(path.read_text())['artnet']['universe_offset'] == -2
+        assert app.state.transport.universe_offset == 2
+        assert json.loads(path.read_text())['artnet']['universe_offset'] == 2
 
         # Partial failure in merge_in must roll back transport changes
         bad_merge = client.post('/api/artnet/config', json={'protocol': 'sacn', 'merge_in': {'mode': 'invalid'}})
@@ -89,4 +92,4 @@ def test_config_negative_offset_and_rollback(monkeypatch, tmp_path):
         monkeypatch.setattr(srv, 'save_artnet_settings', boom)
         disk_fail = client.post('/api/artnet/config', json={'protocol': 'both', 'universe_offset': 3})
         assert disk_fail.status_code == 500
-        assert app.state.transport.protocol == 'artnet' and app.state.transport.universe_offset == -2
+        assert app.state.transport.protocol == 'artnet' and app.state.transport.universe_offset == 2

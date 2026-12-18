@@ -572,3 +572,29 @@ test('panel_running keeps launched scenes visible when MA2 List Executor omits r
   assert.deepEqual(c.state.panel_running, {});
   assert.equal(sceneRunning(c.state, 's1'), null);
 });
+
+test("Art-Net silence blocks commands, reconnects, and fresh messages clear stale state", () => {
+  const c = connected();
+  c.publish({connected: true, status: {...c.state.status, driver: "artnet"}});
+  c.lastMessageAt = 1000;
+  c.expireEvidence(7500);
+  assert.equal(c.state.connectionStale, true);
+  assert.equal(c.state.staleAgeSec, 6);
+  assert.equal(c.blockReason("blackout").code, "bridge_stalled");
+  assert.equal(c.socket.readyState, 1);
+  c.receive({});
+  assert.equal(c.state.connectionStale, false);
+  assert.equal(c.state.staleAgeSec, 0);
+  c.lastMessageAt = 1000;
+  c.expireEvidence(8000);
+  assert.equal(c.socket.readyState, 3);
+});
+
+test("MA2 connections do not expire on message silence", () => {
+  const c = connected();
+  c.publish({connected: true});
+  c.lastMessageAt = 1000;
+  c.expireEvidence(20000);
+  assert.equal(c.state.connectionStale, false);
+  assert.equal(c.socket.readyState, 1);
+});

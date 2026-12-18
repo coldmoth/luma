@@ -5,6 +5,7 @@ import { createElement as element } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createTestViteServer } from "./vite-test-server.mjs";
 import { en, ru } from "../src/messages.mjs";
+import { artNetUniverseMapping } from "../src/artnetMapping.mjs";
 
 test("Art-Net setup guide is bilingual and blocks only entry to LIVE on a local address", async () => {
   const vite = await createTestViteServer({
@@ -29,8 +30,8 @@ test("Art-Net setup guide is bilingual and blocks only entry to LIVE on a local 
       status: { driver: "artnet", artnet: { host: "127.0.0.1", dry_run: true } },
       config: { show: "Show A", fixtures: [{ id: 1, label: "PAR" }], scenes: [] },
     };
-    const network = (host, dry_run) => ({
-      ...state, status: { ...state.status, artnet: { host, dry_run } },
+    const network = (host, dry_run, overrides = {}) => ({
+      ...state, status: { ...state.status, artnet: { host, dry_run, ...overrides } },
     });
 
     for (const [language, messages] of Object.entries({ en, ru })) {
@@ -59,6 +60,7 @@ test("Art-Net setup guide is bilingual and blocks only entry to LIVE on a local 
       const connection = wizard(2);
       hasText(connection, "artnet.wizardLaptopTitle");
       hasText(connection, "artnet.universeOffsetHint");
+      assert.ok(connection.includes(language === "ru" ? "Патч 1 → Art-Net 0" : "Patch 1 → Art-Net 0"));
       hasText(connection, "artnet.loopbackWarning");
       assert.match(connection, /data-artnet-diagnostics-card/);
       hasText(connection, "artnet.sniffButton");
@@ -71,11 +73,36 @@ test("Art-Net setup guide is bilingual and blocks only entry to LIVE on a local 
       checkSwitch(wizard(3, { state: network("127.0.0.1", false) }), false);
       checkSwitch(wizard(3, { state: network("192.168.1.20", true) }), false);
 
+      const active = network("192.168.1.20", false, {
+        test_fixture: { fixture_id: 1, dim: 50, remaining_s: 9.2 },
+      });
+      const resumed = wizard(3, { state: active });
+      hasText(resumed, "artnet.wizardStopTest");
+      assert.ok(resumed.includes(messages["artnet.wizardTestRemaining"].replace("{seconds}", "10")));
+      assert.match(resumed, /PAR/);
+      hasText(wizard(0, { state: active }), "artnet.wizardStopTest");
+
+      const invalid = network("192.168.1.20", true, { protocol: "both", universe_offset: -1 });
+      const invalidNetwork = wizard(2, { state: invalid });
+      const invalidLive = wizard(3, { state: invalid });
+      hasText(invalidNetwork, "artnet.universeMappingInvalid");
+      hasText(invalidLive, "artnet.universeMappingInvalid");
+      checkSwitch(invalidLive, true);
+      checkSwitch(wizard(3, { state: network("192.168.1.20", false, { universe_offset: -1 }) }), false);
+
       hasText(render(ArtNetEmptyHall, { onOpenGuide() {} }), "artnet.wizardTitle");
       const settings = render(ArtNetSettings, { section: "connection", onOpenGuide() {} });
       hasText(settings, "artnet.openConnectionGuide");
       hasText(settings, "artnet.loopbackWarning");
       checkSwitch(settings, true);
+      const invalidSettings = render(ArtNetSettings, { section: "connection", state: invalid });
+      hasText(invalidSettings, "artnet.universeMappingInvalid");
+      checkSwitch(invalidSettings, true);
+      for (const [markup, key] of [[invalidNetwork, "artnet.wizardSaveNetwork"], [invalidSettings, "artnet.applyNetwork"]]) {
+        const save = [...markup.matchAll(/<button\b[^>]*>.*?<\/button>/g)]
+          .find(([button]) => button.includes(messages[key]))?.[0];
+        assert.match(save ?? "", /aria-disabled="true"/);
+      }
       checkSwitch(render(ArtNetSettings, { section: "connection", state: network("127.0.0.1", false) }), false);
     }
     assert.doesNotMatch(await readFile(new URL("../src/messages.mjs", import.meta.url), "utf8"), /собор/iu);
@@ -84,7 +111,7 @@ test("Art-Net setup guide is bilingual and blocks only entry to LIVE on a local 
   }
 });
 
-test("Art-Net wizard merge scenario enables merge on save and stop-test releases only the tested fixture", async () => {
+test("Art-Net wizard saves the selected merge mode and uses server fixture tests", async () => {
   const vite = await createTestViteServer({
     server: { middlewareMode: true, ws: false },
     optimizeDeps: { noDiscovery: true },
@@ -94,7 +121,8 @@ test("Art-Net wizard merge scenario enables merge on save and stop-test releases
     const {
       selectWizardScenario,
       buildWizardNetworkPayload,
-      clearTest,
+      startFixtureTest,
+      stopFixtureTest,
     } = await vite.ssrLoadModule("/src/ArtNetWizard.jsx");
 
     // Selecting merge scenario enables merge immediately so saving actually activates Merge.
@@ -129,35 +157,36 @@ test("Art-Net wizard merge scenario enables merge on save and stop-test releases
       merge_in: { enabled: false },
     });
 
-    // Stopping fixture test releases ONLY that fixture, never global programmer_clear.
     const actions = [];
     const client = {
-      state: { status: { capabilities: { fixture_release: true } } },
       async action(payload) {
         actions.push(payload);
       },
     };
-    const job = { fixtureId: 7, needsClear: true, cancelled: false, promise: Promise.resolve() };
-    await clearTest(job, client);
-    assert.equal(job.cancelled, true);
-    assert.equal(job.needsClear, false);
-    assert.deepEqual(actions, [{ a: "fixture_release", ids: [7] }]);
-
-    // Repeated clearTest is a no-op once cleared.
-    await clearTest(job, client);
-    assert.equal(actions.length, 1);
-
-    // Fallback to programmer_clear only if backend explicitly lacks fixture_release.
-    const legacyActions = [];
-    const legacyClient = {
-      state: { status: { capabilities: { fixture_release: false } } },
-      async action(payload) {
-        legacyActions.push(payload);
-      },
-    };
-    await clearTest({ fixtureId: 7, needsClear: true, cancelled: false, promise: Promise.resolve() }, legacyClient);
-    assert.deepEqual(legacyActions, [{ a: "programmer_clear" }]);
+    await startFixtureTest(7, client);
+    await stopFixtureTest(7, client);
+    assert.deepEqual(actions, [
+      { a: "fixture_test_start", id: 7, dim: 50, ttl_s: 20 },
+      { a: "fixture_test_stop", id: 7 },
+    ]);
   } finally {
     await vite.close();
   }
+});
+
+test("universe mapping sorts the patch and validates each selected protocol", () => {
+  const t = (key, values) => ru[key].replace("{universe}", values.universe).replace("{output}", values.output);
+  const mapping = (universes, protocol, offset) =>
+    artNetUniverseMapping(universes.map((universe) => ({ universe })), protocol, offset, t);
+  assert.deepEqual(mapping([], "both", 0), { lines: ["Патч 1 → Art-Net 0 · sACN 1"], outOfRange: false });
+  assert.deepEqual(mapping([3, 1, 3], "sacn", 2), {
+    lines: ["Патч 1 → sACN 3", "Патч 3 → sACN 5"],
+    outOfRange: false,
+  });
+  assert.equal(mapping([1], "both", -1).outOfRange, true);
+  assert.equal(mapping([1], "both", 32767).outOfRange, false);
+  assert.equal(mapping([1, 2], "artnet", 32767).outOfRange, true);
+  assert.equal(mapping([1, 2], "sacn", 32767).outOfRange, false);
+  assert.equal(mapping([63999], "sacn", 0).outOfRange, false);
+  assert.equal(mapping([63999], "sacn", 1).outOfRange, true);
 });

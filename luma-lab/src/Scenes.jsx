@@ -413,6 +413,15 @@ function SceneEffectBadge({ scene }) {
   );
 }
 
+function useSceneFlashHold(state) {
+  const flash = useFlashHold(state);
+  const { stopAll } = flash;
+  useEffect(() => {
+    if (!state.connected) stopAll();
+  }, [state.connected, stopAll]);
+  return flash;
+}
+
 export function SceneCards({
   state,
   slots,
@@ -429,7 +438,7 @@ export function SceneCards({
   const { t } = useLanguage();
   const [pending, setPending] = useState(null);
   const { stopping } = useSceneTransitions(state);
-  const { startFlash, stopFlash, isFlashing } = useFlashHold(state);
+  const { startFlash, stopFlash, stopAll, isFlashing } = useSceneFlashHold(state);
   const goBlock = bridge.blockReason("scene_go"),
     offBlock = bridge.blockReason("scene_off"),
     flashBlock = bridge.blockReason("scene_flash_start"),
@@ -526,6 +535,7 @@ export function SceneCards({
                 onPointerUp={(e) => stopFlash(scene.id, e.pointerId)}
                 onPointerCancel={(e) => stopFlash(scene.id, e.pointerId)}
                 onLostPointerCapture={(e) => stopFlash(scene.id, e.pointerId)}
+                onBlur={stopAll}
                 onKeyDown={(e) => {
                   if ((e.key === " " || e.key === "Enter") && !e.repeat) {
                     e.preventDefault();
@@ -540,7 +550,9 @@ export function SceneCards({
                 }}
               >
                 <div className="scene-card-top">
-                  <span className="scene-kind-chip flash">{t(flashMode === "flash" ? "scenes.flashModeFlash" : "scenes.flashModeTemp")}</span>
+                  <span className="scene-kind-chip flash">
+                    <Icon name="zap" size={11} /> {t(flashMode === "flash" ? "scenes.flashModeFlash" : "scenes.flashModeTemp")}
+                  </span>
                   {slot > 0 && <kbd className="scene-hotkey" title={t("shortcuts.sceneSlot", { slot })}>{slot}</kbd>}
                   <SceneEffectBadge scene={scene} />
                 </div>
@@ -550,7 +562,8 @@ export function SceneCards({
                   </div>
                   <span>
                     <i className={flashing ? "active-dot flash-dot" : "inactive-dot"} />
-                    {flashing ? t("scenes.flashHolding") : t("scenes.flashHold")}
+                    {t("scenes.flashHold")}
+                    {flashing && ` · ${t("scenes.flashHolding")}`}
                   </span>
                 </div>
               </button>
@@ -675,6 +688,7 @@ export function SceneCards({
                     stopFlash(scene.id, e.pointerId);
                   }}
                   onLostPointerCapture={(e) => stopFlash(scene.id, e.pointerId)}
+                  onBlur={stopAll}
                   onClick={(e) => e.stopPropagation()}
                 >
                   <Icon name="zap" size={12} />
@@ -717,14 +731,14 @@ export function HallScenesPanel({
   const { t } = useLanguage();
   const [pending, setPending] = useState(null);
   const { stopping, launching } = useSceneTransitions(state);
-  const { startFlash, stopFlash, isFlashing } = useFlashHold(state);
+  const { startFlash, stopFlash, stopAll, isFlashing } = useSceneFlashHold(state);
   const goBlock = bridge.blockReason("scene_go");
   const offBlock = bridge.blockReason("scene_off");
   const flashBlock = bridge.blockReason("scene_flash_start");
   const scenes = state.config?.scenes || [];
 
   const statusId = useId();
-  const flashReasonId = flashBlock && scenes.some((scene) => !isLocalScene(scene)) ? statusId : undefined;
+  const flashReasonId = flashBlock && scenes.some((scene) => !isLocalScene(scene) || supportsLocalFlash(state.status)) ? statusId : undefined;
   const liveScenes = scenes.filter(
     (scene) => sceneRunning(state, scene.id) === true || stopping.has(scene.id),
   );
@@ -837,7 +851,7 @@ export function HallScenesPanel({
             const slot = slots.indexOf(scene.id) + 1;
             const label = scene.label || t("scenes.unnamed", { index: i + 1 });
 
-            if (kind === "flash" && !isLocalScene(scene)) {
+            if (kind === "flash" && (!isLocalScene(scene) || supportsLocalFlash(state.status))) {
               return (
                 <button
                   key={scene.id}
@@ -866,6 +880,7 @@ export function HallScenesPanel({
                   onPointerUp={(e) => stopFlash(scene.id, e.pointerId)}
                   onPointerCancel={(e) => stopFlash(scene.id, e.pointerId)}
                   onLostPointerCapture={(e) => stopFlash(scene.id, e.pointerId)}
+                  onBlur={stopAll}
                   onKeyDown={(e) => {
                     if ((e.key === " " || e.key === "Enter") && !e.repeat) {
                       e.preventDefault();
@@ -891,7 +906,8 @@ export function HallScenesPanel({
                   {showFadeBadge && <CueFadeBadge scene={scene} />}
                   <div className="hall-scene-tile-bottom">
                     <span className={`hall-scene-state ${flashing ? "is-live" : ""}`}>
-                      {flashing ? `⚡ ${t("scenes.flashHolding")}` : t("scenes.flashHold")}
+                      {t("scenes.flashHold")}
+                      {flashing && ` · ${t("scenes.flashHolding")}`}
                     </span>
                     <span className="hall-scene-mode-tag">
                       {t(flashMode === "flash" ? "scenes.flashModeFlash" : "scenes.flashModeTemp")}
@@ -967,7 +983,7 @@ export function HallScenesPanel({
                     )}
                   </div>
                 </button>
-                {!isLocalScene(scene) && <button
+                {(!isLocalScene(scene) || supportsLocalFlash(state.status)) && <button
                   type="button"
                   className={`hall-scene-flash-btn ${flashing ? "active" : ""}`}
                   data-hall-flash={scene.id}
@@ -1001,6 +1017,7 @@ export function HallScenesPanel({
                     stopFlash(scene.id, e.pointerId);
                   }}
                   onLostPointerCapture={(e) => stopFlash(scene.id, e.pointerId)}
+                  onBlur={stopAll}
                   onClick={(e) => e.stopPropagation()}
                 >
                   <Icon name="zap" size={14} />

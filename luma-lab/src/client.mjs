@@ -42,6 +42,8 @@ export class BridgeClient {
   constructor() {
     this.state = {
       connected: false,
+      connectionStale: false,
+      staleAgeSec: 0,
       bridgePhase: "bridge_disconnected",
       status: null,
       config: null,
@@ -68,6 +70,7 @@ export class BridgeClient {
       flashing: [],
       simulation: {},
     };
+    this.lastMessageAt = null;
     this.receipts = { values_meta: new Map(), running_meta: new Map() };
     this.listeners = new Set();
     this.pending = new Map();
@@ -101,6 +104,7 @@ export class BridgeClient {
   }
   blockReason(action) {
     const { status, bridgePhase, blackoutPending } = this.state;
+    if (this.state.connectionStale) return issue("bridge_stalled");
     if (this.socket?.readyState !== 1)
       return issue(bridgePhase);
     if (!status)
@@ -143,10 +147,14 @@ export class BridgeClient {
     );
     this.publish({ bridgePhase: "connecting" });
     socket.onopen = () => {
-      if (this.socket === socket) this.publish({ connected: true });
+      if (this.socket === socket) {
+        this.lastMessageAt = Date.now();
+        this.publish({ connected: true, connectionStale: false, staleAgeSec: 0 });
+      }
     };
     socket.onmessage = (e) => {
       if (this.socket !== socket) return;
+      this.lastMessageAt = Date.now();
       try {
         this.receive(JSON.parse(e.data));
       } catch {
@@ -211,6 +219,8 @@ export class BridgeClient {
     });
   }
   receive(message) {
+    this.lastMessageAt = Date.now();
+    if (this.state.connectionStale) this.publish({ connectionStale: false, staleAgeSec: 0, bridgePhase: "connecting" });
     const oldStatus = this.state.status;
     const context = this.context;
     if (message.status?.blackout_epoch < oldStatus?.blackout_epoch) return;
@@ -663,6 +673,15 @@ export class BridgeClient {
   }
   expireEvidence(now = Date.now()) {
     const patch = {};
+    if (isArtNetDriver(this.state.status) && this.state.connected && this.lastMessageAt != null) {
+      const age = now - this.lastMessageAt;
+      if (age >= 6500) {
+        patch.connectionStale = true;
+        patch.staleAgeSec = Math.floor(age / 1000);
+        patch.bridgePhase = "bridge_stalled";
+        if (age >= 7000 && this.socket?.readyState === 1) this.socket.close();
+      }
+    }
     const liveTtlMs = Math.max(6000, Math.round((this.state.status?.dmx_ttl || 6) * 1000));
     const pendingTtlMs = Math.max(8000, liveTtlMs);
     for (const key of ["values_meta", "running_meta"]) {

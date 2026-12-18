@@ -10,9 +10,9 @@ def build_demo_plan(name: str = "Демо-зал") -> dict:
         fixtures.append({"id": fid, "label": f"{'PAR' if fid <= 4 else 'Head' if fid <= 8 else 'Blinder'} {fid}",
                          "universe": 1, "address": address, "channel_count": len(roles),
                          "channels": [{"offset": i, "role": role} for i, role in enumerate(roles, 1)],
-                         "x": 2 + ((fid - 1) % 5) * 3.5, "y": 4 + ((fid - 1) // 5) * 12})
+                         "x": round(0.14 + ((fid - 1) % 5) * 0.18, 3), "y": 0.28 if fid <= 5 else 0.72})
         address += len(roles)
-    groups = [{"id": key, "name": name, "fixtures": ids} for key, name, ids in (
+    groups = [{"id": key, "label": name, "fixtures": ids} for key, name, ids in (
         ("front", "Фронт", [1, 2]), ("wash", "Заливка", [1, 2, 3, 4]),
         ("heads", "Головы", [5, 6, 7, 8]), ("blinders", "Блайндеры", [9, 10]))]
     def snapshot(color, dim):

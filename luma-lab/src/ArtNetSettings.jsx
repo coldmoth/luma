@@ -12,6 +12,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { Icon } from "./Icons.jsx";
 import { useLanguage } from "./Language.jsx";
 import ModeSwitcherCard from "./ModeSwitcherCard.jsx";
+import { artNetUniverseMapping } from "./artnetMapping.mjs";
 import { qrSvgPath } from "./qr.mjs";
 import TabletHelp from "./TabletHelp.jsx";
 
@@ -125,6 +126,35 @@ export function DeskSniffCard({ t: translate } = {}) {
   );
 }
 
+// NumberInput commits on blur or Enter. Preview plain integer edits as they are typed.
+export function useUniverseOffsetDraft(offset) {
+  const [draft, setDraft] = useState(null);
+  const [entryError, setEntryError] = useState(null);
+  const value = draft ?? offset;
+  return {
+    value,
+    invalid: entryError != null || value < -16 || value > 32767,
+    readInput(event) {
+      const raw = event.target.value.trim().replace(/^−/, "-");
+      setDraft(/^[+-]?\d+$/.test(raw) ? Number(raw) : null);
+    },
+    inputProps: {
+      onBlur: () => setDraft(null),
+      onEnter: () => setDraft(null),
+      onEntryErrorChange: setEntryError,
+    },
+  };
+}
+
+export function UniverseMappingPreview({ mapping, t }) {
+  return (
+    <div className="muted">
+      <ul>{mapping.lines.map((line) => <li key={line}>{line}</li>)}</ul>
+      {mapping.outOfRange && <Banner status="warning" title={t("artnet.universeMappingInvalid")} />}
+    </div>
+  );
+}
+
 export default function ArtNetSettings({
   state,
   section = "all",
@@ -164,11 +194,14 @@ export default function ArtNetSettings({
   const savedHost = artnet.host || "127.0.0.1";
   const savedProtocol = artnet.protocol || "artnet";
   const savedOffset = Number(artnet.universe_offset || 0);
+  const offsetDraft = useUniverseOffsetDraft(universeOffset);
   const unsavedNetwork = host.trim() !== savedHost
     || protocol !== savedProtocol
-    || (Number(universeOffset) || 0) !== savedOffset;
+    || offsetDraft.value !== savedOffset;
+  const mapping = artNetUniverseMapping(state.config?.fixtures ?? [], protocol, offsetDraft.value, t);
+  const invalidMapping = offsetDraft.invalid || mapping.outOfRange;
   const liveLoopback = isOffline && isLoopbackArtNetHost(savedHost);
-  const liveBlocked = liveLoopback || (isOffline && unsavedNetwork);
+  const liveBlocked = liveLoopback || (isOffline && (unsavedNetwork || invalidMapping));
   const mergeEnabled = merge.enabled === true;
 
   useEffect(() => {
@@ -237,11 +270,12 @@ export default function ArtNetSettings({
   }
 
   async function saveNetworkConfig() {
+    if (invalidMapping) return;
     await postConfig(
       {
         host: host.trim(),
         protocol,
-        universe_offset: Number(universeOffset) || 0,
+        universe_offset: offsetDraft.value,
       },
       t("artnet.configSaved"),
     );
@@ -471,6 +505,60 @@ export default function ArtNetSettings({
 
             <ModeSwitcherCard isLocal={isLocal} state={state} />
 
+            <Card variant="default" padding={4} className="prep-card" data-artnet-qr-card="">
+              <h3>{t("settings.qrTitle")}</h3>
+              <p className="muted">{t("artnet.qrHint")}</p>
+              {(loopbackOnly || !urls.length) && <Banner status="warning" title={t("settings.qrUnavailable")} />}
+              {qrUrl && (
+                <div className="qr-access-grid">
+                  {qr && (
+                    <svg
+                      className="qr-plate"
+                      viewBox={`${-4} ${-4} ${qr.size + 8} ${qr.size + 8}`}
+                      shapeRendering="crispEdges"
+                      aria-label={t("settings.qrTitle")}
+                    >
+                      <rect x="-4" y="-4" width={qr.size + 8} height={qr.size + 8} fill="white" />
+                      <path d={qr.d} fill="black" />
+                    </svg>
+                  )}
+                  <div>
+                    <div className="qr-url-row">
+                      <code>{qrUrl}</code>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        label={copied ? t("settings.qrCopied") : t("settings.qrCopy")}
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(qrUrl);
+                            setCopied(true);
+                          } catch {
+                            setCopied(false);
+                          }
+                        }}
+                      />
+                    </div>
+                    {urls.length > 1 && (
+                      <div className="qr-url-pills">
+                        {urls.map((item, idx) => (
+                          <button
+                            key={item}
+                            type="button"
+                            aria-pressed={idx === selectedUrlIdx}
+                            onClick={() => { setSelectedUrlIdx(idx); setCopied(false); }}
+                          >
+                            {item}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+              <TabletHelp />
+            </Card>
+
             <Card variant="default" padding={4} className="prep-card" data-artnet-network-card="">
               <div className="artnet-card-head">
                 <h3>{t("artnet.networkTitle")}</h3>
@@ -508,17 +596,22 @@ export default function ArtNetSettings({
                   placeholder="192.168.1.255"
                   onChange={setHost}
                 />
-                <NumberInput
-                  label={t("artnet.universeOffset")}
-                  value={universeOffset}
-                  min={-16}
-                  max={32767}
-                  step={1}
-                  onChange={(v) => { if (typeof v === "number") setUniverseOffset(v); }}
-                />
+                <div onInput={offsetDraft.readInput}>
+                  <NumberInput
+                    label={t("artnet.universeOffset")}
+                    value={universeOffset}
+                    min={-16}
+                    max={32767}
+                    step={1}
+                    isIntegerOnly
+                    {...offsetDraft.inputProps}
+                    onChange={(v) => { if (typeof v === "number") setUniverseOffset(v); }}
+                  />
+                </div>
               </div>
 
               <p className="muted">{t("artnet.universeOffsetHint")}</p>
+              <UniverseMappingPreview mapping={mapping} t={t} />
 
               <SegmentedControl label={t("artnet.protocolLabel")} value={protocol} onChange={setProtocol}>
                 <SegmentedControlItem value="artnet" label="Art-Net" />
@@ -531,7 +624,7 @@ export default function ArtNetSettings({
                   size="sm"
                   variant="primary"
                   label={t("artnet.applyNetwork")}
-                  isDisabled={savingNet || !host.trim()}
+                  isDisabled={savingNet || !host.trim() || invalidMapping}
                   onClick={saveNetworkConfig}
                 />
               </div>
@@ -607,60 +700,6 @@ export default function ArtNetSettings({
                   onClick={saveMergeConfig}
                 />
               </div>
-            </Card>
-
-            <Card variant="default" padding={4} className="prep-card" data-artnet-qr-card="">
-              <h3>{t("settings.qrTitle")}</h3>
-              <p className="muted">{t("artnet.qrHint")}</p>
-              {(loopbackOnly || !urls.length) && <Banner status="warning" title={t("settings.qrUnavailable")} />}
-              {qrUrl && (
-                <div className="qr-access-grid">
-                  {qr && (
-                    <svg
-                      className="qr-plate"
-                      viewBox={`${-4} ${-4} ${qr.size + 8} ${qr.size + 8}`}
-                      shapeRendering="crispEdges"
-                      aria-label={t("settings.qrTitle")}
-                    >
-                      <rect x="-4" y="-4" width={qr.size + 8} height={qr.size + 8} fill="white" />
-                      <path d={qr.d} fill="black" />
-                    </svg>
-                  )}
-                  <div>
-                    <div className="qr-url-row">
-                      <code>{qrUrl}</code>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        label={copied ? t("settings.qrCopied") : t("settings.qrCopy")}
-                        onClick={async () => {
-                          try {
-                            await navigator.clipboard.writeText(qrUrl);
-                            setCopied(true);
-                          } catch {
-                            setCopied(false);
-                          }
-                        }}
-                      />
-                    </div>
-                    {urls.length > 1 && (
-                      <div className="qr-url-pills">
-                        {urls.map((item, idx) => (
-                          <button
-                            key={item}
-                            type="button"
-                            aria-pressed={idx === selectedUrlIdx}
-                            onClick={() => { setSelectedUrlIdx(idx); setCopied(false); }}
-                          >
-                            {item}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-              <TabletHelp />
             </Card>
           </>
         )}

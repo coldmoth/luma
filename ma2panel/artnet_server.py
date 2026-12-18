@@ -52,11 +52,27 @@ from .update import version as panel_version
 PLAN_SAVES = {"hall_save": save_hall, "truss_save": save_truss, "focus_marker_save": save_focus_marker}
 PLAN_DELETES = {"truss_delete": delete_truss, "focus_marker_delete": delete_focus_marker}
 PLAN_EDITS = PLAN_SAVES.keys() | PLAN_DELETES.keys() | {"fixture_add", "fixture_update", "fixture_delete"}
+def validate_universe_offset(universes, protocol: str, offset: int) -> list[dict]:
+    errors = []
+    for universe in set(universes) or {1}:
+        if protocol in {"artnet", "both"} and not 0 <= universe - 1 + offset <= 32767:
+            errors.append({"universe": universe, "protocol": "artnet"})
+        if protocol in {"sacn", "both"} and not 1 <= universe + offset <= 63999:
+            errors.append({"universe": universe, "protocol": "sacn"})
+    return errors
+
+
+def _check_universe_offset(universes, protocol, offset):
+    errors = validate_universe_offset(universes, protocol, offset)
+    if errors:
+        raise ValueError(f"Universe offset out of range: {errors}")
+
+
 EDITS = PLAN_EDITS | {"group_save", "group_delete", "fixture_pos", "layout_save", "plan_save",
          "scene_create", "scene_local_update", "scene_delete", "scene_rename", "scene_reorder",
          "scene_kind_set", "scene_fade_set", "scene_fade", "scene_set_fade",
          "chaser_create", "chaser_generate", "chaser_update", "effect_create", "effect_update"}
-OUTPUT_ACTIONS = {"programmer_clear", "dim", "color", "zoom", "focus", "strobe", "pan", "tilt",
+OUTPUT_ACTIONS = {"fixture_test_start", "fixture_test_stop", "programmer_clear", "dim", "color", "zoom", "focus", "strobe", "pan", "tilt",
                   "white", "fixture_mute", "fixture_release", "fixture_lock",
                   "master", "blackout", "blackout_clear", "scene_go", "scene_off", "scene_fader",
                   "scene_flash_start", "scene_flash_stop", "scene_delete", "effect_phase_reset", "effect_tune", "chaser_update"}
@@ -365,6 +381,7 @@ class _Show:
         self._last_sent_frames = None
         self._last_send_at = 0
         self.flash_owners = {}
+        self.test_owner = None
         self.clients = {}
 
     @property
@@ -386,6 +403,7 @@ class _Show:
             "fixture_crud": True,
             "manual_fixtures": manual,
             "muted_fixtures": muted,
+            "test_fixture": self.engine.fixture_test_state(time.monotonic()),
         }
 
     def status(self):
@@ -428,11 +446,8 @@ class _Show:
                 "shown": values, "tracked": {}, "page": 1, "live": values, "values_meta": meta}
 
     def _validate_universes(self, plan):
-        if self.transport.protocol != "sacn":
-            for f in plan.get("fixtures") or []:
-                u = int(f.get("universe", 1))
-                if u - 1 + self.transport.universe_offset > 32767:
-                    raise ValueError("Art-Net universe out of range")
+        _check_universe_offset([int(f.get("universe", 1)) for f in plan.get("fixtures", [])],
+                               self.transport.protocol, self.transport.universe_offset)
 
     def switch_plan(self, plan: dict, *, persist: bool = True):
         self._validate_universes(plan)
@@ -440,6 +455,8 @@ class _Show:
         if persist:
             prepared.save()
         self.engine.load_plan(prepared.plan, persist=False)
+        self.engine.stop_fixture_test()
+        self.test_owner = None
         for selected in self.clients.values():
             selected.clear()
         self.flash_owners.clear()
@@ -455,7 +472,8 @@ class _Show:
         local_frames = self.engine.render_universes(now)
         frames = self.merger.apply(local_frames, now)
         self.engine.apply_fixture_locks(frames, local_frames)
-        return self.engine.apply_fixture_mutes(frames)
+        self.engine.apply_fixture_mutes(frames)
+        return self.engine.apply_blackout(frames)
 
     def scenes(self):
         e = self.engine
@@ -489,7 +507,13 @@ class _Show:
         if (a.startswith("scene_") or a in {"effect_update", "effect_tune", "chaser_update"}) and sid is not None and a != "scene_create":
             if sid not in e.scenes or msg.get("scene_identity", e.scenes[sid]["identity"]) != e.scenes[sid]["identity"]:
                 raise ValueError("Unknown or stale scene")
-        if a == "select_fixtures":
+        if a == "fixture_test_start":
+            e.start_fixture_test(sid, msg.get("dim", 50), msg.get("ttl_s", 20))
+            self.test_owner = owner
+        elif a == "fixture_test_stop":
+            if e.stop_fixture_test(sid):
+                self.test_owner = None
+        elif a == "select_fixtures":
             selected[:] = _ids(e, msg["ids"])
         elif a == "select_group":
             group = next((g for g in e.plan["groups"] if g["id"] == sid), None)
@@ -637,11 +661,17 @@ class _Show:
         status_state = None
         while True:
             now = time.monotonic()
-            e.tick(now)
+            expired = e.tick(now)
+            if self.test_owner is not None and e._fixture_test is None:
+                self.test_owner = None
+                expired = True
             for sid in self.flash_owners.keys() - e.flashing.keys():
                 self.flash_owners.pop(sid)
             frames = self.render_merged(now)
-            self.flush(frames, now)
+            self.flush(frames, now, force=expired)
+            if expired:
+                self.broadcast(self.status())
+                self.broadcast(self.light(frames))
             changed = previous != frames
             previous = frames
             state = (dict(e.scene_faders), dict(e.scene_running), set(e.flashing), dict(e.flash_levels), e.master, e.bpm, e.speed_master, e.blackout)
@@ -690,8 +720,7 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
                       settings_path: Path | None = None, hall_trial: bool = False) -> FastAPI:
     active_plan = plan if plan is not None else default_empty_plan()
     engine = _ArtNetEngine(active_plan, state_path)
-    if protocol != "sacn" and any(u - 1 + universe_offset > 32767 for u, *_ in engine.patch.values()):
-        raise ValueError("Art-Net universe out of range")
+    _check_universe_offset([u for u, *_ in engine.patch.values()], protocol, universe_offset)
     transport = ArtNetTransport(target_host, protocol=protocol, fps=30, dry_run=dry_run,
                                 broadcast=target_host.endswith(".255"), universe_offset=universe_offset)
     merger = ArtNetInMerger(enabled=merge_in, mode=merge_mode, listen_port=merge_port,
@@ -768,6 +797,9 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
                     frames = show.render_merged(time.monotonic())
                     show.broadcast(show.light(frames))
                     show.broadcast(show.scenes())
+                if msg["a"] in {"fixture_test_start", "fixture_test_stop"}:
+                    show.broadcast(show.status())
+                    show.broadcast(show.light(show.render_merged(time.monotonic())))
                 if msg["a"] == "fixture_lock":
                     show.broadcast(show.light(show.render_merged(time.monotonic())))
                 if msg["a"] in {"blackout", "blackout_clear", "fixture_lock"}:
@@ -776,6 +808,14 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
             pass
         finally:
             show.clients.pop(queue, None)
+            if show.test_owner is queue:
+                engine.stop_fixture_test()
+                show.test_owner = None
+                now = time.monotonic()
+                frames = show.render_merged(now)
+                show.flush(frames, now, force=True)
+                show.broadcast(show.status())
+                show.broadcast(show.light(frames))
             for sid, (owner, _) in list(show.flash_owners.items()):
                 if owner is queue:
                     engine.scene_flash_stop(sid)
@@ -900,6 +940,9 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
                 if type(offset) is bool:
                     raise ValueError("Invalid universe_offset")
                 offset = int(offset)
+            _check_universe_offset([u for u, *_ in show.engine.patch.values()],
+                                   transport.protocol if proto is None else proto,
+                                   transport.universe_offset if offset is None else offset)
             if any(v is not None for v in (host, proto, dry, offset)):
                 transport.configure(
                     target_host=host,

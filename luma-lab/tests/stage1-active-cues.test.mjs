@@ -252,6 +252,7 @@ test("BPM and active cue controls dispatch operator actions in Chromium", {
     await page.getByRole("button", { name: "Cue desk" }).click();
     await page.locator(".active-cues-view").waitFor({ state: "detached" });
 
+    await page.setViewportSize({ width: 1440, height: 900 });
     const tap = page.locator("[data-bpm-tap]");
     const tapAt = async (now) => {
       await page.evaluate((time) => { window.tapTime = time; }, now);

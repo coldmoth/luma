@@ -110,7 +110,7 @@ class ArtNetTransport:
         if self.dry_run or not universes:
             return True
         try:
-            self._send(universes)
+            return self._send(universes)
         except OSError:
             with suppress(OSError):
                 self.close()
@@ -126,17 +126,21 @@ class ArtNetTransport:
         # A partial send may have reached some receivers. Retry with a new sequence.
         sequence = self._counter
         self._counter += 1
+        sent = 0
         for universe, data in universes.items():
             if self.protocol != "sacn":
                 art_u = universe - 1 + self.universe_offset
                 if 0 <= art_u <= 32767:
                     packet = build_artdmx_packet(art_u, data, sequence % 255 + 1)
                     self._socket.sendto(packet, (self.target_host, self.port))
+                    sent += 1
             if self.protocol != "artnet":
                 sacn_u = universe + self.universe_offset
                 if 1 <= sacn_u <= 63999:
                     packet = build_sacn_packet(sacn_u, data, sequence % 256, self.cid)
                     self._socket.sendto(packet, (self.target_host, 5568))
+                    sent += 1
+        return sent > 0
 
     def discover_nodes(self, timeout: float = 1.5, *, force: bool = False) -> list[dict]:
         if self.dry_run and not force:
@@ -264,6 +268,7 @@ class DMXEngine:
         self.blackout, self.blackout_epoch = False, 1
         self._manual_lock = RLock()
         self.manual = {}
+        self._fixture_test = None
         self._muted: set[str] = set()
         self._locked = self._valid_locks(self.plan, self.patch)
         self.scene_faders, self.scene_targets, self.scene_running = {}, {}, {}
@@ -462,6 +467,9 @@ class DMXEngine:
 
     def tick(self, now=None):
         now = time.monotonic() if now is None else now
+        expired = self._fixture_test is not None and now >= self._fixture_test["expires_at"]
+        if expired:
+            self._fixture_test = None
         if self._last_tick_now is not None:
             dt = max(0.0, now - self._last_tick_now)
             self.elapsed_s += dt
@@ -472,6 +480,7 @@ class DMXEngine:
                 self.scene_flash_stop(sid, now=now)
         with self._manual_lock:
             self._tick_ramps(now)
+        return expired
 
     def _tick_ramps(self, now):
         for key, (begin, duration, start, end) in list(self._ramps.items()):
@@ -754,6 +763,48 @@ class DMXEngine:
             self._manual_order.clear()
             self._ramps = {k: v for k, v in self._ramps.items() if k[1] == "scene"}
 
+    def start_fixture_test(self, fixture_id: int | str, dim: int = 50, ttl_s: float = 20.0, now: float | None = None) -> dict:
+        if isinstance(fixture_id, bool):
+            raise ValueError("Invalid fixture ID")
+        fid = int(fixture_id)
+        if fid not in self.patch:
+            raise ValueError("Unknown fixture")
+        if type(dim) not in (int, float) or not math.isfinite(dim):
+            raise ValueError("Invalid test dim")
+        if type(ttl_s) not in (int, float) or not math.isfinite(ttl_s):
+            raise ValueError("Invalid test TTL")
+        dim = round(max(1, min(100, dim)))
+        ttl_s = max(1.0, min(60.0, ttl_s))
+        now = time.monotonic() if now is None else now
+        self._fixture_test = {"fixture_id": fid, "dim": dim, "expires_at": now + ttl_s}
+        return self.fixture_test_state(now)
+
+    def stop_fixture_test(self, fixture_id: int | str | None = None) -> bool:
+        if self._fixture_test is None or (fixture_id is not None and int(fixture_id) != self._fixture_test["fixture_id"]):
+            return False
+        self._fixture_test = None
+        return True
+
+    def fixture_test_state(self, now: float | None = None) -> dict | None:
+        now = time.monotonic() if now is None else now
+        test = self._fixture_test
+        if test is None:
+            return None
+        if now >= test["expires_at"]:
+            self._fixture_test = None
+            return None
+        return {"fixture_id": test["fixture_id"], "dim": test["dim"],
+                "remaining_s": round(test["expires_at"] - now, 1)}
+
+    def apply_blackout(self, frames: dict[int, bytearray]) -> dict[int, bytearray]:
+        if self.blackout:
+            for universe, start, roles, _ in self.patch.values():
+                if universe in frames:
+                    for index, role in enumerate(roles, start):
+                        if role in MUTED_ROLES and index < len(frames[universe]):
+                            frames[universe][index] = 0
+        return frames
+
     def apply_fixture_mutes(self, frames):
         with self._manual_lock:
             for fid in self._muted:
@@ -775,7 +826,24 @@ class DMXEngine:
 
     def _render(self, output):
         with self._manual_lock:
-            return self._render_layers(output)
+            frames = self._render_layers(output)
+            test = self._fixture_test
+            if test and test["fixture_id"] in self.patch and not (output and self.blackout):
+                universe, start, roles, has_dim = self.patch[test["fixture_id"]]
+                frame = frames[universe]
+                for i, role in enumerate(roles, start):
+                    if role in DIMMERS:
+                        frame[i] = max(frame[i], _byte(test["dim"]))
+                emitters = [i for i, role in enumerate(roles, start) if role in INTENSITIES]
+                if emitters and (not has_dim or not any(frame[i] for i in emitters)):
+                    available = [role for role in ("white", "amber", *RGB, "uv") if role in roles]
+                    if available:
+                        rgb_avail = [r for r in available if r in RGB]
+                        chosen = available[:1] if available[0] in ("white", "amber") else (rgb_avail or available[:1])
+                        for role in chosen:
+                            i = start + roles.index(role)
+                            frame[i] = max(frame[i], _byte(test["dim"]) if not has_dim else 255)
+            return frames
 
     def _active_scene_entries(self):
         entries = []

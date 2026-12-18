@@ -711,10 +711,10 @@ export default function App() {
             </div>
             <strong className="top-brand-name">LUMA</strong>
           </div>
-          {!ready ? (
+          {(!ready || state.connectionStale) ? (
             <div className="connection-pill" role="status">
               <span className="status-led" />
-              <span>{t(bridge.connectionKey())}</span>
+              <span>{state.connectionStale ? t("connection.stalledAge", { sec: state.staleAgeSec }) : t(bridge.connectionKey())}</span>
             </div>
           ) : (
             <span
@@ -854,17 +854,17 @@ export default function App() {
           {isArtNetDriver(state.status) && (
             <button
               type="button"
-              className={`artnet-topbar-pill ${state.status?.artnet?.dry_run ? "is-offline" : "is-live"}`}
+              className={`artnet-topbar-pill ${state.status?.artnet?.error ? "is-error" : !state.connected || state.connectionStale ? "is-disconnected" : state.status?.artnet?.dry_run ? "is-offline" : "is-live"}`}
               data-artnet-mode-pill=""
               onClick={() => {
                 setSettingsTab("system");
                 setPage("settings");
               }}
-              title={t("artnet.outputModeHint")}
+              title={state.status?.artnet?.error || t("artnet.outputModeHint")}
             >
               <span className="artnet-pill-dot" aria-hidden="true" />
               <span>
-                {state.status?.artnet?.dry_run
+                {state.status?.artnet?.error ? t("artnet.outputError") : !state.connected || state.connectionStale ? t("artnet.outputDisconnected") : state.status?.artnet?.dry_run
                   ? t(compactArtNetPill ? "artnet.badgeOfflineShort" : "artnet.badgeOffline")
                   : t(compactArtNetPill ? "artnet.badgeLiveShort" : "artnet.badgeLive")}
               </span>
@@ -931,6 +931,12 @@ export default function App() {
           />
         </div>
       </header>
+      {(state.status?.artnet?.error || (blackoutActive && state.status?.artnet?.merge_in?.active)) && (
+        <div className="artnet-warnings" role="alert">
+          {state.status?.artnet?.error && <div>{t("artnet.outputError")}: {String(state.status.artnet.error)}</div>}
+          {blackoutActive && state.status?.artnet?.merge_in?.active && <div>{t("artnet.blackoutMergeWarning")}</div>}
+        </div>
+      )}
 
       <div
         className={`workspace ${inspectorWorkspace ? "inspector-workspace" : ""} ${inspectorSize.side ? "has-side-dock" : "is-portrait"}`}
@@ -1075,7 +1081,7 @@ export default function App() {
                       className={`group-chip ${active ? "active" : ""}`}
                       aria-pressed={active}
                       disabled={!gIds.length || state.selecting}
-                      title={`${group.label} · ${t(isLocal(group) ? "fixtures.localGroup" : "fixtures.consoleGroup")} · ${t("shell.fixtureCount", { count: total })}`}
+                      title={`${group.label || group.name || group.id} · ${t(isLocal(group) ? "fixtures.localGroup" : "fixtures.consoleGroup")} · ${t("shell.fixtureCount", { count: total })}`}
                       onClick={() => {
                         if (active) {
                           clearSelection();
@@ -1094,7 +1100,7 @@ export default function App() {
                           style={{ background: active ? "currentColor" : groupColor(group) }}
                         />
                       )}
-                      <span>{group.label}</span>
+                      <span>{group.label || group.name || group.id}</span>
                     </button>
                   );
                 })}

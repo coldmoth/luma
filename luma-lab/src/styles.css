@@ -6946,3 +6946,19 @@ button.scene-kind-chip:hover:not(:disabled) { border-color: rgba(255, 255, 255, 
   width: 34px;
   height: 34px;
 }
+
+/* Keep emergency controls anchored and readable on tablets. */
+.artnet-topbar-pill.is-error, .artnet-topbar-pill.is-disconnected { color: #ffb3a5; border-color: #b94a40; background: #47211f; }
+.artnet-warnings { position: fixed; z-index: 100; top: var(--global-bar-height); right: 12px; max-width: min(460px, 90vw); padding: 8px 12px; color: #ffe3b2; background: #59351b; border: 1px solid #d69a45; border-radius: 8px; }
+.hall-scene-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; }
+@media (max-width: 1080px) {
+  .shell { --global-bar-height: 60px; }
+  .global-bar .header-help-btn, .global-bar .undo-btn { display: none; }
+  .global-bar .show-name { display: block; max-width: 100px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .global-actions .blackout { width: 160px; min-width: 160px; height: 48px; min-height: 48px; flex: none; white-space: nowrap; }
+}
+
+@media (min-width: 761px) and (max-width: 1080px) { .global-bar .bpm-control { display: none; } }
+@media (max-width: 760px) { .global-actions .blackout { width: auto; min-width: 104px; } .global-bar .show-name { display: none; } }
+.global-actions .blackout { min-height: 44px; }
+@media (max-width: 560px) { .global-bar .bpm-control { display: none; } }

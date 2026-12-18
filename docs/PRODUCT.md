@@ -4,42 +4,51 @@
 
 ## Platform
 
-web
+Local desktop server (`macOS` native menu bar app `LUMA.app` / `Windows` standalone bundle with embedded Python 3.12 + FastAPI/WebSocket backend) serving a responsive web UI built with React, Vite, and the Astryx design system (`@astryxdesign/core` + `lumaTheme`, compiled into `static/luma/`).
 
 ## Users
 
-- **Operator** (the project owner) and **helpers** who understand what stage light is for but do not want to learn grandMA2 internals. They set up a venue from an empty panel, place fixtures on a hall plan, make their own groups, and during a show both run recorded scenes and adjust fixtures live.
+- **Venue lighting operators** and **trained assistants** who understand stage lighting (wash, front/back light, moving heads, blinders, scenes, chasers) and want a fast, visual console that works out of the box without configuring custom layouts from scratch or memorizing legacy console syntax.
+- Operators running standalone **Art-Net / sACN** rigs (including merging with an existing house desk) as well as operators controlling **grandMA2 onPC** over a local network.
 
 ## Product Purpose
 
-A local-network web panel for grandMA2 that starts empty for each new show: it reads the patch from MA2, lets the operator draw the hall and place real fixtures (with the selected fixture lit in the hall), and then controls light through that plan, groups and scenes. Browsers send actions over WebSocket to a bridge on the MA2 Windows machine, which turns them into Telnet commands.
+**LUMA** is a standalone visual web lighting console for **Art-Net / sACN** with an interactive 2D/3D venue view, tablet-ready live control, and **grandMA2 onPC** as an optional connection mode. Operators can prepare a show offline (or start from the built-in Demo Hall / `.pro` / `.luma.json` / MA2 patch), place trusses, fixtures, and focus markers on the hall plan, program scenes, layers, flash pads, and chasers, and run live shows from a laptop or any tablet on the venue LAN.
 
 ## Operating Context
 
-- Mostly a tablet held by fingers in a darkened hall during shows; also a laptop with a mouse during setup. The screen must not glare, actions must be fast and predictable.
-- Primary device: tablet in landscape (iPad, Android tablet). Also phone and MacBook. Safari and Chrome. Touch and mouse.
-- Hall Wi-Fi password is the only access control; there is no PIN.
+- **Live operation:** tablet in landscape (`1024×768`, `1180×820`, iPad / Android tablet) or laptop in a darkened hall — low glare, high contrast, predictable touch targets, zero layout shift under the finger/cursor.
+- **Preparation & layout:** macOS or Windows laptop with mouse/trackpad for truss placement, 3D beam inspection, focus calibration, and chaser routing.
+- **Network & access:** trusted venue LAN (paired via Settings LAN QR code); built-in safety guards protect live DMX output without blocking local inspection.
+- **Languages:** bilingual **English** and **Russian** (`EN` / `RU`), switchable at runtime.
 
 ## Capabilities and Constraints
 
-- Sections in a side rail: Сцены (one ordered list of numbered, named scenes with Go/Off; console addresses live in the editor, master), Свет (pick groups, fixtures or on the plan; brightness, colour, Pan/Tilt joystick and 1° step cross in a separate movement tab, Zoom, Focus, strobe), Зал (layout editor: hall shape, step-by-step placement with highlight, panel groups, write a group to MA2, beam calibration), Шоу (current show, show files, explicit load and save), Площадка (link, fetch fixtures from MA2, read MA2 groups/presets/scenes). Pages `log.html`, `diag.html`, `settings.html`.
-- Panel data (layout, hall, panel groups) lives in the panel per show; MA2 groups and presets are read-only copies, marked "MA2".
-- No frameworks, no build step: plain `static/index.html`, `app.js`, `light.js`, `plan.js`, `move.js`, `style.css`.
-- Brightness/RGB prefer fresh MA2 DMX readback, labelled "прочитано с MA2". Panel-sent history stays explicitly labelled and never substitutes for measured plan output. Scene running state is polled.
-- Mock mode (`bridge.py --mock`) shows an "Имитация" badge.
-- UI language: Russian.
+- **Control modes:**
+  - **Standalone Art-Net / sACN:** direct unicast/broadcast Art-Net and sACN DMX engine, built-in effects & step chasers, smooth `flash_mode` fades, **Art-Net In Merge** (`HTP` / `LTP LUMA` / `LTP External`), **Home → Hall** Setup Wizard, safe single-fixture test with server-side TTL, Anzhee Eventure `.pro` & `.luma.json` import, and 1-click Demo Hall.
+  - **grandMA2 onPC:** Telnet + DMX readback bridge, `protect_desk` read-only mode, explicit fixture/executor allowlists, local scenes, and grandMA2 Layout XML import.
+  - **Offline Demo (Mock):** full simulated rig and DMX readback for rehearsal and testing without hardware.
+- **Workspace sections:**
+  - **Hall (2D / 3D):** interactive venue map with trusses, volumetric 3D beams, 16-bit Focus Markers, Followspot tracking, Fixture Lock, and side Inspector (`Dimmer`, `RGBW/HEX` color wheel, `Pan/Tilt`, `Zoom`, `Focus`, `Strobe`) alongside Quick Scenes.
+  - **Fixtures & Groups:** logical venue groups (`Front`, `Back`, `Wash`, `Heads`, `Blinders`) and multi-select fixture controls.
+  - **Scenes / Concert Desk & Chaser Studio:** separated exclusive Scenes, independent Layers, hold-to-fire Flash / Blinder pads, visual `1 → 2 → 3` Chaser Studio, Tap Tempo / BPM / Downbeat sync, Undo, and reversible Global Blackout.
+  - **Layout:** hall dimensions, trusses, fixture coordinates/heights (`Z`), and focus marker calibration.
+  - **Settings:** mode switching, Art-Net/MA2 connection & diagnostics, LAN QR pairing, interface density presets, and verified in-app updates with rollback.
+- **Safety & honesty invariants:**
+  - Selecting fixtures and opening/closing the Inspector is local UI state and always works regardless of backend readiness.
+  - Global Blackout applies **after** Art-Net Merge, locks, and mutes, zeroing light-output roles (`dimmer`, `RGBW`, `amber`, `UV`, `strobe`, `shutter`) without disturbing Pan/Tilt or unpatched channels.
+  - Stale WebSocket / failed UDP DMX output immediately drops the green "Live" state and blocks blind commands rather than silently pretending to transmit.
+  - Show/config data lives in a dynamic user data directory (`~/Library/Application Support/LUMA` on macOS, portable folder on Windows) and is preserved across app updates.
 
 ## Product Principles
 
-1. An operator who knows light but not MA2 gets from an empty panel to a working plan without reading a manual.
-2. Nothing destructive happens on a single accidental tap: blackout needs a second press, store and show load show their target and ask first.
-3. Connection state is always visible; a control that cannot act looks disabled.
-4. Fits a dark hall: low glare, high legibility, big targets.
+1. **Ready out of the box:** an operator gets from launch to live light in minutes without building a custom UI from scratch.
+2. **Zero layout shift under the cursor:** clicking tabs, locks, scenes, or Blackout never moves the pressed control out from under the finger or mouse.
+3. **No destructive single tap:** Blackout requires arming/confirmation; destructive edits and show loads state their target explicitly.
+4. **Honest connection and readback state:** measured DMX/connection health is always visible and never faked by cached UI values.
+5. **Dark-hall ergonomics:** Astryx dark theme (`lumaTheme`), clean human language without console jargon, and uncluttered live workspace.
 
 ## Accessibility & Inclusion
 
-Touch targets at least 44 px, main controls 48 px; works with mouse and keyboard; respects reduced motion.
-
-## UI revision 2026-10-30
-
-The operator sees one scene list independent of MA2 pages. New scene storage is proposed by the bridge, checked empty again after explicit confirmation, never overwritten automatically. Movement settings and panel presets are collapsed with explicit deletion; no numerical Pan/Tilt text entry; absolute horizontal Pan and Tilt sliders are supported alongside the joystick. Preparation distinguishes saved data from successful reads of the current connection. Master shows only the last value sent successfully by the panel.
+- Minimum `44 px` touch targets (`≥ 48 px` for primary live controls such as Blackout/Restore on tablet viewports `768–1080 px`).
+- Full mouse, touch, and keyboard support (hotkeys + Escape cancellation); respects reduced-motion preferences.

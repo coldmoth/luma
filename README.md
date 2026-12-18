@@ -1,120 +1,109 @@
 <div align="center">
 
-# LUMA (`ma2-panel`)
+# LUMA
 
-**Stage-first web lighting console for Art-Net / sACN and grandMA2 onPC**  
-Control your venue in 2D & 3D, run standalone Art-Net / sACN shows or connect to grandMA2 onPC, aim moving heads with calibrated focus markers, build chasers, and operate live shows from Windows, macOS, or any tablet over LAN.
+**Visual web lighting console for Art-Net & sACN — with 2D/3D stage view, tablet control, and grandMA2 mode.**  
+Design your venue in 2D & 3D, run standalone Art-Net / sACN shows directly from macOS or Windows, or connect to grandMA2 onPC — and operate live from a laptop or any tablet over LAN.
 
-[![Latest Stable](https://img.shields.io/github/v/release/coldmoth/luma?label=stable&color=7c3aed)](https://github.com/coldmoth/luma/releases/latest)
-[![Pre-release](https://img.shields.io/github/v/release/coldmoth/luma?include_prereleases&label=beta&color=0ea5e9)](https://github.com/coldmoth/luma/releases)
-[![Windows](https://img.shields.io/badge/Windows-10%2F11%20x64-1f2937)](https://github.com/coldmoth/luma/releases/latest/download/ma2-panel-win.zip)
+[![Latest Release](https://img.shields.io/github/v/release/coldmoth/luma?label=release&color=7c3aed)](https://github.com/coldmoth/luma/releases/latest)
 [![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon%20%2F%20Intel-1f2937)](#macos)
+[![Windows](https://img.shields.io/badge/Windows-10%2F11%20x64-1f2937)](#windows-10--11-x64)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-emerald.svg)](LICENSE)
 
-[**Download for macOS**](#macos) · [**Download for Windows**](https://github.com/coldmoth/luma/releases/latest/download/ma2-panel-win.zip) · [**All Releases & Betas**](https://github.com/coldmoth/luma/releases) · [**Documentation**](docs/README.md) · [**Русский Changelog**](docs/CHANGELOG.md)
-
-[**Быстрый старт: от скачивания до зала (RU)**](docs/QUICKSTART-RU.md)
+[**Download for macOS**](#macos) · [**Download for Windows**](#windows-10--11-x64) · [**Releases & Changelog**](https://github.com/coldmoth/luma/releases) · [**Documentation**](docs/README.md) · [**Быстрый старт (RU)**](docs/QUICKSTART-RU.md)
 
 </div>
 
 ---
 
+![LUMA live demo: 3D hall orbit, scene switching, Blinder flash, chaser wave, 2D view, and Blackout](docs/images/luma-hero.webp)
+
+<p align="center"><sub>Standalone Art-Net show running in LUMA: 3D venue orbit, live scene fades, Blinder flash pad, step chaser, 2D stage view, and reversible Blackout.</sub></p>
+
+---
+
+## Key Capabilities
+
+| Area | What LUMA Does |
+| :--- | :--- |
+| **Standalone Art-Net & sACN** | Direct Art-Net (unicast / broadcast) and sACN DMX output with no external console required, Art-Net In Merge (`HTP` / `LTP`), step-by-step **Home → Hall** Setup Wizard, Anzhee Eventure `.pro` & `.luma.json` import, and a 1-click Demo Hall |
+| **2D & 3D Interactive Venue** | Trusses, volumetric 3D beams intersected against stage and walls, live DMX readback, 16-bit Focus Markers, Followspot tracking, Dimmer, RGBW/HEX color wheel, Pan/Tilt XY pad, Zoom/Focus/Strobe, and Fixture Lock |
+| **Concert Desk & Chaser Studio** | Exclusive Scenes, independent Layers, hold-to-fire Flash / Blinder pads with smooth fades, visual `1 → 2 → 3` Chaser Studio, Tap Tempo / BPM / Downbeat sync, Undo, and reversible Global Blackout |
+| **Tablet & Multi-Device Ready** | Dark-hall responsive UI in **English** and **Russian** (`EN` / `RU`), touch-safe controls with zero layout shift, and instant LAN QR pairing from iPad, Android tablets, or laptops |
+| **grandMA2 onPC Mode** | Optional grandMA2 onPC mode (Telnet + DMX readback) with `protect_desk` read-only guard, local scenes, fixture/executor allowlists, and grandMA2 Layout XML import |
+
+---
+
 ## Interface Overview
 
-### 3D Hall View, Trusses & Calibrated Focus Markers
-Inspect your rig from any angle (`Ctrl`/`Cmd` + drag orbit), see volumetric 3D beams intersected against the stage and walls, and aim calibrated moving heads at stage targets in one click.
+### 3D Hall View, Trusses & Volumetric Beams
+Inspect your rig from any angle (`Orbit 3D` or `Cmd`/`Ctrl` + drag), preview volumetric 3D beams and trusses, aim moving heads at stage Focus Markers, and adjust selected fixtures in the Inspector.
 
-![LUMA 3D Hall View with trusses, volumetric beams, focus markers, and Moving Heads inspector](docs/images/luma-3d-hall.png)
+![LUMA 3D Hall View with trusses, volumetric beams, focus markers, and fixture Inspector](docs/images/luma-3d-hall.png)
 
-### 2D Stage Console, Concert Desk, Flash & Live BPM
-Operate the venue from a top-down stage map or the multi-fader Concert Desk with live dimmer/color readback, Tap Tempo / Downbeat sync, Grand Master feedback, reversible Blackout, Fixture Lock, and dedicated Flash / Blinder pads.
+### 2D Stage Console, Quick Scenes & Flash Pads
+Run shows from a clean top-down stage plan alongside Quick Scenes, Chasers, Layers, and hold-to-fire Blinder pads with live DMX feedback, Grandmaster, Tap Tempo, and reversible Blackout.
 
-![LUMA 2D Stage Console with active scene readback, Quick Scenes, Chasers, and Blinder flash pad](docs/images/luma-stage-console.png)
+![LUMA 2D Stage Console with Quick Scenes, active scene readback, Chasers, and Blinder flash pad](docs/images/luma-stage-console.png)
 
 ### Chaser Studio
-Build chasers right on the stage map with visual `1 → 2 → 3` route arrows, automatic or click-to-pick fixture ordering, live hall check (`Highlight`), BPM wave preview, pattern presets, and step-by-step live recording.
+Build effects and step chasers right on the stage map with visual `1 → 2 → 3` fixture routing, group presets, BPM wave previews, and live hall highlight.
 
-![LUMA Chaser Studio showing numbered fixture route arrows and dimmer pattern generator](docs/images/luma-chaser-studio.png)
-
----
-
-## What's New in `v3.7.1`
-
-- **Native macOS App (`LUMA.app`), DMG & 1-Line Installer** — standalone disk images for Apple Silicon (`M1–M4`) and Intel with embedded Python 3.12, a native menu bar app (status, browser launch, mode switcher, data folder, logs, restart), `~/Library/Application Support/LUMA` data storage, and `install.sh` with zero Gatekeeper prompts.
-- **Art-Net Setup Wizard ("Home → Hall")** — step-by-step workflow to prepare and back up shows (`.luma.json`), configure network & DMX/Merge with node discovery, run a safe 50% single-fixture check, and go LIVE without localhost/unsaved-config pitfalls.
-- **Standalone Art-Net / sACN Mode** — drive fixtures directly over Art-Net (unicast/broadcast) or sACN without grandMA2 onPC, with built-in effects/chaser engine, smooth `flash_mode` fades, Art-Net In Merge (`HTP` / `LTP`), network diagnostics, Anzhee Eventure `.pro` import, and a 1-click Demo Hall for cold start.
-- **Concert Desk, Chaser Studio, 3D Hall & Focus Markers** — separate Scenes, non-exclusive Layers, Chasers, and Flash/Blinder buttons, visual `1 → 2 → 3` fixture routing, 2.5D/3D hall and truss editor with real 3D beam geometry, 16-bit moving-head calibration, and live Followspot tracking.
-- **grandMA2 Safety & In-App Rollback** — `protect_desk` read-only mode, local scenes, anti-bounce adaptive DMX readback, Show Dirty guard, and in-app version picker with safe rollback.
-
-> Upgrading on Windows from `v3.7.0` or earlier? Because the repository moved to `coldmoth/luma`, perform a one-time manual update to `v3.7.1` using the [USB updater](https://github.com/coldmoth/luma/releases/latest/download/ma2-panel-update-usb.zip); subsequent updates will work in-app again.
+![LUMA Chaser Studio with numbered fixture routing and pattern generator](docs/images/luma-chaser-studio.png)
 
 ---
 
-## Key Features
-
-| Area | Capabilities |
-| :--- | :--- |
-| **Control Modes** | Standalone **Art-Net / sACN** (with Art-Net In Merge, `.pro` import & Demo Hall), **grandMA2 onPC** (Telnet + DMX readback), and offline **Demo (Mock)** |
-| **Stage & Fixtures** | 2D / 3D interactive venue map, trusses, live DMX readback, Dimmer, RGBW/HEX color wheel, Pan/Tilt XY pad, Zoom, Focus, Strobe, Fixture Lock, custom fixture icons & groups |
-| **Concert Desk & Chasers** | Exclusive Scenes, independent Layers, Chaser Studio, Flash / Blinder pads with configurable fades, BPM / Tap Tempo / Downbeat, Undo, and reversible Global Blackout |
-| **Focus & Layout** | 16-bit Focus Markers, live Followspot tracking, snap-to-truss Layout editor, and grandMA2 Layout XML / Anzhee `.pro` import |
-| **Safety & Reliability** | `protect_desk` guard, explicit fixture/executor allowlists, confirmed readback indicators, safe empty-slot search, version picker & automatic rollback on failed updates |
-| **Multi-device & Bilingual** | Windows, macOS, and tablet-ready responsive UI via LAN QR in **English** and **Russian** (`EN` / `RU`) |
-
----
-
-## Getting Started (New Installation)
-
-### Windows 10 / 11 x64 (Standalone Bundle)
-The Windows release bundle includes embedded Python 3.12 and all runtime dependencies — **no separate Python installation or terminal setup is required**.
-
-1. Download [**ma2-panel-win.zip**](https://github.com/coldmoth/luma/releases/latest/download/ma2-panel-win.zip) (stable) or pick a version from [Releases](https://github.com/coldmoth/luma/releases).
-2. Extract the entire `ma2-panel` folder to a writable directory (outside `Program Files` or OneDrive).
-3. Double-click the outer **`start.bat`** next to the `program` folder, choose your mode (**Art-Net / sACN**, **grandMA2**, or **Demo**), and keep its window open.
-4. For grandMA2, complete the first-run setup wizard; for Art-Net, load the built-in Demo Hall or import a `.pro` / `.luma.json` show.
-5. Open LUMA in Chrome or Edge at [http://127.0.0.1:8080](http://127.0.0.1:8080) (or scan the LAN QR code in Settings from a tablet).
+## Quick Start
 
 ### macOS
 
-**Quick install (recommended, no macOS security prompt).** Paste this command into Terminal and press Enter.
+**One-line install (recommended, no Gatekeeper prompt):**
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/coldmoth/luma/main/install.sh | sh
 ```
 
-The installer puts LUMA.app in Applications, starts the menu bar app, and opens LUMA in your browser. You can close Terminal after installation.
+This installs **`LUMA.app`** (with embedded Python 3.12) into `/Applications`, starts the native menu bar app, and opens LUMA in your browser.
 
-**Install from a disk image.** Download [LUMA for Apple Silicon (M1–M4)](https://github.com/coldmoth/luma/releases/latest/download/LUMA-macos-arm64.dmg) or [LUMA for Intel Mac](https://github.com/coldmoth/luma/releases/latest/download/LUMA-macos-x86_64.dmg), open the disk image, and drag LUMA into Applications. If macOS blocks the first launch, go to **System Settings → Privacy & Security → Open Anyway**.
+**Or install from a disk image:** download [LUMA for Apple Silicon (M1–M4)](https://github.com/coldmoth/luma/releases/latest/download/LUMA-macos-arm64.dmg) or [LUMA for Intel Mac](https://github.com/coldmoth/luma/releases/latest/download/LUMA-macos-x86_64.dmg) and drag `LUMA.app` into Applications. Shows and settings are stored in `~/Library/Application Support/LUMA` and preserved across updates.
 
-Your shows and settings stay in `~/Library/Application Support/LUMA` when you update. To update on Mac, run the installer again or replace LUMA.app with the new version from the disk image.
+### Windows 10 / 11 x64
 
-> To explore LUMA offline without hardware, pick **Demo (Mock)** in the startup menu or run `program/start-mock.bat`.
+The Windows bundle includes embedded Python 3.12 — no separate Python installation or terminal setup is needed.
+
+1. Download [**ma2-panel-win.zip**](https://github.com/coldmoth/luma/releases/latest/download/ma2-panel-win.zip) *(archive filename kept for in-app updater compatibility)* or pick any build from [Releases](https://github.com/coldmoth/luma/releases).
+2. Extract the folder to a writable directory (outside `Program Files` or OneDrive).
+3. Double-click **`start.bat`**, pick **Art-Net / sACN**, **grandMA2**, or **Demo**, and keep the console window open.
+4. Open [http://127.0.0.1:8080](http://127.0.0.1:8080) in Chrome or Edge — or scan the LAN QR code in **Settings** from a tablet.
+
+> **Try without hardware:** pick **Demo (Mock)** on launch, or load the built-in **Demo Hall** in Art-Net mode to explore 2D/3D lighting, scenes, and chasers offline.
+
+<details>
+<summary><strong>In-app updates &amp; upgrading from older Windows versions (v3.2 – v3.7.0)</strong></summary>
+
+Updates install directly inside LUMA via **Settings → Program update** (with SHA-256 verification, version picker, and automatic rollback), preserving all shows, layouts, and settings. Full release history is in [docs/CHANGELOG.md](docs/CHANGELOG.md) and [GitHub Releases](https://github.com/coldmoth/luma/releases).
+
+- **Upgrading on Windows from `v3.7.0` or earlier:** because the repository moved to `coldmoth/luma`, perform a one-time manual update using the [USB updater (`ma2-panel-update-usb.zip`)](https://github.com/coldmoth/luma/releases/latest/download/ma2-panel-update-usb.zip); subsequent updates will work in-app again.
+- **Details & offline USB rollback:** see [Update channels & verification](docs/online-updates.md) and [USB update guide (RU)](docs/update-usb.txt).
+
+</details>
 
 ---
 
-## In-app Updates
+## Roadmap / What's Next
 
-Starting with `v3.3.2` and `v3.4.0`, updates install **directly inside LUMA** on the bridge computer while preserving all settings, shows, layouts, passwords, and backups:
+LUMA is actively developed as a standalone visual Art-Net / sACN console with grandMA2 as a supported mode:
 
-1. Open LUMA locally on the bridge PC (`http://127.0.0.1:8080`) → **Settings → Program update**.
-2. Click **Check for updates** (*«Проверить обновления»*), review the changelog, and click **Update** (*«Обновить»*).
-3. *(Optional)* Enable **Receive test updates** (*«Получать тестовые обновления»*) only if you want beta prereleases, or expand **Version picker / Rollback** to switch between compatible releases.
-
-| Current Version | How to Update |
-| :--- | :--- |
-| **`v3.4.0`** / **`v3.6.0-beta.*`** | **In-app** via Settings → Program update. No USB kit needed. |
-| **`v3.4.0-beta.2`** | **In-app** via `http://127.0.0.1:8080/settings.html` (close other LUMA tabs first; see [online-updates.md](docs/online-updates.md)). |
-| **`v3.3.0` – `v3.3.2`** | **In-app** to `v3.4.0` first, then **In-app** to `v3.7.0`. |
-| **`v3.2.0` – `v3.2.4`** or offline PC | Use the external [**USB updater**](https://github.com/coldmoth/luma/releases/latest/download/ma2-panel-update-usb.zip) (`update-usb.bat`). See [update-usb.txt](docs/update-usb.txt). |
-
-Every in-app update verifies HTTPS origin, SHA-256 checksums, complete file manifests, runtime compatibility, and CI quality evidence, and automatically rolls back if startup verification fails. Details: [Update channels & verification](docs/online-updates.md).
+- **`v3.8` — LIVE Mode & Tablet-First Console:** dedicated Preparation / LIVE toggle with exit guard, streamlined tablet Concert Desk geometry, Group Master faders (`Front`, `Back`, `Wash`, `Heads`, `Blinders`), and structured scene banks.
+- **`v3.9` — Unified Actions & Show Engine:** single Actions registry (`press` / `release` / `hold`) powering UI and hotkeys, reusable Color / Position / Beam Palettes, sequential Cue Stack (`GO` / `BACK`), and Blind Editor.
+- **`v4.0` — Hardware MIDI Controllers:** native backend MIDI support (Mac / Windows + physical controller + iPad simultaneously), MIDI Learn, Soft Takeover, LED feedback, and starter controller profiles.
 
 ---
 
 ## Requirements
 
-- **OS:** Windows 10 / 11 x64 (standalone ZIP) or macOS 12 or later (Apple Silicon or Intel)
-- **Lighting output:** Art-Net / sACN DMX node (standalone mode) **or** grandMA2 onPC 3.9 (tested through 3.9.63.11) with Telnet Remote enabled
+- **OS:** macOS 12+ (Apple Silicon or Intel) or Windows 10 / 11 x64
+- **Lighting Output:** Art-Net / sACN DMX node (standalone mode) **or** grandMA2 onPC 3.9 (tested through 3.9.63.11) with Telnet Remote enabled
 - **Browser:** Modern Chrome, Edge, or Safari (desktop or tablet on a trusted local network)
 
 ---
@@ -122,15 +111,10 @@ Every in-app update verifies HTTPS origin, SHA-256 checksums, complete file mani
 ## Documentation
 
 - [Быстрый старт: от скачивания до зала (RU)](docs/QUICKSTART-RU.md)
-- [Documentation Home](docs/README.md)
-- [Installation & Rollback](docs/SETUP.md)
-- [First Connection to grandMA2](docs/FIRST-CONNECTION.md)
-- [Tablet Setup](docs/TABLET.md)
-- [User Guide](docs/USAGE.md)
-- [In-app Updates & Test Channel](docs/online-updates.md)
-- [Troubleshooting](docs/TROUBLESHOOTING.md)
+- [Documentation Home](docs/README.md) · [Product Overview](docs/PRODUCT.md) · [Changelog (RU)](docs/CHANGELOG.md)
+- [Installation & Rollback](docs/SETUP.md) · [Tablet Setup](docs/TABLET.md) · [In-app Updates](docs/online-updates.md)
+- [First Connection to grandMA2](docs/FIRST-CONNECTION.md) · [User Guide](docs/USAGE.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)
 - [Repository Structure & Update Compatibility](docs/repository-structure.md)
-- **Русская документация:** [История изменений (CHANGELOG)](docs/CHANGELOG.md) · [Инструкция USB-обновления и отката](docs/update-usb.txt)
 
 ---
 

@@ -315,44 +315,26 @@ test("Stage 2 controls send independent RGBW and cue fade actions and save the s
 
     await page.setViewportSize({ width: 1920, height: 1080 });
     await deskMode.click();
-    const desk = page.locator("[data-scenes-desk]");
-    const grid = desk.locator(".desk-grid");
-    const channel = (id) => desk.locator('[data-desk-channel="' + id + '"]');
-    const card = (id) => channel(id).locator(".desk-channel-card");
-    const box = await channel("single").locator(".desk-channel-fader").boundingBox();
-    assert.ok(box.y >= (await card("single").boundingBox()).y + (await card("single").boundingBox()).height);
-    assert.ok(box.y + box.height <= 1080);
-    for (const [width, columns] of [[1920, 8], [800, 4], [360, 2]]) {
+    const desk = page.locator(".desk-workspace");
+    const grid = desk.locator(".desk-scene-grid");
+    const strip = (name) => grid.locator(".desk-fader").filter({ has: page.getByRole("slider", { name, exact: true }) });
+    const box = await strip("Long lighting effect label that needs two lines").getByRole("slider").boundingBox();
+    assert.ok(box.height >= 220 && box.y + box.height <= 1080);
+    for (const [width, columns] of [[1920, 8], [800, 8], [360, 4]]) {
       await page.setViewportSize({ width, height: 1080 });
       assert.equal(await grid.evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(" ").length), columns);
     }
     await page.setViewportSize({ width: 1920, height: 1080 });
-    await card("single").locator(".desk-ch-num").click();
-    await card("extra-0").getByRole("button", { name: "Cue 5" }).press("Enter");
-    await card("inactive").locator(".desk-ch-title").click();
-    await card("single").getByRole("button", { name: "Edit" }).click();
-    assert.equal(await page.evaluate(() => window.editedScene), "single");
-    await card("single").getByRole("button", { name: "Card mode" }).click();
-    await page.locator(".scene-settings-menu").waitFor();
-    await page.keyboard.press("Escape");
-    await card("multi").locator(".scene-kind-chip").click();
-    await page.keyboard.press("Escape");
+    await strip("Long lighting effect label that needs two lines").getByRole("button", { name: "STOP" }).click();
+    await strip("Cue 5").getByRole("button", { name: "GO" }).press("Enter");
     assert.deepEqual(await actions(), [
       { a: "scene_off", id: "single" },
       { a: "scene_go", id: "extra-0" },
     ]);
 
-    const bank = desk.getByRole("button", { name: "Bank 2 (9–16)" });
-    const bankPosition = await position(bank);
-    await desk.getByRole("button", { name: "Reorder" }).click();
-    assert.deepEqual(await position(bank), bankPosition);
-    await card("single").locator(".desk-ch-title").click();
-    await card("single").getByRole("button", { name: "Move right" }).click();
-    const [reorder] = await actions();
-    assert.equal(reorder?.a, "scene_reorder");
-    assert.deepEqual(reorder.ids.slice(0, 3), ["multi", "single", "inactive"]);
-    await desk.getByRole("button", { name: "Done" }).click();
-    assert.deepEqual(await position(bank), bankPosition);
+    await desk.getByRole("tab", { name: "Page 2" }).click();
+    await grid.getByRole("slider", { name: "Cue 10" }).waitFor();
+    assert.equal(await grid.getByRole("slider").count(), 2);
   } finally {
     try {
       await browser?.close();

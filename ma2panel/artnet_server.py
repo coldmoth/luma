@@ -20,6 +20,7 @@ from .artnet_settings import (effective_artnet_settings, open_browser_when_ready
 from .safety import read_settings_pair
 from .artnet_diag import ArtNetDiagUploader, build_artnet_relay_report, sniff_dmx
 from .artnet_driver import ArtNetTransport, DMXEngine, SCENE_KINDS, number
+from .group_masters import sanitize_desk_pages, prune_scene_pages
 from .artnet_merge import ArtNetInMerger
 from .artnet_plan_ops import (
     add_fixtures,
@@ -68,11 +69,11 @@ def _check_universe_offset(universes, protocol, offset):
         raise ValueError(f"Universe offset out of range: {errors}")
 
 
-EDITS = PLAN_EDITS | {"group_save", "group_delete", "fixture_pos", "layout_save", "plan_save",
+EDITS = PLAN_EDITS | {"scene_page_set", "desk_pages_save", "group_save", "group_delete", "fixture_pos", "layout_save", "plan_save",
          "scene_create", "scene_local_update", "scene_delete", "scene_rename", "scene_reorder",
          "scene_kind_set", "scene_fade_set", "scene_fade", "scene_set_fade",
          "chaser_create", "chaser_generate", "chaser_update", "effect_create", "effect_update"}
-OUTPUT_ACTIONS = {"fixture_test_start", "fixture_test_stop", "programmer_clear", "dim", "color", "zoom", "focus", "strobe", "pan", "tilt",
+OUTPUT_ACTIONS = {"group_master_set", "group_masters_reset", "fixture_test_start", "fixture_test_stop", "programmer_clear", "dim", "color", "zoom", "focus", "strobe", "pan", "tilt",
                   "white", "fixture_mute", "fixture_release", "fixture_lock",
                   "master", "blackout", "blackout_clear", "scene_go", "scene_off", "scene_fader",
                   "scene_flash_start", "scene_flash_stop", "scene_delete", "effect_phase_reset", "effect_tune", "chaser_update"}
@@ -173,15 +174,28 @@ def _positions(engine, msg):
 def _edit(engine, msg, selected):
     a, sid = msg["a"], msg.get("id")
     plan = engine.plan
+    if a in {"scene_create", "scene_local_update"} and "page_id" in msg:
+        page_id = msg["page_id"]
+        if page_id is not None and (not isinstance(page_id, str) or not any(p["id"] == page_id for p in plan.get("desk_pages", []))):
+            raise ValueError("Unknown desk page")
     if a == "scene_create":
         engine.capture_scene(_label(msg), msg.get("scope"), selected, msg.get("kind", "scene"),
-                             include_effects=msg.get("include_effects"), **_cue_fades(msg))
+                             include_effects=msg.get("include_effects"), page_id=msg.get("page_id"), **_cue_fades(msg))
     elif a == "scene_set_fade":
         if engine.set_scene_fade(sid, **_cue_fades(msg)) is None:
             raise ValueError("Unknown scene")
         return {"scene": engine.scene_view(sid)}
     elif a == "scene_local_update":
-        engine.update_local_scene(sid)
+        scene = engine.scenes[sid]
+        before = dict(scene)
+        if "page_id" in msg:
+            scene["page_id"] = msg["page_id"]
+        try:
+            engine.update_local_scene(sid)
+        except Exception:
+            scene.clear()
+            scene.update(before)
+            raise
     elif a == "scene_delete":
         engine.delete_scene(sid)
     elif a == "chaser_create":
@@ -428,7 +442,7 @@ class _Show:
                            "hall": hall, "dmx_map": plan.get("dmx_map", {}),
                            "revision": self.revision, "show": e.show_name, "plan": plan.get("plan", {}),
                            "attrs": {"pan": {"min": -270, "max": 270}, "tilt": {"min": -135, "max": 135}},
-                           "presets": [], "pages": [1], "scene_order_version": 1, "scene_fade": plan["scene_fade"],
+                           "presets": [], "pages": [1], "desk_pages": plan.get("desk_pages", []), "scene_order_version": 1, "scene_fade": plan["scene_fade"],
                            "plans": [],
                            "focus_markers": plan.get("focus_markers", plan.get("markers",
                                                        hall.get("focus_markers", hall.get("markers", [])))),
@@ -441,7 +455,7 @@ class _Show:
             for entry in meta.values():
                 entry["freshness"] = "stale"
         self.values_revision += 1
-        return {"values_revision": self.values_revision, "master": e.master, "bpm": e.bpm,
+        return {"values_revision": self.values_revision, "group_masters": e.get_group_masters(e.plan["groups"]), "master": e.master, "bpm": e.bpm,
                 "speed_master": f"×{round(e.speed_master, 2):g}", "speed_master_factor": round(e.speed_master, 2),
                 "shown": values, "tracked": {}, "page": 1, "live": values, "values_meta": meta}
 
@@ -456,6 +470,7 @@ class _Show:
             prepared.save()
         self.engine.load_plan(prepared.plan, persist=False)
         self.engine.stop_fixture_test()
+        self.engine.reset_group_masters()
         self.test_owner = None
         for selected in self.clients.values():
             selected.clear()
@@ -469,9 +484,10 @@ class _Show:
         self.broadcast(self.scenes())
 
     def render_merged(self, now: float | None = None):
-        local_frames = self.engine.render_universes(now)
+        local_frames = self.engine.render_universes(now, apply_group_masters=False)
         frames = self.merger.apply(local_frames, now)
         self.engine.apply_fixture_locks(frames, local_frames)
+        self.engine.apply_group_masters(frames)
         self.engine.apply_fixture_mutes(frames)
         return self.engine.apply_blackout(frames)
 
@@ -507,7 +523,44 @@ class _Show:
         if (a.startswith("scene_") or a in {"effect_update", "effect_tune", "chaser_update"}) and sid is not None and a != "scene_create":
             if sid not in e.scenes or msg.get("scene_identity", e.scenes[sid]["identity"]) != e.scenes[sid]["identity"]:
                 raise ValueError("Unknown or stale scene")
-        if a == "fixture_test_start":
+        if a == "group_master_set":
+            if not any(group["id"] == sid for group in e.plan["groups"]):
+                raise ValueError("Unknown group")
+            e.set_group_master(sid, msg["v"])
+        elif a == "group_masters_reset":
+            e.reset_group_masters()
+        elif a == "scene_page_set":
+            if sid not in e.scenes:
+                raise ValueError("Unknown scene")
+            page_id = msg.get("page_id")
+            if "page_id" not in msg or (page_id is not None and (not isinstance(page_id, str) or not any(p["id"] == page_id for p in e.plan.get("desk_pages", [])))):
+                raise ValueError("Unknown desk page")
+            scene = e.scenes[sid]
+            previous = dict(scene)
+            scene["page_id"] = page_id
+            try:
+                e.save()
+            except Exception:
+                scene.clear()
+                scene.update(previous)
+                raise
+            self.version += 1
+        elif a == "desk_pages_save":
+            pages = sanitize_desk_pages(msg.get("pages"))
+            previous_pages = e.plan.get("desk_pages", [])
+            previous_scenes = deepcopy(e.plan["scenes"])
+            e.plan["desk_pages"] = pages
+            prune_scene_pages(e.plan["scenes"], pages)
+            try:
+                e.save()
+            except Exception:
+                e.plan["desk_pages"] = previous_pages
+                for scene, previous in zip(e.plan["scenes"], previous_scenes):
+                    scene.clear()
+                    scene.update(previous)
+                raise
+            self.version += 1
+        elif a == "fixture_test_start":
             e.start_fixture_test(sid, msg.get("dim", 50), msg.get("ttl_s", 20))
             self.test_owner = owner
         elif a == "fixture_test_stop":
@@ -628,6 +681,8 @@ class _Show:
             return result
         elif a in EDITS:
             result = _edit(e, msg, selected)
+            if a == "group_delete":
+                e.prune_group_masters(group["id"] for group in e.plan["groups"])
             self.version += 1
             return result
         elif a not in {"plan_editing", "edit_begin", "edit_end"}:
@@ -793,10 +848,12 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
                 # Local state changes survive a failed send and will be retried on the next tick.
                 if msg["a"] in EDITS or msg["a"] in {"effect_tune", "chaser_update"}:
                     show.broadcast(show.config())
-                if msg["a"] in PLAN_EDITS:
+                if msg["a"] in PLAN_EDITS | {"scene_page_set", "desk_pages_save"}:
                     frames = show.render_merged(time.monotonic())
                     show.broadcast(show.light(frames))
                     show.broadcast(show.scenes())
+                if msg["a"] in {"group_master_set", "group_masters_reset"}:
+                    show.broadcast(show.light(show.render_merged(time.monotonic())))
                 if msg["a"] in {"fixture_test_start", "fixture_test_stop"}:
                     show.broadcast(show.status())
                     show.broadcast(show.light(show.render_merged(time.monotonic())))

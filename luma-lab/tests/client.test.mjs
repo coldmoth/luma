@@ -598,3 +598,48 @@ test("MA2 connections do not expire on message silence", () => {
   assert.equal(c.state.connectionStale, false);
   assert.equal(c.socket.readyState, 1);
 });
+
+test("desk snapshots merge with partial messages and accept group updates at the same values revision", () => {
+  const c = connected();
+  const pages = [{ id: "p1", name: "Main" }];
+  assert.deepEqual(c.getSnapshot().deskPages, []);
+  assert.equal(c.getSnapshot().groupMastersSupported, false);
+  c.receive({ config: { ...c.state.config, desk_pages: pages },
+    group_masters: { g1: 31, g2: 100 }, values_revision: 10 });
+  c.receive({ status: statusFor() });
+  assert.deepEqual(c.getSnapshot().deskPages, pages);
+  assert.deepEqual(c.getSnapshot().groupMasters, { g1: 31, g2: 100 });
+  c.receive({ group_masters: { g1: 0 }, values_revision: 10 });
+  c.receive({ group_masters: { g1: 50 }, values_revision: 9 });
+  assert.deepEqual(c.getSnapshot().groupMasters, { g1: 0 });
+  assert.equal(c.getSnapshot().groupMastersSupported, true);
+  c.receive({ group_masters: null });
+  assert.deepEqual(c.getSnapshot().groupMasters, {});
+  assert.equal(c.getSnapshot().groupMastersSupported, false);
+  c.receive({ group_masters: {} });
+  c.disconnected();
+  assert.equal(c.getSnapshot().groupMastersSupported, false);
+});
+
+test("desk actions send the declared WS payloads with the current plan revision", async () => {
+  const c = connected();
+  const status = statusFor();
+  Object.assign(status.readiness.actions.plan, { desk_pages_save: null, scene_page_set: null });
+  Object.assign(status.readiness.actions.light, { group_master_set: null, group_masters_reset: null });
+  c.receive({ status });
+  const pages = [{ id: "p1", name: "Main" }];
+  const cases = [
+    [() => c.setGroupMaster("g1", 0), { a: "group_master_set", id: "g1", v: 0 }],
+    [() => c.resetGroupMasters(), { a: "group_masters_reset" }],
+    [() => c.saveDeskPages(pages), { a: "desk_pages_save", pages }],
+    [() => c.setScenePage("s1", "p1"), { a: "scene_page_set", id: "s1", page_id: "p1" }],
+    [() => c.setScenePage("s1", null), { a: "scene_page_set", id: "s1", page_id: null }],
+  ];
+  for (const [send, action] of cases) {
+    const pending = send();
+    const { request_id, ...payload } = c.socket.sent.at(-1);
+    assert.deepEqual(payload, { ...action, config_revision: "rev-A", blackout_epoch: 7 });
+    c.receive({ request_id, ok: true });
+    await pending;
+  }
+});

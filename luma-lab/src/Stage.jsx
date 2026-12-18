@@ -63,7 +63,8 @@ export default function Stage({
   onOpenFixtures,
   onOpenConnection,
   onOpenGuide,
-  editing = false,
+  editing: planEditing = false,
+  liveMode = false,
   onPlace,
   onPlaceMany,
   onPreview,
@@ -116,6 +117,7 @@ export default function Stage({
   chaserOverlay = null,
 }) {
   const { t } = useLanguage();
+  const editing = planEditing && !liveMode;
   const lockedFixtures = fixtureLockSet(state);
   const [showFollowHelp, setShowFollowHelp] = useState(false);
   const [zoom, setZoom] = useState(1);

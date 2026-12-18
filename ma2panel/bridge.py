@@ -33,6 +33,8 @@ from .commands import (FULL, PLAN_WRITES, SIMPLE, SLIDERS, ActionError, apply_mo
                       head_lines, is_error_reply, load_config, movers, page_number, parse_executors, parse_executors_meta, parse_label, parse_running, scale,
                       absolute, check_dmx_map, check_uid, parse_address, parse_rdm_list, parse_type_footprints, parse_type_names, patch_plan, patch_rows, type_no, DMX_CANARY, DMX_CHUNK, dmx_lua, dmx_span, dmx_intervals, dmx_read_chunks, live_from_dmx, parse_dmx,
                       parse_positions, parse_ma2_objects, group_slot_empty, mirrored, pan_flip, rel_lines, select_line, store_lines, targets, unrecognised_lines, validate_hall, validate_height_z, validate_truss_t, validate_truss_payload)
+from .group_masters import (sanitize_desk_pages, prune_scene_pages,
+                            normalize_group_master_value, build_group_masters_map)
 from .fixtures import merge_fixtures, parse_export, parse_group_export, save_config
 from .focus import (calibration_points_for_fixture, deg_to_pct, dmx_to_head_pos, has_non_collinear,
                     head_dmx_span, interpolate_head, pct_to_deg, validate_calibration, validate_marker_payload)
@@ -166,6 +168,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         save_working_plan({**cfg, "scenes": scenes})
     settings = settings or {}
     cfg = {**cfg, "scenes": ordered, "scene_order_version": 1}
+    lab_group_masters = {} if mock and settings.get("lab_group_masters") is True else None
     config_attrs = cfg.get("attrs", {})
     settings_path = Path(settings_path)
     original_attrs = cfg.get("attrs", {})
@@ -244,7 +247,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
     operation = ContextVar("operation", default=None)
     bridge_epoch = uuid.uuid4().hex
     state["blackout_epoch"] = 0
-    config_writes = {"scene_fade", "scene_kind_set", "scene_reorder", "layout_save", "hall_save", "fixture_flag", "group_save", "group_delete",
+    config_writes = {"scene_page_set", "desk_pages_save", "scene_fade", "scene_kind_set", "scene_reorder", "layout_save", "hall_save", "fixture_flag", "group_save", "group_delete",
                      "preset_save", "preset_delete", "focus_marker_save", "focus_marker_delete", "focus_marker_calibrate",
                      "truss_save", "truss_delete",
                      "beam_home", "beam_invert", "dmx_map", "rdm_link",
@@ -337,6 +340,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             if isinstance(name, str) and name != cfg.get("show") and name not in plans:
                 plans.append(name)
         return {"config": {**{k: cfg.get(k) for k in ("groups", "ma2groups", "ma2presets", "fixtures", "scenes", "plan", "hall", "presets", "attrs", "pages", "show", "fixtures_read", "dmx_map", "scene_order_version", "scene_fade", "ma2_layout")},
+                           "desk_pages": cfg.get("desk_pages", []),
                            "focus_markers": cfg.get("focus_markers", []),
                            "trusses": cfg.get("trusses", []),
                            "dmx_map": {k: v for k, v in cfg.get("dmx_map", {}).items() if not v.get("stale") and not v.get("unsupported")},
@@ -506,7 +510,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         state["values_revision"] += 1
         # Panel-sent values only; none of these are physical readback.
         sent = {fid: {k: v for k, v in entry.items() if k in state["sent"].get(fid, ())} for fid, entry in known_shown().items()}
-        return {"values_revision": state["values_revision"], "master": state["master"], "bpm": state["bpm"], "speed_master": effective_speed_master(settings, cfg)["id"], "shown": {fid: entry for fid, entry in sent.items() if entry}, "tracked": state["tracked"], "page": state["page"], "live": state["live"], "values_meta": values_meta(),
+        return {**({"group_masters": build_group_masters_map(cfg.get("groups", []), lab_group_masters)} if lab_group_masters is not None else {}), "values_revision": state["values_revision"], "master": state["master"], "bpm": state["bpm"], "speed_master": effective_speed_master(settings, cfg)["id"], "shown": {fid: entry for fid, entry in sent.items() if entry}, "tracked": state["tracked"], "page": state["page"], "live": state["live"], "values_meta": values_meta(),
                 **({"simulation": app.state.mock.simulation_output() if link.ready else {}} if mock and hasattr(app.state, "mock") else {})}
 
     def session_msg(ws, msg):
@@ -827,6 +831,8 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
 
     def update_show(show):
         if state["show"].get("name") != show.get("name"):
+            if lab_group_masters is not None:
+                lab_group_masters.clear()
             if highlight["state"] != "idle":
                 highlight_stuck("изменился контекст шоу")
             if state["show"].get("name") is not None or show.get("name") != cfg.get("show"):
@@ -974,7 +980,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             if why := link_block():
                 return why
             if state.get("recovering"):
-                if a in PLAN_WRITES and (why := show_block()):
+                if a in PLAN_WRITES | {"desk_pages_save", "scene_page_set"} and (why := show_block()):
                     return why
                 return reason("recovering", "восстанавливается контекст MA2; дождитесь чтения приборов")
         if rdm.active and a not in ("rdm_stop", "rdm_check"):
@@ -1046,6 +1052,8 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 if blackout.state.get("phase") != "unknown":
                     return reason("action_blocked", "сброс затемнения доступен только при неизвестном состоянии Blackout")
                 return None
+            if a in {"group_master_set", "group_masters_reset"} and lab_group_masters is None:
+                return reason("unsupported", "Групповые мастеры поддерживаются только в режиме Art-Net/sACN")
             if a in {"highlight_off", "highlight_ping", "rdm_stop", "rdm_check"}:
                 return recovery_block(a)
             if a == "highlight":
@@ -1062,7 +1070,9 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 return None
             if why := standard_block(a):
                 return why
-            if a in PLAN_WRITES:
+            if a in {"group_master_set", "group_masters_reset"}:
+                return None
+            if a in PLAN_WRITES | {"desk_pages_save", "scene_page_set"}:
                 return binding
             if a == "scene_slot_find":
                 return link_block()
@@ -2211,6 +2221,21 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         if a == "preset_delete":
             preset = find(presets, action.get("id"))
             return {"presets": [p for p in presets if p is not preset]}
+        if a == "scene_page_set":
+            page_id = action.get("page_id")
+            if "page_id" not in action or (page_id is not None and (not isinstance(page_id, str) or not any(p["id"] == page_id for p in cfg.get("desk_pages", [])))):
+                raise ActionError("неизвестная страница")
+            scenes = cfg.get("scenes", [])
+            target = find(scenes, action.get("id"))
+            return {"scenes": [{**scene, "page_id": page_id} if scene is target else scene for scene in scenes]}
+        if a == "desk_pages_save":
+            try:
+                pages = sanitize_desk_pages(action.get("pages"))
+            except ValueError as exc:
+                raise ActionError(str(exc)) from exc
+            scenes = [dict(scene) for scene in cfg.get("scenes", [])]
+            prune_scene_pages(scenes, pages)
+            return {"desk_pages": pages, "scenes": scenes}
         if a == "group_save":
             label = parse_label(action)
             old = find(groups, action["id"]) if "id" in action else None
@@ -3253,6 +3278,8 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         # Fixture numbers may now name different objects. Old extracted intents,
         # offers and Undo snapshots cannot cross a committed Patch import.
         state["plan_epoch"] += 1
+        if lab_group_masters is not None:
+            lab_group_masters.clear()
         scene_levels.clear()
         state["panel_pos_cache"].clear()
         state["follow_last_sent"].clear()
@@ -3293,6 +3320,8 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         if highlight["state"] != "idle":
             highlight_stuck("план переключён")
         adopted_archive = archive
+        if lab_group_masters is not None:
+            lab_group_masters.clear()
         original_attrs = loaded.get("attrs", {})
         state["plan_epoch"] += 1
         scene_levels.clear()
@@ -4271,10 +4300,25 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 return {**{"ok": True, "a": a}, "search": await rdm.check()}
             except ActionError as e:
                 return {"ok": False, "a": a, "err": str(e), **({"search": rdm.snapshot()} if a != "rdm_prepare" else {})}
-        if a not in SIMPLE | FULL:
+        if a not in SIMPLE | FULL | {"desk_pages_save", "scene_page_set"}:
             return {"ok": False, "a": a, "err": "неизвестное действие"}
         if why := standard_block(a):
             return refusal(a, why)
+        if a in {"group_master_set", "group_masters_reset"}:
+            if lab_group_masters is None:
+                return {"ok": False, "a": a, "err": "Group masters are available only in Art-Net/sACN", "code": "unsupported"}
+            if a == "group_masters_reset":
+                lab_group_masters.clear()
+            else:
+                group_id = action.get("id")
+                if not any(group["id"] == group_id for group in cfg.get("groups", [])):
+                    return {"ok": False, "a": a, "err": "Unknown group"}
+                try:
+                    lab_group_masters[group_id] = normalize_group_master_value(action.get("v"))
+                except ValueError as exc:
+                    return {"ok": False, "a": a, "err": str(exc)}
+            await broadcast(shown_msg())
+            return {"ok": True, "a": a}
         cancelled_ops = []
         blackout_denial = None
         try:
@@ -4479,7 +4523,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                     await broadcast(shown_msg())
                 await broadcast(status_msg())
                 return {"ok": True, "a": a}
-            if a in PLAN_WRITES and (why := show_block()):
+            if a in PLAN_WRITES | {"desk_pages_save", "scene_page_set"} and (why := show_block()):
                 return refusal(a, why)
             if a == "scene_fade":
                 fade_suffix(action, cfg)
@@ -4636,11 +4680,13 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                                  for fid in ids}
                     s["base_expires"] = min(sent_evidence.records[f"sent:{fid}:{attr}"][1] + 6 for fid in ids for attr in ("pan", "tilt"))
                 return {"ok": True, "a": a}
-            if a in ("preset_save", "preset_delete", "group_save", "group_delete", "beam_home", "beam_invert", "dmx_map", "rdm_link"):
+            if a in ("scene_page_set", "desk_pages_save", "preset_save", "preset_delete", "group_save", "group_delete", "beam_home", "beam_invert", "dmx_map", "rdm_link"):
                 async with action_lock:  # same wait: presets and beam_home read the heads' final pan/tilt
                     changes = config_edit(a, action, s)
                     save_working_plan({**cfg, "attrs": original_attrs, **changes})
                     cfg.update(changes)
+                    if a == "group_delete" and "id" in action and lab_group_masters is not None:
+                        lab_group_masters.pop(str(action["id"]), None)
                 await broadcast(config_msg())
                 return {"ok": True, "a": a}
             if a == "focus_marker_predict":
@@ -5433,6 +5479,11 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                     if scene.get("storage") != "local":
                         raise ActionError("обновить можно только локальную сцену")
                     updated = {**scene, "snapshot": local_snapshot(action, s)}
+                    if "page_id" in action:
+                        page_id = action["page_id"]
+                        if page_id is not None and not any(p["id"] == page_id for p in cfg.get("desk_pages", [])):
+                            raise ActionError("неизвестная страница")
+                        updated["page_id"] = page_id
                     scenes = [updated if sc is scene else sc for sc in cfg["scenes"]]
                     save_working_plan({**cfg, "attrs": original_attrs, "scenes": scenes})
                     cfg["scenes"] = scenes
@@ -5440,6 +5491,10 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 await broadcast(scenes_msg())
                 return {"ok": True, "a": a, "scene": updated}
             if a in ("scene_create", "page_save"):
+                if a == "scene_create" and "page_id" in action:
+                    page_id = action["page_id"]
+                    if page_id is not None and not any(p["id"] == page_id for p in cfg.get("desk_pages", [])):
+                        raise ActionError("неизвестная страница")
                 if a == "scene_create" and (safety.get("protect_desk") is True or action.get("storage") == "local"):
                     kind = action.get("kind") or "scene"
                     color = action.get("color")
@@ -5455,6 +5510,11 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                             raise ActionError("идёт загрузка шоу", code="show_loading")
                         snapshot = local_snapshot(action, s, action.get("snapshot"))
                         entry = new_local_scene(label, snapshot, kind=kind, color=color or None)
+                        if "page_id" in action:
+                            page_id = action["page_id"]
+                            if page_id is not None and not any(p["id"] == page_id for p in cfg.get("desk_pages", [])):
+                                raise ActionError("неизвестная страница")
+                            entry["page_id"] = page_id
                         scenes = [*cfg["scenes"], entry]
                         save_working_plan({**cfg, "attrs": original_attrs, "scenes": scenes})
                         cfg["scenes"] = scenes
@@ -5612,6 +5672,10 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                         await confirm_write_show(gen)
                         entry = {**new_scene(ex, old["label"] if replacing else label),
                                  "named": True, "fixtures": ids}
+                        if "page_id" in action:
+                            entry["page_id"] = action["page_id"]
+                        elif old and "page_id" in old:
+                            entry["page_id"] = old["page_id"]
                         if kind in ("layer", "flash"):
                             entry["kind"] = kind
                         if flash_mode is not None:

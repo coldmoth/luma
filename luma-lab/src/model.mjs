@@ -1,4 +1,13 @@
 export const clamp = (v, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, v));
+export function deskConfigSnapshot(config) {
+  return { deskPages: config?.desk_pages ?? [] };
+}
+
+export function groupMastersSnapshot(levels) {
+  const groupMastersSupported = levels != null && typeof levels === "object" && !Array.isArray(levels);
+  return { groupMasters: groupMastersSupported ? levels : {}, groupMastersSupported };
+}
+
 export const FIXTURE_KINDS = ["head", "bar", "profile", "fresnel", "par", "washer", "generic"];
 export function fixtureKind(f) {
   if (FIXTURE_KINDS.includes(f.icon)) return f.icon;

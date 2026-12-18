@@ -1,4 +1,5 @@
 import { BridgeError } from "./errors.mjs";
+import { deskConfigSnapshot, groupMastersSnapshot } from "./model.mjs";
 
 export const sceneLaunchAction = (s, active) => (s.kind || "scene") === "layer" && active === true ? "scene_off" : "scene_go";
 export const groupPlaybackScenes = scenes => ["scene", "layer", "flash", "chaser"].map(kind => ({key: kind, kind, scenes: scenes.filter(s => (s.kind || "scene") === kind)})).filter(g => g.scenes.length);
@@ -20,6 +21,7 @@ class PlanChangedError extends BridgeError {
 
 const SLIDER_ACTIONS = new Set([
   "scene_fader",
+  "group_master_set",
   "master",
   "dim",
   "color",
@@ -47,6 +49,8 @@ export class BridgeClient {
       bridgePhase: "bridge_disconnected",
       status: null,
       config: null,
+      ...deskConfigSnapshot(),
+      ...groupMastersSnapshot(),
       history: {},
       actionHistory: [],
       sceneSlot: null,
@@ -196,6 +200,7 @@ export class BridgeClient {
     this.publish({
       connected: false,
       bridgePhase,
+      ...groupMastersSnapshot(),
       blackoutPending: false,
       simulation: {},
       selecting: false,
@@ -255,6 +260,8 @@ export class BridgeClient {
       const prev = this.state.status,
         s = message.status;
       patch.status = s;
+      if (prev && (deskSource(prev) !== deskSource(s) || prev.mock !== s.mock))
+        Object.assign(patch, groupMastersSnapshot());
       if (
         prev &&
         (prev.blackout_epoch !== s.blackout_epoch ||
@@ -321,6 +328,8 @@ export class BridgeClient {
         });
       }
       patch.config = message.config;
+      Object.assign(patch, deskConfigSnapshot(message.config));
+      if (showSwitched) patch.groupMasters = {};
     }
     if (
       message.values_revision === undefined ||
@@ -331,6 +340,10 @@ export class BridgeClient {
       for (const key of ["shown", "live", "master", "tracked", "values_meta", "bpm"])
         if (key in message) patch[key] = message[key];
     }
+    // Runtime masters can change without advancing the fixture-values revision.
+    if ("group_masters" in message &&
+        (message.values_revision === undefined || message.values_revision >= (this.valuesRevision ?? -1)))
+      Object.assign(patch, groupMastersSnapshot(message.group_masters));
     if (message.faders && Object.getPrototypeOf(message.faders) === Object.prototype) patch.faders = { ...(patch.faders ?? this.state.faders), ...message.faders };
     if (typeof message.speed_master === "string" && message.speed_master)
       patch.speedMaster = message.speed_master;
@@ -507,6 +520,18 @@ export class BridgeClient {
   }
   nextFlashToken() {
     return `${this.prefix}:flash:${++this.flashSerial}`;
+  }
+  setGroupMaster(id, v) {
+    return this.action({ a: "group_master_set", id, v });
+  }
+  resetGroupMasters() {
+    return this.action({ a: "group_masters_reset" });
+  }
+  saveDeskPages(pages, configRevision) {
+    return this.action({ a: "desk_pages_save", pages, config_revision: configRevision });
+  }
+  setScenePage(id, pageId) {
+    return this.action({ a: "scene_page_set", id, page_id: pageId });
   }
   action(action) {
     const blocked = this.blockReason(action.a);

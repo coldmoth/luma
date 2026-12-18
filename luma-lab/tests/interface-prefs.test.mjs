@@ -342,7 +342,7 @@ test("Stage 2 Interface Settings customize Hall, Inspector, Scenes, Console and 
     await page.locator('[data-interface-subtabs]').getByText("View", { exact: true }).click();
     await page.locator('[data-interface-setting="scenes-default-view"]').getByText("Desk", { exact: true }).click();
     await page.locator("header nav button", { hasText: "Scenes" }).click();
-    assert.equal(await page.locator("[data-scenes-desk]").count(), 1);
+    assert.equal(await page.locator(".desk-workspace").count(), 1);
 
     await page.locator("header nav button", { hasText: "Settings" }).click();
     const resetBtn = page.locator("[data-reset-ui-prefs]");
@@ -362,33 +362,35 @@ test("Stage 2 Interface Settings customize Hall, Inspector, Scenes, Console and 
     assert.equal(await page.locator(".live-scenes-bar").count(), 1);
     assert.ok((await page.locator("[data-cue-fade-badge]").count()) >= 1);
 
-    // 5. Desk view: tall adaptive faders that fit viewport cleanly (FLASH stays visible), colored card marker, and Zero Layout Shift when On Air appears
+    // 5. Desk view: tall faders, visible playback controls and stable positioning when On Air appears.
     await page.locator(".scenes-toolbar-row").getByText("Desk", { exact: true }).click();
-    await page.locator("[data-scenes-desk]").waitFor();
-    assert.equal(await page.locator('[data-desk-channel="sc1"]').getAttribute("data-has-color"), "true");
+    const fader = page.getByRole("slider", { name: "Warm Hall" });
+    const strip = page.locator(".desk-workspace .desk-fader").filter({ has: fader });
+    await fader.waitFor();
+    assert.equal(await strip.evaluate((element) => element.style.getPropertyValue("--desk-strip-color")), "#4ad97b");
     for (const vp of [
       { width: 1280, height: 720 },
       { width: 1440, height: 860 },
       { width: 1024, height: 768 },
     ]) {
       await page.setViewportSize(vp);
-      const faderWrapBox = await page.locator('[data-desk-channel="sc1"] .desk-fader-wrap').boundingBox();
-      const flashBox = await page.locator('[data-desk-channel="sc1"] .desk-flash-button').boundingBox();
+      const faderWrapBox = await fader.boundingBox();
+      const playbackBox = await strip.getByRole("button").boundingBox();
       assert.ok(faderWrapBox && faderWrapBox.height >= 200, `Expected tall fader wrap >= 200px at ${vp.width}x${vp.height}, got ${faderWrapBox?.height}`);
       assert.ok(
-        flashBox && flashBox.y + flashBox.height <= vp.height,
-        `FLASH button overflowed viewport at ${vp.width}x${vp.height}: bottom=${flashBox ? flashBox.y + flashBox.height : "null"}`,
+        playbackBox && playbackBox.y + playbackBox.height <= vp.height,
+        `Playback button overflowed viewport at ${vp.width}x${vp.height}: bottom=${playbackBox ? playbackBox.y + playbackBox.height : "null"}`,
       );
     }
     await page.setViewportSize({ width: 1280, height: 800 });
 
     // Idle (0 active) -> Live (1 active): fader Y coordinate must not jump
     await page.evaluate(() => window.__bridge.publish({ running: { sc1: false, ly1: false }, panel_running: {} }));
-    await page.waitForFunction(() => document.querySelector(".scenes-desk .live-scenes-bar")?.classList.contains("idle"));
-    const idleFaderBox = await page.locator('[data-desk-fader="sc1"]').boundingBox();
+    await page.locator(".live-scenes-bar.idle").waitFor();
+    const idleFaderBox = await fader.boundingBox();
     await page.evaluate(() => window.__bridge.publish({ running: { sc1: true, ly1: false }, panel_running: { sc1: true } }));
-    await page.waitForFunction(() => document.querySelector(".scenes-desk .live-scenes-bar")?.classList.contains("live"));
-    const liveFaderBox = await page.locator('[data-desk-fader="sc1"]').boundingBox();
+    await page.locator(".live-scenes-bar.live").waitFor();
+    const liveFaderBox = await fader.boundingBox();
     assert.ok(idleFaderBox && liveFaderBox);
     assert.ok(
       Math.abs(liveFaderBox.y - idleFaderBox.y) <= 1,

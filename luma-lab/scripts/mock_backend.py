@@ -56,6 +56,7 @@ def main():
     readback = os.environ.get('LUMA_MOCK_READBACK', '1') == '1'
     settings=json.loads(settings_path.read_text());settings.update(bind='127.0.0.1',port=ports[0],simple_port=ports[1])
     settings.setdefault('safety', {})['allow_speed'] = True
+    settings['lab_group_masters'] = True
     settings['dmx_seconds'] = 1 if readback else 0
     cfg_live = json.loads(config_path.read_text())
     cfg_changed = False

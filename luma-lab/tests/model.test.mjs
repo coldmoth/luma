@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  deskConfigSnapshot,
+  groupMastersSnapshot,
   fixtureKind,
   currentDimmer,
   supports,
@@ -426,4 +428,17 @@ test("dimmer readback honors the configured TTL and its six-second minimum", () 
     assert.equal(currentDimmer(state, 100 + age), 70);
     assert.equal(currentDimmer(state, 101 + age), null);
   }
+});
+
+test("desk config and runtime group masters distinguish legacy snapshots from supported empty state", () => {
+  const pages = [{ id: "p1", name: "Front" }];
+  assert.deepEqual(deskConfigSnapshot({ desk_pages: pages }), { deskPages: pages });
+  assert.deepEqual(deskConfigSnapshot(), { deskPages: [] });
+  assert.deepEqual(deskConfigSnapshot({ desk_pages: [] }), { deskPages: [] });
+  assert.deepEqual(groupMastersSnapshot(undefined), { groupMasters: {}, groupMastersSupported: false });
+  assert.deepEqual(groupMastersSnapshot(null), { groupMasters: {}, groupMastersSupported: false });
+  assert.deepEqual(groupMastersSnapshot({}), { groupMasters: {}, groupMastersSupported: true });
+  assert.deepEqual(groupMastersSnapshot({ front: 0, back: 43 }), {
+    groupMasters: { front: 0, back: 43 }, groupMastersSupported: true,
+  });
 });

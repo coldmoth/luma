@@ -1,5 +1,5 @@
 import ActiveCuesView from "./ActiveCuesView.jsx";
-import ScenesDesk from "./ScenesDesk.jsx";
+import DeskWorkspace from "./desk/DeskWorkspace.jsx";
 import CueFadeControl, { CueFadeBadge } from "./CueFadeControl.jsx";
 import { useLanguage } from "./Language.jsx";
 import { errorMessage } from "./errors.mjs";
@@ -11,6 +11,7 @@ import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Popover } from "@astryxdesign/core/Popover";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
+import { Selector } from "@astryxdesign/core/Selector";
 import { Action, Range, Empty, Modal, useStored } from "./ui.jsx";
 import { Icon } from "./Icons.jsx";
 import { bridge, isArtNetDriver, supportsLocalFlash, sceneLaunchAction, groupPlaybackScenes } from "./client.mjs";
@@ -182,7 +183,7 @@ export function LiveSceneBar({ state, slots = [], persistent = false, inert = fa
 }
 export const SCENE_COLOR_SWATCHES = ["#f6b76c", "#ff5e77", "#ff6aa5", "#ad79ff", "#6e91ff", "#3ccbb1", "#4ad97b", "#e8edf8"];
 
-export function SceneCardSettings({ scene, disabled, isArtNet, onEditEffect }) {
+export function SceneCardSettings({ scene, disabled, isArtNet, onEditEffect, deskPages, config }) {
   const { t } = useLanguage();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -192,6 +193,7 @@ export function SceneCardSettings({ scene, disabled, isArtNet, onEditEffect }) {
   const [pendingEdit, setPendingEdit] = useState(false);
   const renameBlock = bridge.blockReason("scene_rename");
   const deleteBlock = bridge.blockReason("scene_delete");
+  const pageBlock = bridge.blockReason("scene_page_set");
   async function editScene(action) {
     setPendingEdit(true);
     try {
@@ -220,6 +222,22 @@ export function SceneCardSettings({ scene, disabled, isArtNet, onEditEffect }) {
       await bridge.action({ a: "scene_kind_set", id: scene.id, ...patch });
     } catch (e) {
       bridge.report(e);
+    }
+  }
+
+  async function changeDeskPage(pageId) {
+    if (pendingEdit || disabled || pageBlock || pageId === (scene.page_id ?? "")) return;
+    if (bridge.state.config?.revision !== config?.revision || bridge.state.config?.show !== config?.show) {
+      bridge.report({ code: "plan_revision" });
+      return;
+    }
+    setPendingEdit(true);
+    try {
+      await bridge.setScenePage(scene.id, pageId || null, config?.revision);
+    } catch (e) {
+      bridge.report(e);
+    } finally {
+      setPendingEdit(false);
     }
   }
 
@@ -272,6 +290,11 @@ export function SceneCardSettings({ scene, disabled, isArtNet, onEditEffect }) {
                 <SegmentedControlItem value="chaser" label={t("scenes.kindChaser")} />
               </SegmentedControl>
             </div>
+            {deskPages?.length > 0 && <Selector size="sm" label={t("desk.scenePage")}
+              options={[{ value: "", label: t("desk.firstPage") },
+                ...deskPages.map(({ id, name }) => ({ value: id, label: name }))]}
+              value={deskPages.some(({ id }) => id === scene.page_id) ? scene.page_id : ""}
+              onChange={changeDeskPage} isDisabled={disabled || pendingEdit || !!pageBlock} />}
             {scene.effect && onEditEffect && (
               <Button size="sm" variant="secondary" label={t("artnet.editEffect")}
                 isDisabled={disabled} onClick={() => { setOpen(false); onEditEffect(scene); }} />
@@ -571,7 +594,8 @@ export function SceneCards({
                 <span className="scene-detail-meta" title={t("scenes.executorHint", { executor: scene.exec })}>{scene.exec}</span>
                 {showFadeBadge && <CueFadeBadge scene={scene} />}
                 <SceneKindSwitcher scene={scene} />
-                {full && <SceneCardSettings scene={scene} disabled={false} isArtNet={isArtNetDriver(state.status)} onEditEffect={onEditEffect} />}
+                {full && <SceneCardSettings scene={scene} disabled={false} isArtNet={isArtNetDriver(state.status)}
+                  onEditEffect={onEditEffect} deskPages={state.deskPages} config={state.config} />}
               </div>
             </Card>
           );
@@ -707,7 +731,8 @@ export function SceneCards({
                   <Icon name="stop" size={9} />
                   <span>{isStopping ? t("scenes.stopping") : t("scenes.stop")}</span>
                 </button>)}
-                {full && <SceneCardSettings scene={scene} disabled={pending !== null} isArtNet={isArtNetDriver(state.status)} onEditEffect={onEditEffect} />}
+                {full && <SceneCardSettings scene={scene} disabled={pending !== null} isArtNet={isArtNetDriver(state.status)}
+                  onEditEffect={onEditEffect} deskPages={state.deskPages} config={state.config} />}
               </div>
             </div>}
           </Card>
@@ -1400,6 +1425,11 @@ export default function Scenes({
   onNavigate,
   viewMode: controlledViewMode,
   onViewModeChange,
+  liveMode = false,
+  deskPageId,
+  onDeskPageChange,
+  onBlackout,
+  onBlackoutClear,
   tileCols = 8,
   showActiveBar = true,
   showFadeBadge = true,
@@ -1431,6 +1461,11 @@ export default function Scenes({
     });
     if (allScenes.length === 0 && deleteMode) setDeleteMode(false);
   }, [allScenes, deleteMode]);
+
+  const desk = <DeskWorkspace state={state} scenes={liveMode ? allScenes : filteredScenes}
+    liveMode={liveMode} hidePageBar={liveMode} pageId={deskPageId} onPageChange={onDeskPageChange}
+    onBlackout={onBlackout} onBlackoutClear={onBlackoutClear} />;
+  if (liveMode) return desk;
 
   function toggleDeleteSelect(id) {
     setSelectedDeleteIds((prev) => {
@@ -1587,7 +1622,10 @@ export default function Scenes({
             else onNavigate?.(target);
           }}
         />
-      ) : viewMode === "desk" ? <ScenesDesk state={state} filter={filter} onEditEffect={onEditEffect} showActiveBar={showActiveBar} showFadeBadge={showFadeBadge} /> : <>
+      ) : viewMode === "desk" ? <>
+        {showActiveBar && <LiveSceneBar state={state} slots={slots} persistent />}
+        {desk}
+      </> : <>
       <div className="scene-fade">
         <Range
           label={t("scenes.fade")}

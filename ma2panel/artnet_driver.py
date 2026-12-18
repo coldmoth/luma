@@ -12,6 +12,8 @@ import uuid
 
 
 from .artnet_effects import evaluate_effect, validate_effect
+from .group_masters import (normalize_group_master_value, compute_fixture_group_multipliers,
+                            build_group_masters_map, sanitize_desk_pages)
 
 ARTNET = b"Art-Net\0"
 SCENE_KINDS = {"scene", "layer", "flash", "chaser"}
@@ -243,6 +245,7 @@ class DMXEngine:
         self.state_path = Path(state_path) if state_path else None
         self.plan = json.loads(json.dumps(plan, allow_nan=False))
         self.plan.setdefault("groups", [])
+        self.plan["desk_pages"] = sanitize_desk_pages(self.plan.get("desk_pages", []))
         self.plan.setdefault("scenes", [])
         self.plan.setdefault("scene_fade", 1.0)
         self.fixtures = {int(f["id"]): f for f in self.plan["fixtures"]}
@@ -254,10 +257,12 @@ class DMXEngine:
             if saved["show_name"] != self.show_name or saved["patch"] != self.patch_key():
                 raise ValueError("State belongs to a different show or patch")
             self.plan.update({k: saved[k] for k in ("groups", "scenes", "scene_fade")})
+            self.plan["desk_pages"] = sanitize_desk_pages(saved.get("desk_pages", self.plan["desk_pages"]))
             if "locked_fixtures" in saved:
                 self.plan["locked_fixtures"] = saved["locked_fixtures"]
             for fid, pos in saved["positions"].items():
                 self.fixtures[int(fid)].update(pos)
+        self._group_masters = {}
         self.master, self.bpm = 100.0, 120.0
         self.speed_master = 1.0
         self.beat_phase = 0.0
@@ -297,6 +302,7 @@ class DMXEngine:
         """Hot-swap the active show plan (patch, 2D layout, groups, scenes, effects)."""
         next_plan = json.loads(json.dumps(plan, allow_nan=False))
         next_plan.setdefault("groups", [])
+        next_plan["desk_pages"] = sanitize_desk_pages(next_plan.get("desk_pages", []))
         next_plan.setdefault("scenes", [])
         next_plan.setdefault("scene_fade", 1.0)
         next_fixtures = {int(f["id"]): f for f in next_plan["fixtures"]}
@@ -359,6 +365,7 @@ class DMXEngine:
             "locked_fixtures": {k: v.copy() for k, v in self._locked.items()},
             "fixtures": json.loads(json.dumps(self.plan["fixtures"])),
             "groups": json.loads(json.dumps(self.plan["groups"])),
+            "desk_pages": json.loads(json.dumps(self.plan.get("desk_pages", []))),
             "scenes": json.loads(json.dumps(self.plan["scenes"])),
         }
 
@@ -373,6 +380,7 @@ class DMXEngine:
         if not self.state_path:
             return
         state = {k: self.plan[k] for k in ("groups", "scenes", "scene_fade")}
+        state["desk_pages"] = self.plan.get("desk_pages", [])
         state["locked_fixtures"] = {k: v.copy() for k, v in self._locked.items()}
         state.update(show_name=self.show_name, patch=self.patch_key(),
                      positions={str(fid): {k: f[k] for k in ("x", "y", "z", "rot") if k in f}
@@ -824,9 +832,25 @@ class DMXEngine:
                 frames[universe][start:start + len(roles)] = local_frames[universe][start:start + len(roles)]
         return frames
 
-    def _render(self, output):
+    def apply_group_masters(self, frames):
         with self._manual_lock:
-            frames = self._render_layers(output)
+            multipliers = compute_fixture_group_multipliers(self.plan["groups"], self._group_masters)
+            test = self._fixture_test
+            for fid, multiplier in multipliers.items():
+                if fid not in self.patch or (test and test["fixture_id"] == fid):
+                    continue
+                universe, start, roles, has_dim = self.patch[fid]
+                frame = frames.get(universe)
+                if frame is None:
+                    continue
+                for index, role in enumerate(roles, start):
+                    if role in DIMMERS or (not has_dim and role in INTENSITIES):
+                        frame[index] = round(frame[index] * multiplier)
+        return frames
+
+    def _render(self, output, apply_group_masters=True):
+        with self._manual_lock:
+            frames = self._render_layers(output, apply_group_masters=apply_group_masters)
             test = self._fixture_test
             if test and test["fixture_id"] in self.patch and not (output and self.blackout):
                 universe, start, roles, has_dim = self.patch[test["fixture_id"]]
@@ -856,7 +880,24 @@ class DMXEngine:
             entries.append((tier, order, sid, scene, level))
         return sorted(entries, key=lambda entry: (entry[0], entry[1]))
 
-    def _render_layers(self, output, scene_orders=None, apply_mutes=True, scale_dimless=True, include_effects=True):
+    def set_group_master(self, group_id, value):
+        with self._manual_lock:
+            self._group_masters[str(group_id)] = normalize_group_master_value(value)
+
+    def reset_group_masters(self):
+        with self._manual_lock:
+            self._group_masters.clear()
+
+    def prune_group_masters(self, valid_ids):
+        valid = {str(group_id) for group_id in valid_ids}
+        with self._manual_lock:
+            self._group_masters = {key: value for key, value in self._group_masters.items() if key in valid}
+
+    def get_group_masters(self, groups):
+        with self._manual_lock:
+            return build_group_masters_map(groups, self._group_masters)
+
+    def _render_layers(self, output, scene_orders=None, apply_mutes=True, scale_dimless=True, include_effects=True, apply_group_masters=True):
         frames = {u: bytearray(512) for u in {p[0] for p in self.patch.values()}}
         active = []
         for tier, order, sid, scene, level in self._active_scene_entries():
@@ -879,8 +920,10 @@ class DMXEngine:
                         scenes=self.scenes,
                     )
                     active.append((order, (level / 100) * eff_scale, layer_map, effect))
-        master = (0 if self.blackout else self.master / 100) if output else 1
+        master_scale = (0 if self.blackout else self.master / 100) if output else 1
+        multipliers = compute_fixture_group_multipliers(self.plan["groups"], self._group_masters) if output and apply_group_masters else {}
         for fid, (universe, start, roles, has_dim) in self.patch.items():
+            master = master_scale * multipliers.get(fid, 1.0)
             manual = self.manual.get(fid, {})
             key = str(fid)
             if key in self._locked:
@@ -989,10 +1032,10 @@ class DMXEngine:
             frames[universe][start:start + len(roles)] = bytes(levels)
         return self.apply_fixture_mutes(frames) if apply_mutes else frames
 
-    def render_universes(self, now=None) -> dict[int, bytearray]:
+    def render_universes(self, now=None, *, apply_group_masters=True) -> dict[int, bytearray]:
         if now is not None:
             self.tick(now)
-        return self._render(True)
+        return self._render(True, apply_group_masters=apply_group_masters)
 
     def _values(self, frames):
         values = {}
@@ -1021,7 +1064,7 @@ class DMXEngine:
         return values, {"live": meta, "master": meta}
 
     def capture_scene(self, label: str, scope: str | None = None, selected_ids: list[int] | None = None, kind: str = "scene", *,
-                      fade_in_s=_UNSET, fade_out_s=_UNSET, include_effects: bool | None = None) -> dict:
+                      fade_in_s=_UNSET, fade_out_s=_UNSET, include_effects: bool | None = None, page_id=None) -> dict:
         selected_ids = selected_ids or []
         if scope is None:
             scope = "selected" if kind == "layer" and selected_ids else "all"
@@ -1092,6 +1135,8 @@ class DMXEngine:
         scene = {"id": uuid.uuid4().hex, "identity": uuid.uuid4().hex, "label": label.strip(),
                  "kind": kind, "storage": "local", "exec": None, "fade_s": self.plan["scene_fade"],
                  "snapshot": {k: values[k] for k in raw}, "dmx_channels": raw}
+        if page_id is not None:
+            scene["page_id"] = page_id
         if captured_effects:
             scene["effects"] = captured_effects
             if any(lvl < 100.0 for lvl in captured_levels):

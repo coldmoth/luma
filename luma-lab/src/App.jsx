@@ -20,6 +20,7 @@ import FocusCalibrator from "./FocusCalibrator.jsx";
 import Inspector, { TactileCapsule } from "./Inspector.jsx";
 import InspectorDock, { useInspectorSize } from "./InspectorDock.jsx";
 import Scenes, { HallScenesPanel, RecordSceneModal } from "./Scenes.jsx";
+import LiveTopBar from "./desk/LiveTopBar.jsx";
 import ChaserStudio from "./ChaserStudio.jsx";
 import BpmControl from "./BpmControl.jsx";
 import { recordTap } from "./bpm.mjs";
@@ -58,7 +59,10 @@ export default function App() {
     try { storedPage = sessionStorage.getItem("luma.page"); storedTab = sessionStorage.getItem("luma.settingsTab"); } catch {}
     initialNav.current = parseNavState(window.location.hash, storedPage, storedTab);
   }
-  const [page, setPage] = useState(() => initialNav.current.page);
+  const [liveMode, setLiveMode] = useStored("liveMode", false);
+  const [deskPageId, setDeskPageId] = useState(null);
+  const [requestedPage, setPage] = useState(() => initialNav.current.page);
+  const page = liveMode && requestedPage !== "hall" ? "scenes" : requestedPage;
   const [settingsTab, setSettingsTab] = useState(() => initialNav.current.settingsTab);
   useEffect(() => {
     try { sessionStorage.setItem("luma.page", page); sessionStorage.setItem("luma.settingsTab", settingsTab); } catch {}
@@ -178,7 +182,7 @@ export default function App() {
   }
 
   useEffect(() => {
-    if (wizardOpen || wizardDismissed || autoWizardChecked.current) return;
+    if (liveMode || wizardOpen || wizardDismissed || autoWizardChecked.current) return;
     if (!state.status || isArtNetDriver(state.status)) return;
     if (state.status.mock === true) {
       autoWizardChecked.current = true;
@@ -199,7 +203,7 @@ export default function App() {
         }
       })
       .catch(() => {});
-  }, [state.status, wizardOpen, wizardDismissed]);
+  }, [state.status, liveMode, wizardOpen, wizardDismissed]);
 
   const config = state.config;
   const fixtures = config?.fixtures || [];
@@ -286,7 +290,7 @@ export default function App() {
       setSavingShow(false);
     }
   };
-  const protectPlan = page === "layout" || !!groupEditor;
+  const protectPlan = !liveMode && (page === "layout" || !!groupEditor);
   const liveLuma = state.status?.live_luma === true || state.status?.hall_trial === true;
   const canProtect = state.connected && (state.status?.mock === true || liveLuma) && !!config;
 
@@ -561,6 +565,7 @@ export default function App() {
     action({ a: "blackout", target: "blackout", release: true });
   }
   const masterBlock = bridge.blockReason("master");
+  const deskBlackout = blackoutBlock ? undefined : handleBlackoutClick;
   const bpmBlock = bridge.blockReason("bpm_set");
   const phaseBlock = bridge.blockReason("effect_phase_reset");
   const undoBlock = bridge.blockReason("undo");
@@ -688,14 +693,28 @@ export default function App() {
     setGroupEditor({ mode: "create", ids: [...state.selected] });
   };
 
+  function enterLive() {
+    setPage("scenes");
+    setGroupEditor(null);
+    setCalibratingMarkerId(null);
+    setChaserStudioOpen(false);
+    setEditingEffectScene(null);
+    setChaserOverlay(null);
+    setLiveMode(true);
+  }
+
   return (
     <div
       ref={inspectorSize.shell}
-      className="shell"
+      className={liveMode ? "shell app-shell--live" : "shell"}
+      data-live-mode={liveMode ? "true" : undefined}
       data-ui-density={uiPrefs.uiDensity}
     >
       {/* Unified Studio Top Bar (56px, full-width, centered navigation on >= 960px) */}
-      <header className="global-bar">
+      {liveMode ? <LiveTopBar state={state} page={page} onNavigate={setPage}
+        deskPageId={deskPageId} onDeskPageChange={setDeskPageId}
+        onBlackout={deskBlackout} onBlackoutClear={deskBlackout} navigationLocked={!!draft}
+        onExitLive={() => { setPage(page); setLiveMode(false); }} /> : <header className="global-bar">
         <div className="global-left">
           <div className="top-brand" aria-hidden="true">
             <div className="brand-mark">
@@ -920,6 +939,8 @@ export default function App() {
             </span>
             <kbd>B</kbd>
           </button>
+          <Button className="prep-live-entry" size="sm" variant="primary" label={t("desk.live")}
+            title={t("desk.enterLive")} isDisabled={!!draft} onClick={enterLive} />
           <IconButton
             className="header-help-btn"
             variant="ghost"
@@ -930,7 +951,7 @@ export default function App() {
             onClick={() => setModal("shortcuts")}
           />
         </div>
-      </header>
+      </header>}
       {(state.status?.artnet?.error || (blackoutActive && state.status?.artnet?.merge_in?.active)) && (
         <div className="artnet-warnings" role="alert">
           {state.status?.artnet?.error && <div>{t("artnet.outputError")}: {String(state.status.artnet.error)}</div>}
@@ -943,7 +964,7 @@ export default function App() {
         style={{ "--inspector-width": `${inspectorSize.width}px` }}
       >
         <main className={`main page-${page}`}>
-          {page !== "hall" && (
+          {!liveMode && page !== "hall" && (
             <div className="page-heading">
               <div>
                 <h1>{t(`nav.${page}`)}</h1>
@@ -1011,13 +1032,13 @@ export default function App() {
                   {t("shell.blackoutClearBtn")}
                 </button>
               )}
-              {!state.error && canCreatePlan && (
+              {!liveMode && !state.error && canCreatePlan && (
                 <button onClick={() => setModal({ createPlanFor: deskShow })}>{t("shell.createPlan")}</button>
               )}
               {!state.error && planDecision && !bridge.blockReason("show_identify") && (
                 <button onClick={() => action({ a: "show_identify" })}>{t("common.checkAgain")}</button>
               )}
-              {(state.status?.mock === true || liveLuma || state.error) && (
+              {!liveMode && (state.status?.mock === true || liveLuma || state.error) && (
                 <button
                   onClick={() =>
                     openSettings((planDecision || planIssue) && !state.error ? "preparation" : "diagnostics")
@@ -1105,18 +1126,19 @@ export default function App() {
                   );
                 })}
 
-                <button
+                {!liveMode && <button
                   type="button"
                   className="group-chip group-chip-add"
                   disabled={!bridge.ready("group_save") || state.selecting}
                   onClick={openCreateGroupFromSelection}
                 >
                   {t("hall.newGroupChip")}
-                </button>
+                </button>}
               </div>
 
               <Stage
                 key={show}
+                liveMode={liveMode}
                 {...{
                   state,
                   top,
@@ -1136,8 +1158,8 @@ export default function App() {
                 selection={draftIds ?? state.selected}
                 onSelect={toggleHallFixture}
                 onSelectMany={selectManyHall}
-                onOpenFixtures={() => setPage("fixtures")}
-                onOpenConnection={() => openSettings("system")}
+                onOpenFixtures={liveMode ? undefined : () => setPage("fixtures")}
+                onOpenConnection={liveMode ? undefined : () => openSettings("system")}
                 onOpenGuide={() => openGuide()}
                 selectionReady={ready}
                 clearReady={bridge.ready("clear")}
@@ -1160,7 +1182,7 @@ export default function App() {
                   setGroupLabel("");
                   bridge.select(headIds).catch((e) => bridge.report(e));
                 }}
-                onCalibrateMarker={(mid) => { calibratingHead.current = null; setCalibratingMarkerId(mid); }}
+                onCalibrateMarker={liveMode ? undefined : (mid) => { calibratingHead.current = null; setCalibratingMarkerId(mid); }}
                 marqueeActive={marqueeActive}
                 setMarqueeActive={(next) => {
                   setMarqueeActive((prev) => {
@@ -1189,7 +1211,7 @@ export default function App() {
                 followTarget={followTarget}
                 followHeadIds={followInfo.ids}
                 onFollowMove={handleFollowMove}
-                onSetupFollow={() => setupFollow(state.selected[0])}
+                onSetupFollow={liveMode ? undefined : () => setupFollow(state.selected[0])}
                 followReadyCount={followInfo.allReadyIds.length}
                 followPanWrapIds={followInfo.panWrapIds}
                 followDisabled={Boolean(followBlock)}
@@ -1253,6 +1275,11 @@ export default function App() {
               onShortcuts={() => setModal("shortcuts")}
               viewMode={scenesViewMode}
               onViewModeChange={setScenesViewMode}
+              liveMode={liveMode}
+              deskPageId={deskPageId}
+              onDeskPageChange={setDeskPageId}
+              onBlackout={deskBlackout}
+              onBlackoutClear={deskBlackout}
               tileCols={uiPrefs.scenesTileCols}
               showActiveBar={uiPrefs.scenesShowActiveBar}
               showFadeBadge={uiPrefs.scenesShowFadeBadge}
@@ -1315,8 +1342,8 @@ export default function App() {
                 compact={false}
                 inert={!!draft}
                 showFadeBadge={uiPrefs.scenesShowFadeBadge}
-                onRecord={() => setModal("recordScene")}
-                onCreateChaser={() => {
+                onRecord={liveMode ? undefined : () => setModal("recordScene")}
+                onCreateChaser={liveMode ? undefined : () => {
                   setPage("hall");
                   setChaserStudioOpen(true);
                 }}
@@ -1345,7 +1372,7 @@ export default function App() {
                 fade={fade}
                 selectionEditing={!!draft}
                 onClear={clearSelection}
-                onCreateGroup={openCreateGroupFromSelection}
+                onCreateGroup={liveMode ? undefined : openCreateGroupFromSelection}
                 onExpand={onExpand}
                 inert={inert}
               />
@@ -1355,7 +1382,7 @@ export default function App() {
                 key={`${show}:${state.selected.join(",")}`}
                 {...{ state, step, setStep, tools, visuals, fade, setFade }}
                 selected={inspected}
-                onSetupFollow={setupFollow}
+                onSetupFollow={liveMode ? undefined : setupFollow}
                 followBlockedTitle={errorMessage(followBlock, t)}
                 onStartFollow={() => {
                   if (draft || followBlock) return;
@@ -1367,7 +1394,7 @@ export default function App() {
                 isMatchedGroup={!!matchedGroup}
                 selectionEditing={!!draft}
                 onClear={clearSelection}
-                onCreateGroup={openCreateGroupFromSelection}
+                onCreateGroup={liveMode ? undefined : openCreateGroupFromSelection}
                 hideHeader={hideHeader}
                 showColorPalette={uiPrefs.inspectorColorPalette}
                 showExactColor={uiPrefs.inspectorExactColor}
@@ -1380,7 +1407,7 @@ export default function App() {
       </div>
 
       {/* Bottom Bar on Tablet / Narrow (< 960px, hidden on >= 960px) */}
-      {inspectorSize.viewport < 960 && <nav className="bottom-nav" aria-label={t("nav.main")} inert={!!draft}>
+      {!liveMode && inspectorSize.viewport < 960 && <nav className="bottom-nav" aria-label={t("nav.main")} inert={!!draft}>
         {NAV.map((id) => {
           const label = t(`nav.${id}`);
           const count = id === "scenes" ? activeCueCount : 0;
@@ -1536,11 +1563,11 @@ export default function App() {
         </Modal>
       )}
 
-      {artNetMode && (
+      {!liveMode && artNetMode && (
         <ArtNetWizard isOpen={wizardOpen} state={state} initialStep={guideStep}
           onClose={closeWizard} onNavigate={navigateFromGuide} />
       )}
-      {wizardOpen && state.status && !artNetMode && (
+      {!liveMode && wizardOpen && state.status && !artNetMode && (
         <OnboardingWizard
           state={state}
           onClose={closeWizard}

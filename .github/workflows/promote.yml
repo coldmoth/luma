@@ -73,13 +73,13 @@ jobs:
         run: sha256sum --strict -c LUMA-macos-arm64.dmg.sha256 LUMA-macos-x86_64.dmg.sha256
       - name: Require software, V3, independent review and hardware acceptance
         run: |
-          mapfile -d '' assets < <(find candidate -name '*.zip' -type f -print0)
+          mapfile -d '' assets < <(find candidate macos-assets -type f \( -name '*.zip' -o -name '*.dmg' \) -print0)
           args=()
           for asset in "${assets[@]}"; do args+=(--asset "$asset"); done
           python scripts/quality_gate.py verify --stable --sha "$GITHUB_SHA" --report evidence/quality.json --acceptance acceptance.json "${args[@]}"
       - name: Bind stable proof to the exact promotion run
         run: |
-          mapfile -d '' assets < <(find candidate -name '*.zip' -type f -print0)
+          mapfile -d '' assets < <(find candidate macos-assets -type f \( -name '*.zip' -o -name '*.dmg' \) -print0)
           args=()
           for asset in "${assets[@]}"; do args+=(--asset "$asset"); done
           python scripts/stable_evidence.py --sha "$GITHUB_SHA" --tag "$STABLE_TAG" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --repo "$GH_REPO" --report evidence/quality.json --acceptance acceptance.json "${args[@]}"

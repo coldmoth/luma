@@ -299,33 +299,44 @@ export function SceneCardSettings({ scene, disabled, isArtNet, onEditEffect, des
               <Button size="sm" variant="secondary" label={t("artnet.editEffect")}
                 isDisabled={disabled} onClick={() => { setOpen(false); onEditEffect(scene); }} />
             )}
-            {kind === "chaser" && (
-              <div className="scene-chaser-controls">
-                <SegmentedControl
-                  value={scene.chaser?.direction || "forward"}
-                  onChange={(next) => updateChaser({ direction: next })}
-                  label={t("scenes.chaserDirection")}
-                  layout="fill"
-                  size="sm"
-                  isDisabled={disabled || !!chaserUpdateBlock}
-                >
-                  <SegmentedControlItem value="forward" label="→" />
-                  <SegmentedControlItem value="backward" label="←" />
-                  <SegmentedControlItem value="bounce" label="⇄" />
-                  <SegmentedControlItem value="random" label="⚡" />
-                </SegmentedControl>
-                <Range
-                  label={t("scenes.chaserStepFade")}
-                  value={Number(scene.chaser?.step_fade ?? 0)}
-                  min={0}
-                  max={100}
-                  step={5}
-                  suffix="%"
-                  disabled={disabled || !!chaserUpdateBlock}
-                  onCommit={(val) => updateChaser({ step_fade: val })}
-                />
-              </div>
-            )}
+            {kind === "chaser" && (() => {
+              const isProceduralEffect = Boolean(scene.effect && scene.effect.type !== "step_chaser");
+              const chaserDirection = scene.effect?.direction || scene.chaser?.direction || "forward";
+              const directions = [
+                ["forward", "→"],
+                ["backward", "←"],
+                ["bounce", "⇄"],
+                ...(isProceduralEffect ? [] : [["random", "⚡"]]),
+              ];
+              return (
+                <div className="scene-chaser-controls">
+                  <SegmentedControl
+                    value={chaserDirection}
+                    onChange={(next) => updateChaser({ direction: next })}
+                    label={t("scenes.chaserDirection")}
+                    layout="fill"
+                    size="sm"
+                    isDisabled={disabled || !!chaserUpdateBlock}
+                  >
+                    {directions.map(([value, dirLabel]) => (
+                      <SegmentedControlItem key={value} value={value} label={dirLabel} />
+                    ))}
+                  </SegmentedControl>
+                  {!isProceduralEffect && (
+                    <Range
+                      label={t("scenes.chaserStepFade")}
+                      value={Number(scene.chaser?.step_fade ?? 0)}
+                      min={0}
+                      max={100}
+                      step={5}
+                      suffix="%"
+                      disabled={disabled || !!chaserUpdateBlock}
+                      onCommit={(val) => updateChaser({ step_fade: val })}
+                    />
+                  )}
+                </div>
+              );
+            })()}
             {isArtNet && cueFade && <CueFadeControl
               value={cueFade}
               onChange={setCueFade}
@@ -637,7 +648,7 @@ export function SceneCards({
             <button
               type="button"
               className="scene-launch"
-              disabled={deleteMode ? false : !!(sceneLaunchAction(scene, active) === "scene_off" ? offBlock : goBlock) || pending !== null}
+              disabled={deleteMode ? false : (sceneLaunchAction(scene, active) === "scene_off" ? (Boolean(offBlock) || isStopping) : (Boolean(goBlock) || pending !== null))}
               aria-label={t("scenes.play", { name: label })}
               onClick={() => (deleteMode ? onToggleDeleteSelect?.(scene.id) : run(sceneLaunchAction(scene, active), scene))}
               title={deleteMode ? t("scenes.deleteSelectHint") : (errorMessage(goBlock, t) ?? (local ? t("scenes.localBadgeHint") : t("scenes.executorHint", { executor: scene.exec })))}
@@ -723,7 +734,7 @@ export function SceneCards({
                   className={`scene-stop-btn ${active === true || isStopping ? "is-live" : "is-idle"} ${!full && active !== true && !isStopping ? "is-ghost-slot" : ""}`}
                   tabIndex={!full && active !== true && !isStopping ? -1 : undefined}
                   aria-hidden={!full && active !== true && !isStopping ? true : undefined}
-                  disabled={!!offBlock || isStopping || pending !== null || (!full && active !== true && !isStopping)}
+                  disabled={!!offBlock || isStopping || (!full && active !== true && !isStopping)}
                   title={errorMessage(offBlock, t) ?? t("scenes.stopName", { name: label })}
                   aria-label={t("scenes.stopName", { name: label })}
                   onClick={() => run("scene_off", scene)}
@@ -775,7 +786,7 @@ export function HallScenesPanel({
 
   async function toggleScene(scene, isActive) {
     if (isActive) {
-      if (stopping.has(scene.id) || offBlock || pending !== null) return;
+      if (stopping.has(scene.id) || offBlock) return;
       markSceneStopping(scene.id, scene.fade_out_s ?? state.config?.scene_fade);
       try {
         await bridge.action({
@@ -989,9 +1000,11 @@ export function HallScenesPanel({
             }
 
             const disabled = isLive
-              ? Boolean(offBlock || isStopping || pending !== null)
+              ? Boolean(offBlock || isStopping)
               : Boolean(goBlock || pending !== null);
-            const stepCount = scene.chaser?.steps?.length || 0;
+            const stepCount = Array.isArray(scene.chaser?.steps)
+              ? scene.chaser.steps.length
+              : Number(scene.chaser?.steps) || 0;
             return (
               <div
                 key={scene.id}

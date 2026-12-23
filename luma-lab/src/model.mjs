@@ -461,11 +461,14 @@ export function sceneRunning(state, id) {
 }
 
 export function activeCues(state) {
-  return (state.config?.scenes || []).filter(({ id }) =>
-    sceneRunning(state, id) === true ||
-    (state.faders?.[id] ?? 0) > 0 ||
-    (state.flashing || []).includes(id),
-  );
+  return (state.config?.scenes || []).filter(({ id }) => {
+    const running = sceneRunning(state, id);
+    return (
+      running === true ||
+      (running !== false && (state.faders?.[id] ?? 0) > 0) ||
+      (state.flashing || []).includes(id)
+    );
+  });
 }
 
 export function effectSmoothness(effect) {

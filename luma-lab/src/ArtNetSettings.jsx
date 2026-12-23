@@ -12,6 +12,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { Icon } from "./Icons.jsx";
 import { useLanguage } from "./Language.jsx";
 import ModeSwitcherCard from "./ModeSwitcherCard.jsx";
+import { ProgramUpdateCard } from "./ProgramUpdateCard.jsx";
 import { artNetUniverseMapping } from "./artnetMapping.mjs";
 import { qrSvgPath } from "./qr.mjs";
 import TabletHelp from "./TabletHelp.jsx";
@@ -160,6 +161,7 @@ export default function ArtNetSettings({
   section = "all",
   onOpenGuide,
   isLocal = LOCAL_HOSTNAMES.has(globalThis.window?.location?.hostname),
+  bridgeVersion = "",
 }) {
   const { t, language } = useLanguage();
   const guideFromApp = useContext(ArtNetGuideContext);
@@ -701,6 +703,8 @@ export default function ArtNetSettings({
                 />
               </div>
             </Card>
+
+            <ProgramUpdateCard isMock={false} bridgeVersion={bridgeVersion} isLocal={isLocal} />
           </>
         )}
 

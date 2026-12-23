@@ -3,9 +3,12 @@ import assert from 'node:assert/strict';
 import { BridgeClient, isSupersededSliderReply, sceneLaunchAction, groupPlaybackScenes, reorderSceneIds } from '../src/client.mjs';
 import { en, ru } from '../src/messages.mjs';
 
-test('layers toggle and scenes are grouped in playback order', () => {
+test('layers and chasers toggle and scenes are grouped in playback order', () => {
   assert.equal(sceneLaunchAction({kind:'layer'}, true), 'scene_off');
   assert.equal(sceneLaunchAction({kind:'layer'}, null), 'scene_go');
+  assert.equal(sceneLaunchAction({kind:'chaser'}, true), 'scene_off');
+  assert.equal(sceneLaunchAction({kind:'chaser'}, false), 'scene_go');
+  assert.equal(sceneLaunchAction({kind:'chaser'}, null), 'scene_go');
   assert.equal(sceneLaunchAction({}, true), 'scene_go');
   assert.deepEqual(groupPlaybackScenes([{kind:'chaser'}, {}, {kind:'layer'}, {kind:'flash'}]).map(g => g.kind), ['scene','layer','flash','chaser']);
 });

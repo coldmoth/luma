@@ -17,13 +17,20 @@ import urllib.parse
 import urllib.request
 import uuid
 import zipfile
+import http.client
+import socket
+import tempfile
+import signal
+import json.decoder
+import http.server
+import socketserver
 
 if __package__:
-    from . import release, update, release_quality
+    from . import release, update, release_quality, macos_update
 else:
     # Detached workers run with embedded Python, which may omit this directory.
     import importlib.util
-    for _name in ('release', 'update', 'release_quality'):
+    for _name in ('release', 'update', 'release_quality', 'macos_update'):
         _spec = importlib.util.spec_from_file_location(_name, Path(__file__).with_name(_name + '.py'))
         _module = importlib.util.module_from_spec(_spec)
         sys.modules[_name] = _module
@@ -55,8 +62,32 @@ def _open(request, timeout):
     return urllib.request.build_opener(GitHubRedirect()).open(request, timeout=timeout)
 
 
-def supported_platform():
-    return sys.platform == 'win32' and platform.machine().lower() in ('amd64', 'x86_64') and sys.maxsize > 2**32
+def supported_platform(root=None):
+    if sys.platform == 'win32':
+        return platform.machine().lower() in ('amd64', 'x86_64') and sys.maxsize > 2**32
+    if sys.platform == 'darwin':
+        return macos_update.macos_arch() in ('arm64', 'x86_64')
+    return False
+
+
+def compatible_installation(root):
+    if sys.platform == 'darwin':
+        return macos_update.compatible_macos_app(root)
+    if not supported_platform():
+        return False
+    return (Path(root) / 'runtime.json').is_file()
+
+
+def _state_root(root):
+    return macos_update.state_root(Path(root))
+
+
+def _use_macos_assets(assets, macos=None):
+    if macos is True:
+        return True
+    if macos is False:
+        return False
+    return sys.platform == 'darwin' and macos_update.dmg_asset_names()[0] in assets
 
 
 def version_key(value):
@@ -116,7 +147,7 @@ def fetch_json(url):
         raise update.UpdateError(f'GitHub: HTTP {exc.code}') from exc
 
 
-def release_info(data):
+def release_info(data, macos=None):
     tag = data.get('tag_name')
     test = not version_key(tag)[3]
     records = data.get('assets')
@@ -127,7 +158,12 @@ def release_info(data):
     if len(assets) != len(records):
         raise update.UpdateError('Повторные файлы релиза')
     proof_name = 'quality.json' if test else release_quality.NAME
-    names = ('ma2-panel-update.zip', 'ma2-panel-update.zip.sha256', proof_name)
+    use_macos = _use_macos_assets(assets, macos)
+    if use_macos:
+        pkg_name, sha_name = macos_update.dmg_asset_names()
+    else:
+        pkg_name, sha_name = 'ma2-panel-update.zip', 'ma2-panel-update.zip.sha256'
+    names = (pkg_name, sha_name, proof_name)
     if not all(name in assets for name in names):
         raise update.UpdateError('В релизе нет комплекта обновления, SHA256 или свидетельства качества')
     for name in names:
@@ -145,10 +181,14 @@ def release_info(data):
     notes = data.get('body') or ''
     if not isinstance(notes, str):
         raise update.UpdateError('Неверное описание релиза')
-    return {'version': tag, 'url': assets[names[0]], 'checksum_url': assets[names[1]], 'notes': notes[:8000], 'quality': quality}
+    result = {'version': tag, 'url': assets[names[0]], 'checksum_url': assets[names[1]], 'notes': notes[:8000], 'quality': quality}
+    if use_macos:
+        result['platform'] = 'darwin'
+        result['asset'] = pkg_name
+    return result
 
 
-def _validated_release_assets(data):
+def _validated_release_assets(data, macos=None):
     if not isinstance(data, dict) or data.get('draft') is not False or type(data.get('prerelease')) is not bool:
         raise update.UpdateError('Неверные метаданные GitHub-релиза')
     tag = data.get('tag_name')
@@ -164,13 +204,18 @@ def _validated_release_assets(data):
     assets = {a['name']: a['browser_download_url'] for a in records}
     if len(assets) != len(records):
         raise update.UpdateError('Повторные файлы релиза')
-    for name in ('ma2-panel-update.zip', 'ma2-panel-update.zip.sha256', 'quality.json' if test else release_quality.NAME):
+    use_macos = _use_macos_assets(assets, macos)
+    if use_macos:
+        pkg_name, sha_name = macos_update.dmg_asset_names()
+    else:
+        pkg_name, sha_name = 'ma2-panel-update.zip', 'ma2-panel-update.zip.sha256'
+    for name in (pkg_name, sha_name, 'quality.json' if test else release_quality.NAME):
         if assets.get(name) != f'https://github.com/{REPO}/releases/download/{tag}/{name}':
             raise update.UpdateError('Недопустимый источник обновления')
     return assets
 
 
-def list_releases(current=None):
+def list_releases(current=None, macos=None):
     try:
         cur_key = version_key(current) if current is not None else None
     except update.UpdateError:
@@ -182,7 +227,7 @@ def list_releases(current=None):
             raise update.UpdateError('Неверный список релизов GitHub')
         for data in batch:
             try:
-                _validated_release_assets(data)
+                _validated_release_assets(data, macos=macos)
                 tag = data['tag_name']
                 key = version_key(tag)
             except update.UpdateError:
@@ -201,7 +246,7 @@ def list_releases(current=None):
     return sorted(items, key=lambda item: version_key(item['version']), reverse=True)
 
 
-def select_version(tag, runtime=None):
+def select_version(tag, runtime=None, macos=None):
     try:
         if not isinstance(tag, str) or not TAG_PATTERN.fullmatch(tag):
             raise update.UpdateError('Недопустимая версия релиза')
@@ -212,14 +257,14 @@ def select_version(tag, runtime=None):
     if (not isinstance(data, dict) or data.get('draft') is not False or type(data.get('prerelease')) is not bool
             or data.get('tag_name') != tag or data['prerelease'] != (not key[3])):
         raise update.UpdateError('Выбранный релиз недоступен для установки')
-    _validated_release_assets(data)
-    info = release_info(data)
-    if runtime is not None and info['quality'].get('runtime') != runtime:
+    _validated_release_assets(data, macos=macos)
+    info = release_info(data) if macos is None else release_info(data, macos=macos)
+    if info.get('platform') != 'darwin' and runtime is not None and info['quality'].get('runtime') != runtime:
         raise update.UpdateError('Выбранная версия несовместима с текущим окружением Python/lib; нужен полный Windows-комплект')
     return info
 
 
-def latest(include_test=False, current=None, runtime=None):
+def latest(include_test=False, current=None, runtime=None, macos=None):
     if include_test:
         records = []
         for page in range(1, 11):
@@ -253,8 +298,8 @@ def latest(include_test=False, current=None, runtime=None):
     errors = []
     for data in sorted(eligible, key=lambda d: version_key(d['tag_name']), reverse=True):
         try:
-            info = release_info(data)
-            if runtime is not None and info['quality'].get('runtime') != runtime:
+            info = release_info(data) if macos is None else release_info(data, macos=macos)
+            if info.get('platform') != 'darwin' and runtime is not None and info['quality'].get('runtime') != runtime:
                 continue
             return info
         except update.UpdateError as exc:
@@ -283,7 +328,7 @@ def verify_quality(info, archive=None):
 
 
 def status(root):
-    path = Path(root) / '.updates/browser-state.json'
+    path = _state_root(root) / '.updates/browser-state.json'
     if not path.exists():
         return {'phase': 'idle'}
     try:
@@ -307,18 +352,60 @@ def progress(root, ident, phase, **fields):
     before = status(root)
     if before.get('id') != ident:
         before = {'id': ident}
-    update.atomic_json(update.transaction(Path(root)) / 'browser-state.json',
+    update.atomic_json(update.transaction(_state_root(root)) / 'browser-state.json',
                        {**before, 'phase': phase, **fields})
 
 
 def release_lock(root):
-    update.remove(Path(root) / '.updates/browser.lock')
+    update.remove(_state_root(root) / '.updates/browser.lock')
 
 
 def prepare(root, ident, info, allow_downgrade=False):
     root = Path(root)
     if not supported_platform():
-        raise update.UpdateError('Онлайн-установка поддерживается только в Windows x64')
+        raise update.UpdateError('Онлайн-установка поддерживается только в Windows x64 или macOS LUMA.app')
+    is_macos = sys.platform == 'darwin' and (macos_update.find_app_bundle(root) is not None or info.get('platform') == 'darwin')
+    if is_macos:
+        if not macos_update.compatible_macos_app(root):
+            raise update.UpdateError('Онлайн-обновление на macOS доступно только из установленного приложения LUMA.app')
+        app_bundle = macos_update.find_app_bundle(root)
+        sroot = _state_root(root)
+        sroot.mkdir(parents=True, exist_ok=True)
+        min_free = 128 * 1024 * 1024
+        if shutil.disk_usage(sroot).free < min_free or shutil.disk_usage(app_bundle.parent).free < min_free:
+            raise update.UpdateError('Недостаточно свободного места для обновления и копий')
+        folder = update.transaction(sroot) / ('browser-' + ident)
+        folder.mkdir()
+        dmg, checksum = folder / 'update.dmg', folder / 'checksum.txt'
+        download(info['url'], dmg, macos_update.MAX_DMG_BYTES)
+        download(info['checksum_url'], checksum, 1024)
+        tokens = checksum.read_text(encoding='ascii').split()
+        actual_sha = macos_update.sha256_file(dmg)
+        if not tokens or not re.fullmatch('[0-9a-fA-F]{64}', tokens[0]) or actual_sha != tokens[0].lower():
+            raise update.UpdateError('Контрольная сумма SHA256 не совпадает')
+        if info.get('quality'):
+            try:
+                proof = verify_quality(info, archive=None)
+                asset_name = info.get('asset')
+                proof_assets = proof.get('assets') if isinstance(proof, dict) else None
+                if not isinstance(proof_assets, dict) or not asset_name or asset_name not in proof_assets:
+                    raise ValueError('В свидетельстве качества нет хеша DMG')
+                expected = proof_assets[asset_name]
+                if not isinstance(expected, str) or not re.fullmatch('[0-9a-f]{64}', expected) or actual_sha != expected:
+                    raise ValueError('DMG не соответствует свидетельству качества')
+            except (ValueError, TypeError, KeyError) as exc:
+                raise update.UpdateError('Свидетельство качества не подтверждено: ' + str(exc)) from exc
+        target_version = info.get('version')
+        if not target_version:
+            raise update.UpdateError('Версия пакета не соответствует новому релизу')
+        current_version = update.version(root)
+        if version_key(target_version) == version_key(current_version):
+            raise update.UpdateError('Эта версия уже установлена')
+        if not allow_downgrade and not newer(target_version, current_version):
+            raise update.UpdateError('Версия пакета не соответствует новому релизу')
+        if shutil.disk_usage(app_bundle.parent).free < dmg.stat().st_size * 4 + 16 * 1024 * 1024:
+            raise update.UpdateError('Недостаточно свободного места для обновления и копий')
+        return dmg, {'version': target_version, 'dmg_sha256': actual_sha, 'platform': 'darwin', 'app_bundle': str(app_bundle)}
     try:
         installed = json.loads((root / 'runtime.json').read_text(encoding='utf-8'))
         release.verify_runtime(root)
@@ -381,9 +468,22 @@ def stop_child(child):
         child.wait(timeout=5)
 
 
+def _version_matches(observed, expected, is_macos):
+    if observed == expected:
+        return True
+    if is_macos:
+        try:
+            return version_key(observed) == version_key(expected)
+        except update.UpdateError:
+            return False
+    return False
+
+
 def health(spec, version):
     deadline = time.monotonic() + 35
     last_report = None
+    is_macos = spec.get('platform') == 'darwin'
+    diag_root = Path(spec.get('state_root') or _state_root(spec['root']))
 
     def record(observed):
         nonlocal last_report
@@ -392,7 +492,7 @@ def health(spec, version):
                   'ports': spec['ports'], 'worker_pid': os.getpid(), 'observed': observed}
         if report != last_report:
             try:
-                update.atomic_json(Path(spec['root']) / '.updates/health.json', report)
+                update.atomic_json(diag_root / '.updates/health.json', report)
                 last_report = report
             except OSError:
                 pass  # Optional diagnostics cannot decide health or block recovery.
@@ -406,7 +506,11 @@ def health(spec, version):
                 with urllib.request.urlopen(f'http://127.0.0.1:{port}/api/update/health', timeout=2) as response:
                     result = json.load(response)
                 entry['result'] = {key: result.get(key) for key in ('version', 'operation', 'pid', 'instance')}
-                if (result.get('version') != version or result.get('operation') != spec['id']
+                if is_macos:
+                    op_ok = (result.get('operation') == spec['id']) if spec.get('passed_update_id', False) else (result.get('operation') in ('', None, spec['id']))
+                    if not _version_matches(result.get('version'), version, True) or not op_ok:
+                        raise ValueError('wrong instance')
+                elif (result.get('version') != version or result.get('operation') != spec['id']
                         or (spec.get('child_pid') and result.get('pid') != spec['child_pid'])):
                     raise ValueError('wrong instance')
             record(observed)
@@ -476,12 +580,24 @@ class StatusRelay:
             self.server = self.thread = None
 
 
-def apply(spec):
+def apply(spec, relay=None):
     root, ident = Path(spec['root']), spec['id']
+    relay = relay or spec.get('relay')
+    if spec.get('platform') == 'darwin':
+        try:
+            macos_update.apply_macos(
+                spec,
+                progress_fn=progress,
+                health_fn=health,
+                version_key_fn=version_key,
+                relay=relay,
+            )
+        finally:
+            release_lock(root)
+        return
     old = update.version(root)
     child = None
     installed = False
-    relay = spec.get('relay')
     try:
         if relay:
             relay.start()
@@ -573,7 +689,7 @@ def worker(spec_path):
         wait()
         relay = StatusRelay(root, spec['ports'][0])
         spec['relay'] = relay
-        apply(spec)
+        apply(spec, relay=relay)
         if status(root)['phase'] == 'failed':
             relay.start()
             relay.delivered.wait(timeout=180)
@@ -590,10 +706,11 @@ class Updater:
         self.task = None
 
     def begin(self, gate, stop, launch_spec, expected_version=None, allow_downgrade=False, select=None):
-        work = update.transaction(self.root)
+        sroot = _state_root(self.root)
+        work = update.transaction(sroot)
         recover_pending(self.root)
         ident = uuid.uuid4().hex
-        if not update.acquire_lock(self.root, ident):
+        if not update.acquire_lock(sroot, ident):
             current = status(self.root)
             if current.get('phase') in TERMINAL:
                 raise update.UpdateError('Не удалось запустить обновление: осталась блокировка .updates/browser.lock')
@@ -618,15 +735,24 @@ class Updater:
             closed = True
             folder = archive.parent / 'worker'
             folder.mkdir()
-            for name in ('browser_update.py', 'update.py', 'release.py', 'release_quality.py'):
+            for name in ('browser_update.py', 'update.py', 'release.py', 'release_quality.py', 'macos_update.py'):
                 shutil.copy2(Path(__file__).parent / name, folder / name)
-            spec = {**{k: v for k, v in launch_spec.items() if k != 'reopen'}, 'id': ident, 'root': str(self.root), 'parent_pid': os.getpid(),
+            sroot = _state_root(self.root)
+            spec = {**{k: v for k, v in launch_spec.items() if k != 'reopen'}, 'id': ident, 'root': str(self.root),
+                    'state_root': str(sroot), 'parent_pid': os.getpid(),
                     'archive': str(archive), 'version': manifest['version'],
+                    **({'platform': 'darwin', 'app_bundle': manifest['app_bundle'],
+                        'dmg_sha256': manifest['dmg_sha256'], 'old_version': update.version(self.root)}
+                       if manifest.get('platform') == 'darwin' else {}),
                     **({'quality': info['quality'], 'stable_tag': info['version']} if info.get('quality') else {})}
             update.atomic_json(folder / 'job.json', spec)
             flags = {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS} if sys.platform == 'win32' else {'start_new_session': True}
+            env = None
+            if sys.platform == 'darwin':
+                env = {k: v for k, v in os.environ.items() if k not in ('PYTHONHOME', 'PYTHONPATH')}
+                env['PYTHONPATH'] = str(folder)
             child = subprocess.Popen([sys.executable, str(folder / 'browser_update.py'), str(folder / 'job.json')],
-                                     cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                     cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                      stderr=subprocess.DEVNULL, **flags)
             for _ in range(100):
                 current = status(self.root)
@@ -647,8 +773,13 @@ class Updater:
 
 
 def recover_pending(root):
+    sroot = _state_root(root)
+    if sys.platform == 'darwin':
+        app_bundle = macos_update.find_app_bundle(root)
+        if app_bundle is not None:
+            macos_update.recover_macos_pending(app_bundle, sroot)
     current = status(root)
-    lock = Path(root) / '.updates/browser.lock'
+    lock = sroot / '.updates/browser.lock'
     if lock.exists():
         owner_file = lock / 'owner.json'
         try:
@@ -657,7 +788,7 @@ def recover_pending(root):
             owner = {}
         if current.get('id') != owner.get('id'):
             if not update.process_alive(owner.get('owner')):
-                update.recover(root)
+                update.recover(sroot)
                 release_lock(root)
             return
         if current['phase'] in TERMINAL:
@@ -668,12 +799,14 @@ def recover_pending(root):
     if current['phase'] in TERMINAL:
         return
     if not update.process_alive(current.get('owner')):
-        update.recover(root)
+        update.recover(sroot)
         progress(root, current.get('id', ''), 'failed', error='Прерванное обновление восстановлено; проверьте версию и повторите')
         release_lock(root)
 
 
 async def watch_orphan(app, root):
+    if sys.platform == 'darwin' and macos_update.find_app_bundle(root) is not None:
+        return
     ident = os.environ.get('MA2_UPDATE_ID')
     if not ident or not re.fullmatch('[0-9a-f]{32}', ident):
         return
@@ -739,7 +872,11 @@ def register(app, root, is_loopback, gate, reopen, stop, health_info, launch_spe
     from fastapi.responses import JSONResponse
     from .safety import read_settings_pair, save_settings_pair
     settings_path = Path(settings_path) if settings_path is not None else Path(root) / 'settings.json'
+    def _is_macos_bundle():
+        return sys.platform == 'darwin' and macos_update.find_app_bundle(root) is not None
     def select():
+        if _is_macos_bundle():
+            return latest(include_test=test_updates(settings_path), current=update.version(root), runtime=None, macos=True)
         runtime_path = Path(root) / 'runtime.json'
         runtime = json.loads(runtime_path.read_text(encoding='utf-8')) if runtime_path.is_file() else None
         return latest(include_test=test_updates(settings_path), current=update.version(root), runtime=runtime)
@@ -774,7 +911,7 @@ def register(app, root, is_loopback, gate, reopen, stop, health_info, launch_spe
             body = await request.json()
             if not isinstance(body, dict) or set(body) != {'test_updates'} or type(body['test_updates']) is not bool:
                 raise ValueError('Требуется test_updates: bool')
-            if status(root).get('phase') not in TERMINAL or (Path(root) / '.updates/browser.lock').exists():
+            if status(root).get('phase') not in TERMINAL or (_state_root(root) / '.updates/browser.lock').exists():
                 return JSONResponse({'ok': False, 'err': 'Дождитесь завершения обновления'}, status_code=409)
             stored, _, _ = read_settings_pair(settings_path)
             save_settings_pair(settings_path, {**stored, 'test_updates': body['test_updates']}, None)
@@ -800,7 +937,7 @@ def register(app, root, is_loopback, gate, reopen, stop, health_info, launch_spe
             info = await asyncio.to_thread(select)
             current = update.version(root)
             return {'ok': True, 'current': current, 'available': info,
-                    'compatible_installation': supported_platform() and (Path(root) / 'runtime.json').is_file()}
+                    'compatible_installation': compatible_installation(root)}
         except Exception as exc:
             return JSONResponse({'ok': False, 'err': str(exc)}, status_code=502)
 
@@ -810,9 +947,9 @@ def register(app, root, is_loopback, gate, reopen, stop, health_info, launch_spe
             return denied()
         try:
             current = update.version(root)
-            items = await asyncio.to_thread(list_releases, current)
+            items = await asyncio.to_thread(list_releases, current, True) if _is_macos_bundle() else await asyncio.to_thread(list_releases, current)
             return {'ok': True, 'current': current, 'releases': items,
-                    'compatible_installation': supported_platform() and (Path(root) / 'runtime.json').is_file()}
+                    'compatible_installation': compatible_installation(root)}
         except Exception as exc:
             return JSONResponse({'ok': False, 'err': str(exc)}, status_code=502)
 
@@ -850,7 +987,7 @@ def register(app, root, is_loopback, gate, reopen, stop, health_info, launch_spe
         except (ValueError, KeyError, TypeError, AttributeError, update.UpdateError):
             return JSONResponse({'ok': False, 'err': 'Сначала проверьте и выберите новую версию'}, status_code=400)
         if not supported_platform():
-            return JSONResponse({'ok': False, 'err': 'Нужен Windows x64'}, status_code=409)
+            return JSONResponse({'ok': False, 'err': 'Нужен Windows x64 или macOS LUMA.app'}, status_code=409)
         spec = launch_spec()
         if not spec:
             return JSONResponse({'ok': False, 'err': 'Обновление доступно в обычном запуске моста'}, status_code=409)
@@ -861,6 +998,8 @@ def register(app, root, is_loopback, gate, reopen, stop, health_info, launch_spe
         try:
             if allow_downgrade:
                 def select_target():
+                    if _is_macos_bundle():
+                        return select_version(chosen, runtime=None, macos=True)
                     runtime_path = Path(root) / 'runtime.json'
                     runtime = json.loads(runtime_path.read_text(encoding='utf-8')) if runtime_path.is_file() else None
                     return select_version(chosen, runtime=runtime)

@@ -473,6 +473,9 @@ class DMXEngine:
 
     def delete_scene(self, sid):
         scene = self.scenes[sid]
+        for other_id, other in self.scenes.items():
+            if other_id != sid and sid in ((other.get("effect") or {}).get("source_scene_ids") or ()):
+                raise ValueError("Scene is used by a chaser")
         index = self.plan["scenes"].index(scene)
         self.plan["scenes"].pop(index)
         try:
@@ -552,6 +555,10 @@ class DMXEngine:
             else:
                 fade = scene.get("fade_s")
         effective_fade = self.plan["scene_fade"] if fade is None else fade
+        if (scene.get("effect") or {}).get("type") == "step_chaser" and (
+                self.scene_faders.get(sid, 0) <= 0 and self.scene_targets.get(sid, 0) <= 0):
+            self.tick(time.monotonic() if now is None else now)
+            self._effect_phase_bias[sid] = -self.beat_phase
         if (scene.get("kind") or "scene") == "scene":
             self.tick(time.monotonic() if now is None else now)
             for other_id, other in self.scenes.items():
@@ -581,6 +588,8 @@ class DMXEngine:
         self._flash_modes.pop(sid, None)
         self._ramps.pop((sid, "flash"), None)
         self._flash_order.pop(sid, None)
+        if fade is None and self.scene_targets.get(sid) == 0 and (sid, "scene") in self._ramps:
+            fade = 0  # repeated Stop while already fading out: snap off
         if fade is None:
             fade = self.scenes[sid].get("fade_out_s")
         if fade is None:
@@ -786,7 +795,7 @@ class DMXEngine:
             self.manual.clear()
             self._muted.clear()
             self._manual_order.clear()
-            self._ramps = {k: v for k, v in self._ramps.items() if k[1] == "scene"}
+            self._ramps = {k: v for k, v in self._ramps.items() if k[1] in ("scene", "flash")}
 
     def start_fixture_test(self, fixture_id: int | str, dim: int = 50, ttl_s: float = 20.0, now: float | None = None) -> dict:
         if isinstance(fixture_id, bool):

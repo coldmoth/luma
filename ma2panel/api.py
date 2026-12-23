@@ -8,6 +8,7 @@ import io
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -18,7 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import diagnostic_upload
+from . import diagnostic_upload, artnet_diag
 
 from fastapi import Request
 from fastapi.responses import JSONResponse, Response
@@ -534,6 +535,60 @@ def register(app, c, is_loopback):
             return False
 
     app.state.auto_diag_report = auto_diag_report
+    client_error_last = [-1e9]
+
+    def _origin_ok(headers):
+        origins, hosts = headers.getlist("origin"), headers.getlist("host")
+        if not origins:
+            return True
+        if len(origins) != 1 or len(hosts) != 1:
+            return False
+        try:
+            origin, host = urlsplit(origins[0]), urlsplit("//" + hosts[0])
+            if origin.scheme not in {"http", "https"}:
+                return False
+            for url in (origin, host):
+                if (not url.hostname or url.username is not None or url.path or url.query or url.fragment
+                        or url.netloc.endswith(":")):
+                    return False
+            local = {"localhost", "127.0.0.1"}
+            return ((origin.hostname, origin.port) == (host.hostname, host.port)
+                    or (origin.hostname in local and host.hostname in local))
+        except ValueError:
+            return False
+
+    def _clean(value, limit):
+        text = re.sub(r"[\x00-\x1f\x7f]+", " ", "" if value is None else str(value)).strip()
+        return mask(text)[:limit]
+
+    @app.post("/api/diag/client-error")
+    async def client_error(request: Request):
+        # Same contract as the Art-Net mode: same-origin, <= 2048 bytes, one report per 5 s.
+        if not _origin_ok(request.headers):
+            return JSONResponse({"ok": False, "err": "Origin not allowed"}, status_code=403)
+        raw = bytearray()
+        async for chunk in request.stream():
+            if len(raw) + len(chunk) > 2048:
+                return JSONResponse({"ok": False, "err": "Request body must be at most 2048 bytes"}, status_code=400)
+            raw.extend(chunk)
+        try:
+            body = json.loads(raw) if raw else {}
+        except ValueError:
+            return JSONResponse({"ok": False, "err": "Invalid JSON"}, status_code=400)
+        if not isinstance(body, dict):
+            return JSONResponse({"ok": False, "err": "Expected JSON object"}, status_code=400)
+        now = time.monotonic()
+        if now - client_error_last[0] < 5:
+            return JSONResponse({"ok": False, "err": "Too many client error reports"}, status_code=429)
+        client_error_last[0] = now
+        code = _clean(body.get("code"), 64) or "unknown"
+        detail = _clean(body.get("detail"), 500)
+        detail = re.sub(r"\"[^\"]*\"|'[^']*'", "<redacted>", detail)
+        detail = artnet_diag._sanitize_text(detail)
+        errors.append({"t": time.strftime("%Y-%m-%d %H:%M:%S"), "level": "ERROR",
+                       "msg": f"client:{code}: {detail or code}", "hint": ""})
+        await auto_diag_report(f"client:{code}")
+        return {"ok": True}
 
     @app.post("/api/diag/link_test")
     async def link_test(request: Request):

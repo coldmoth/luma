@@ -1,13 +1,17 @@
 """LUMA WebSocket/HTTP frontend for a standalone Art-Net or sACN show."""
 import argparse
 import asyncio
+from collections import deque
 from contextlib import asynccontextmanager, suppress
 from copy import deepcopy
 from datetime import datetime, timezone
 import json
+import logging
 import math
+import os
 from pathlib import Path
 import re
+import sys
 import time
 from urllib.parse import urlsplit
 import uuid
@@ -18,7 +22,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .artnet_settings import (effective_artnet_settings, open_browser_when_ready, register_artnet_restart, register_mode_api, save_artnet_settings)
 from .safety import read_settings_pair
-from .artnet_diag import ArtNetDiagUploader, build_artnet_relay_report, sniff_dmx
+from .artnet_diag import ArtNetDiagUploader, _sanitize_text, build_artnet_relay_report, sniff_dmx
 from .artnet_driver import ArtNetTransport, DMXEngine, SCENE_KINDS, number
 from .color_palette import normalize_custom_colors
 from .group_masters import sanitize_desk_pages, prune_scene_pages
@@ -50,6 +54,7 @@ from .actions import list_action_specs
 from .commands import FULL, READINESS_ACTIONS, SIMPLE
 from .diagnostic_upload import UploadError
 from .update import version as panel_version
+from . import browser_update
 
 
 PLAN_SAVES = {"hall_save": save_hall, "truss_save": save_truss, "focus_marker_save": save_focus_marker}
@@ -94,6 +99,38 @@ ACTIONS["general"].update(dict.fromkeys(sorted((FULL | SIMPLE) - set().union(*AC
 for actions in ACTIONS.values():
     for name in actions.keys() - SUPPORTED:
         actions[name] = {"code": "unsupported", "message": "Не поддерживается в режиме Art-Net"}
+
+
+def _finite(obj, _seen=None):
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else 0.0
+    if isinstance(obj, (dict, list, tuple)):
+        _seen = set() if _seen is None else _seen
+        if id(obj) in _seen:
+            return None
+        _seen.add(id(obj))
+        try:
+            if isinstance(obj, dict):
+                return {k: _finite(v, _seen) for k, v in obj.items()}
+            return [_finite(v, _seen) for v in obj]
+        finally:
+            _seen.discard(id(obj))
+    return obj
+
+
+def _dumps_safe(obj):
+    """Compact JSON that never contains NaN/Infinity (JSON.parse would reject them)."""
+    try:
+        return json.dumps(obj, separators=(",", ":"), allow_nan=False)
+    except (ValueError, RecursionError):
+        return json.dumps(_finite(obj), separators=(",", ":"), allow_nan=False)
+
+
+_TELEMETRY_KEYS = ("status", "shown", "running")
+
+
+SCENE_BROADCAST_ACTIONS = frozenset({"scene_go", "scene_off", "scene_fader", "scene_flash_start", "scene_flash_stop",
+                                     "scene_flash_ping", "blackout", "blackout_clear"})
 
 
 def _origin_allowed(headers):
@@ -399,6 +436,25 @@ class _Show:
         self.flash_owners = {}
         self.test_owner = None
         self.clients = {}
+        self.events = deque(maxlen=100)
+        self.errors = deque(maxlen=100)
+        self.error_hook = None
+
+    def record(self, action, ok, err=None, msg=""):
+        entry = {"t": time.strftime("%Y-%m-%d %H:%M:%S"), "a": _sanitize_text(action), "ok": bool(ok),
+                 "err": _sanitize_text(err) if err else None, "msg": _sanitize_text(msg)}
+        self.events.append(entry)
+        if not ok:
+            self.errors.append(entry)
+        return entry
+
+    def record_error(self, action, err, msg="", *, report=True):
+        self.record(action, False, err, msg or err)
+        if report and self.error_hook is not None:
+            try:
+                self.error_hook(f"{action}")
+            except Exception:
+                logging.getLogger(__name__).exception("auto diagnostics hook failed")
 
     @property
     def revision(self):
@@ -502,18 +558,37 @@ class _Show:
                 "panel_running": {sid: True for sid, on in running.items() if on},
                 "flashing": sorted(e.flashing), "faders": e.scene_faders}
 
+    @staticmethod
+    def _evict(queue):
+        while not queue.empty():
+            queue.get_nowait()
+        queue.put_nowait(None)
+
+    def enqueue(self, queue, text, telemetry):
+        """Non-blocking enqueue; sheds oldest telemetry before touching command replies."""
+        if queue.full():
+            items = queue._queue
+            for i, item in enumerate(items):
+                if item is not None and item[0]:
+                    del items[i]
+                    break
+            else:
+                if telemetry:
+                    return False
+                # Sustained overflow of non-droppable frames: drop the stalled client.
+                self.clients.pop(queue, None)
+                self._evict(queue)
+                return False
+        queue.put_nowait((telemetry, text))
+        return True
+
     def broadcast(self, message):
         if not self.clients:
             return
-        text = json.dumps(message, separators=(",", ":"), allow_nan=False)
+        text = _dumps_safe(message)
+        telemetry = any(key in message for key in _TELEMETRY_KEYS)
         for queue in tuple(self.clients):
-            if queue.full():
-                # Never let a stalled tablet delay DMX or the flash watchdog.
-                self.clients.pop(queue)
-                queue.get_nowait()
-                queue.put_nowait(None)
-            else:
-                queue.put_nowait(text)
+            self.enqueue(queue, text, telemetry)
 
     def command(self, msg, selected, owner):
         e = self.engine
@@ -710,6 +785,10 @@ class _Show:
         error = None if sent else "UDP send failed"
         if error != self.output_error:
             self.output_error = error
+            if error:
+                self.record_error("flush", error)
+            else:
+                self.record("flush", True, None, "UDP send recovered")
             self.broadcast(self.status())
             self.broadcast(self.light(frames))
             self.broadcast(self.scenes())
@@ -717,44 +796,66 @@ class _Show:
 
     async def output_loop(self):
         e = self.engine
-        previous, last_update = None, 0
+        previous, last_update, last_light = None, 0, 0
+        light_pending = False
         scene_state = None
         status_state = None
+        merger_error = None
+        last_loop_error = (None, 0.0)
         while True:
-            now = time.monotonic()
-            expired = e.tick(now)
-            if self.test_owner is not None and e._fixture_test is None:
-                self.test_owner = None
-                expired = True
-            for sid in self.flash_owners.keys() - e.flashing.keys():
-                self.flash_owners.pop(sid)
-            frames = self.render_merged(now)
-            self.flush(frames, now, force=expired)
-            if expired:
-                self.broadcast(self.status())
-                self.broadcast(self.light(frames))
-            changed = previous != frames
-            previous = frames
-            state = (dict(e.scene_faders), dict(e.scene_running), set(e.flashing), dict(e.flash_levels), e.master, e.bpm, e.speed_master, e.blackout)
-            mstat = self.merger.status(now)
-            current_status = (mstat["enabled"], mstat["active"], tuple(mstat["sources"]), mstat["error"],
-                              e.manual_override_state())
-            status_changed = current_status != status_state
-            if status_changed:
-                status_state = current_status
+            try:
+                now = time.monotonic()
+                expired = e.tick(now)
+                if self.test_owner is not None and e._fixture_test is None:
+                    self.test_owner = None
+                    expired = True
+                for sid in self.flash_owners.keys() - e.flashing.keys():
+                    self.flash_owners.pop(sid)
+                frames = self.render_merged(now)
+                self.flush(frames, now, force=expired)
+                changed = previous != frames
+                previous = frames
+                state = (dict(e.scene_faders), dict(e.scene_running), set(e.flashing), dict(e.flash_levels), e.master, e.bpm, e.speed_master, e.blackout)
+                mstat = self.merger.status(now)
+                if mstat["error"] != merger_error:
+                    merger_error = mstat["error"]
+                    if merger_error:
+                        self.record_error("merger", merger_error)
+                current_status = (mstat["enabled"], mstat["active"], tuple(mstat["sources"]), mstat["error"],
+                                  e.manual_override_state())
+                status_changed = current_status != status_state
+                if status_changed:
+                    status_state = current_status
+                scenes_due = expired or status_changed or scene_state != state or now - last_update >= 1
+                light_pending = light_pending or changed
+                light_due = scenes_due or (light_pending and now - last_light >= 0.08)
                 if self.clients:
-                    self.broadcast(self.status())
-            if changed or status_changed or scene_state != state or now - last_update >= 1:
-                if self.clients:
-                    self.broadcast(self.light(frames))
-                    self.broadcast(self.scenes())
-                scene_state, last_update = state, now
+                    if expired or status_changed:
+                        self.broadcast(self.status())
+                    if light_due:
+                        self.broadcast(self.light(frames))
+                        light_pending, last_light = False, now
+                    if scenes_due:
+                        self.broadcast(self.scenes())
+                if scenes_due:
+                    scene_state, last_update = state, now
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                text = f"{type(exc).__name__}: {exc}"
+                mono = time.monotonic()
+                if last_loop_error[0] != text or mono - last_loop_error[1] >= 5:
+                    logging.getLogger(__name__).exception("Art-Net output loop error")
+                    self.record_error("output_loop", text)
+                    last_loop_error = (text, mono)
+                await asyncio.sleep(0.1)
+                continue
             await asyncio.sleep(max(0, 1 / self.transport.fps - (time.monotonic() - now)))
 
 
 async def _write(ws, queue):
-    while (text := await queue.get()) is not None:
-        await ws.send_text(text)
+    while (item := await queue.get()) is not None:
+        await ws.send_text(item[1])
     await ws.close(code=1013)
 
 
@@ -778,7 +879,8 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
                       merge_in: bool = False, merge_mode: str = "htp", merge_port: int = 6454,
                       state_path: Path | None = None, shows_dir: Path | None = None,
                       static_dir: Path | None = None, bind_host: str = "0.0.0.0",
-                      settings_path: Path | None = None, hall_trial: bool = False) -> FastAPI:
+                      settings_path: Path | None = None, hall_trial: bool = False,
+                      auto_diag_upload: bool | None = None) -> FastAPI:
     active_plan = plan if plan is not None else default_empty_plan()
     engine = _ArtNetEngine(active_plan, state_path)
     _check_universe_offset([u for u, *_ in engine.patch.values()], protocol, universe_offset)
@@ -787,10 +889,23 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
     merger = ArtNetInMerger(enabled=merge_in, mode=merge_mode, listen_port=merge_port,
                             universe_offset=universe_offset)
     show = _Show(engine, transport, merger)
+    show.error_hook = lambda reason: auto_diag_report(reason)
     library_dir = Path(shows_dir) if shows_dir else (
         Path(state_path).parent / "shows" if state_path else Path.home() / ".luma" / "artnet-shows"
     )
     diag_uploader = ArtNetDiagUploader()
+    if auto_diag_upload is None:
+        auto_diag_upload = True
+        if settings_path is not None:
+            try:
+                auto_diag_upload = read_settings_pair(Path(settings_path))[0].get("auto_diag_upload", True) is not False
+            except Exception:
+                pass
+    auto_diag_upload = bool(auto_diag_upload) and not dry_run
+    auto_diag_last = [-1e9]
+    diag_tasks = set()
+    client_error_last = [-1e9]
+    program_root = Path(__file__).resolve().parents[1]
     last_sniff = None
     last_sniff_at = None
     sniff_task = None
@@ -798,10 +913,16 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
     @asynccontextmanager
     async def lifespan(app):
         task = asyncio.create_task(show.output_loop())
+        orphan = asyncio.create_task(browser_update.watch_orphan(app, program_root))
         try:
             yield
         finally:
             task.cancel()
+            orphan.cancel()
+            with suppress(asyncio.CancelledError):
+                await orphan
+            for pending in tuple(diag_tasks):
+                pending.cancel()
             with suppress(asyncio.CancelledError):
                 await task
             merger.close()
@@ -810,10 +931,78 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
     app = FastAPI(lifespan=lifespan)
     app.state.instance = uuid.uuid4().hex
     app.state.exit_code = 0
+    app.state.updating = bool(os.environ.get('MA2_UPDATE_ID'))
+    app.state.update_hold = os.environ.get('MA2_UPDATE_ID')
+    app.state.server = None
+    app.state.update_launch = None
     loopback = register_mode_api(app, settings_path, 'artnet', hall_trial)
     register_artnet_restart(app, loopback)
+
+    def updating():
+        if app.state.updating and app.state.update_hold:
+            current = browser_update.status(program_root)
+            if current.get('id') == app.state.update_hold and current['phase'] in browser_update.TERMINAL:
+                app.state.updating = False
+        return app.state.updating
+
+    def update_busy():
+        return bool(updating() or (sniff_task is not None and not sniff_task.done()) or diag_uploader._sending)
+
+    async def update_gate(*, restart=False):
+        if update_busy():
+            return False
+        app.state.updating = True  # no await between the check and closing the gate
+        return True
+
+    def update_reopen():
+        app.state.updating = False
+        app.state.update_hold = None
+
+    def update_stop():
+        app.state.exit_code = 0  # code 3 is the mode switch, not an external update
+        if app.state.server is not None:
+            app.state.server.should_exit = True
+
+    def update_health():
+        return {'version': panel_version(program_root), 'pid': os.getpid(), 'instance': app.state.instance,
+                'operation': os.environ.get('MA2_UPDATE_ID', '')}
+
+    browser_update.register(app, program_root, lambda request: bool(
+        request.client and request.client.host in ('127.0.0.1', '::1')), update_gate, update_reopen, update_stop,
+        update_health, lambda: app.state.update_launch, update_busy, settings_path=settings_path)
     app.state.engine, app.state.transport, app.state.merger, app.state.show = engine, transport, merger, show
     app.state.diagnostic_uploader = diag_uploader
+
+    def auto_diag_report(reason: str):
+        if dry_run or auto_diag_upload is not True or diag_uploader._sending:
+            return
+        now = time.monotonic()
+        if now - auto_diag_last[0] < 900:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        auto_diag_last[0] = now
+        recent = "; ".join(f"{err['a']}: {err['err'] or err['msg']}" for err in list(show.errors)[-3:])
+        note = f"auto:{reason} recent errors: {recent}"
+
+        async def upload():
+            try:
+                frames = show.render_merged(time.monotonic())
+                status_info = {**show.artnet(), "universes": {str(u): list(d) for u, d in frames.items()}}
+                report = build_artnet_relay_report(
+                    status=status_info, plan=engine.plan, sniff=last_sniff, note=note,
+                    panel_version=panel_version(Path(__file__).resolve().parents[1]))
+                await asyncio.to_thread(diag_uploader.queue, str(uuid.uuid4()), report)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logging.getLogger(__name__).debug("auto diagnostic upload failed", exc_info=True)
+
+        task = loop.create_task(upload())
+        diag_tasks.add(task)
+        task.add_done_callback(diag_tasks.discard)
 
     @app.websocket("/ws")
     async def websocket(ws: WebSocket):
@@ -823,7 +1012,7 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
         await ws.accept()
         selected, queue = [], asyncio.Queue(maxsize=64)
         for frame in (show.status(), show.config(), show.light(), {"history": []}, show.scenes(), {"chaser_draft": None}):
-            queue.put_nowait(json.dumps(frame))
+            queue.put_nowait((False, _dumps_safe(frame)))
         show.clients[queue] = selected
         writer = asyncio.create_task(_write(ws, queue))
         try:
@@ -834,14 +1023,21 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
                     msg = {}
                 if not isinstance(msg, dict):
                     msg = {}
+                if not isinstance(msg.get("a"), str):
+                    msg = {**msg, "a": ""}
                 ack = {"a": msg.get("a"), "request_id": msg.get("request_id")}
+
+                def send_ack(payload):
+                    if queue in show.clients:
+                        show.enqueue(queue, _dumps_safe(payload), False)
                 try:
                     result = show.command(msg, selected, queue)
                     sent = (msg["a"] not in OUTPUT_ACTIONS
                             or show.flush(show.render_merged(time.monotonic()), time.monotonic(), force=True))
                 except (KeyError, ValueError, TypeError, OSError, OverflowError) as exc:
                     ack.update(ok=False, outcome="failed", err=str(exc), code="action_failed")
-                    await queue.put(json.dumps(ack))
+                    show.record_error(str(msg.get("a")), f"{type(exc).__name__}: {exc}", report=False)
+                    send_ack(ack)
                     continue
                 if sent:
                     ack.update(ok=True, outcome="sent", command_evidence=["sent"])
@@ -850,7 +1046,10 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
                 else:
                     ack.update(ok=False, outcome="failed", command_evidence=["failed"],
                                err=show.output_error, code="action_failed")
-                await queue.put(json.dumps(ack))
+                    show.record_error(str(msg.get("a")), show.output_error or "send failed", report=False)
+                send_ack(ack)
+                if msg["a"] in SCENE_BROADCAST_ACTIONS:
+                    show.broadcast(show.scenes())
                 # Local state changes survive a failed send and will be retried on the next tick.
                 if msg["a"] in EDITS or msg["a"] in {"effect_tune", "chaser_update"}:
                     show.broadcast(show.config())
@@ -941,16 +1140,30 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
             "version": panel_version(Path(__file__).resolve().parents[1]),
             "ma2": mode_label,
             "driver": "artnet",
-            "errors": [],
+            "errors": list(show.errors),
         }
 
     @app.get("/api/log")
     async def diag_log():
-        return []
+        return list(show.events)
 
     @app.get("/api/diag/upload")
     async def diag_status():
-        return {**diag_uploader.status(), **sniff_status()}
+        return {**diag_uploader.status(), **sniff_status(), "auto_diag_upload": auto_diag_upload}
+
+    @app.post("/api/diag/client-error")
+    async def diag_client_error(request: Request):
+        if not _origin_allowed(request.headers):
+            raise HTTPException(403, "Origin not allowed")
+        body = await _json_object(request, limit=2048)
+        now = time.monotonic()
+        if now - client_error_last[0] < 5:
+            raise HTTPException(429, "Too many client error reports")
+        client_error_last[0] = now
+        code = _sanitize_text(body.get("code"))[:64] or "unknown"
+        detail = _sanitize_text(body.get("detail"))[:500]
+        show.record_error(f"client:{code}", detail or code, detail or code)
+        return {"ok": True}
 
     @app.post("/api/diag/queue")
     async def diag_queue(request: Request):
@@ -968,7 +1181,7 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
             result = await asyncio.to_thread(diag_uploader.queue, body["report_id"], report)
         except UploadError as exc:
             raise HTTPException(409 if exc.code == "busy" else 400, exc.code) from exc
-        return {**result, **sniff_status()}
+        return {**result, **sniff_status(), "auto_diag_upload": auto_diag_upload}
 
     @app.post("/api/artnet/config")
     async def configure_artnet(request: Request):
@@ -1259,6 +1472,7 @@ def run_artnet_server(argv, *, settings_path: Path | None = None):
         plan = json.loads(args.plan.read_text(encoding="utf-8-sig"))
     else:
         plan = default_empty_plan()
+    browser_update.recover_pending(Path(__file__).resolve().parents[1])
     app = create_artnet_app(plan, target_host=pick(args.artnet_host, cfg['host']),
         protocol=pick(args.artnet_protocol, cfg['protocol']), dry_run=pick(args.dry_run, cfg['dry_run']),
         universe_offset=pick(args.universe_offset, cfg['universe_offset']),
@@ -1268,6 +1482,7 @@ def run_artnet_server(argv, *, settings_path: Path | None = None):
     app.state.merger.configure(timeout_s=merge_cfg['timeout_s'], source_filter=merge_cfg['source_filter'])
     server = uvicorn.Server(uvicorn.Config(app, host=bind_host, port=port, log_level='info'))
     app.state.server = server
+    app.state.update_launch = {'args': [a for a in sys.argv[1:] if a != '--open-browser'], 'ports': [port]}
     async def serve():
         task = asyncio.create_task(open_browser_when_ready(server, port, '/')) if args.open_browser and bind_host in ('127.0.0.1', '0.0.0.0', 'localhost') else None
         try:

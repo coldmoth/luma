@@ -1,7 +1,7 @@
 import { BridgeError } from "./errors.mjs";
 import { deskConfigSnapshot, groupMastersSnapshot } from "./model.mjs";
 
-export const sceneLaunchAction = (s, active) => (s.kind || "scene") === "layer" && active === true ? "scene_off" : "scene_go";
+export const sceneLaunchAction = (s, active) => ["layer", "chaser"].includes(s.kind || "scene") && active === true ? "scene_off" : "scene_go";
 export const groupPlaybackScenes = scenes => ["scene", "layer", "flash", "chaser"].map(kind => ({key: kind, kind, scenes: scenes.filter(s => (s.kind || "scene") === kind)})).filter(g => g.scenes.length);
 const issue = (code) => ({ code });
 export const isArtNetDriver = (status) => status?.driver === "artnet";
@@ -87,7 +87,26 @@ export class BridgeClient {
     this.selectionSyncPromise = null;
     this.dimReadbackFloor = -Infinity;
     this.lastReadbackAt = -Infinity;
+    this.lastClientErrorAt = -Infinity;
     this.prefix = globalThis.crypto?.randomUUID?.() || String(Date.now());
+  }
+  reportClientError(code, err) {
+    const now = Date.now();
+    if (now - this.lastClientErrorAt < 30000) return;
+    this.lastClientErrorAt = now;
+    if (typeof fetch !== "function") return;
+    try {
+      Promise.resolve(
+        fetch("/api/diag/client-error", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            code,
+            detail: String(err?.message || err).slice(0, 200),
+          }),
+        }),
+      ).catch(() => {});
+    } catch {}
   }
   getSnapshot = () => this.state;
   subscribe = (fn) => {
@@ -161,11 +180,16 @@ export class BridgeClient {
     socket.onmessage = (e) => {
       if (this.socket !== socket) return;
       this.lastMessageAt = Date.now();
+      let parsed;
       try {
-        this.receive(JSON.parse(e.data));
-      } catch {
+        parsed = JSON.parse(e.data);
+      } catch (err) {
+        console.error("LUMA WS JSON parse error", err);
+        this.reportClientError("ws_json_parse", err);
         this.publish({ error: new BridgeError(issue("response_invalid")) });
+        return;
       }
+      this.receive(parsed);
     };
     socket.onclose = () => {
       if (this.socket !== socket) return;
@@ -226,6 +250,33 @@ export class BridgeClient {
     });
   }
   receive(message) {
+    let receiveError = null;
+    try {
+      this._applyMessage(message);
+    } catch (err) {
+      receiveError = err;
+    }
+    if (message && typeof message === "object" && "ok" in message) {
+      try {
+        this._settleAck(message);
+      } catch (err) {
+        if (!receiveError) receiveError = err;
+      }
+    }
+    if (receiveError) {
+      console.error("LUMA WS receive error", receiveError);
+      this.reportClientError("ws_receive_error", receiveError);
+      try {
+        this.publish({ error: new BridgeError(issue("response_invalid")) });
+      } catch (pubErr) {
+        console.error("LUMA WS error publish failed", pubErr);
+      }
+    }
+  }
+  _applyMessage(message) {
+    if (!message || typeof message !== "object") {
+      throw new TypeError("Invalid bridge message");
+    }
     this.lastMessageAt = Date.now();
     if (this.state.connectionStale) this.publish({ connectionStale: false, staleAgeSec: 0, bridgePhase: "connecting" });
     const oldStatus = this.state.status;
@@ -354,16 +405,40 @@ export class BridgeClient {
     if (Array.isArray(message.flashing))
       patch.flashing = message.flashing;
     for (const key of ["running", "running_meta"])
-      if (message[key]) patch[key] = { ...(patch[key] ?? this.state[key]), ...message[key] };
-    if (message.running_meta && !isArtNetDriver(patch.status ?? oldStatus))
-      for (const [id, meta] of Object.entries(message.running_meta))
+      if (message[key] && typeof message[key] === "object") patch[key] = { ...(patch[key] ?? this.state[key]), ...message[key] };
+    if (message.running_meta && typeof message.running_meta === "object" && !isArtNetDriver(patch.status ?? oldStatus))
+      for (const [id, meta] of Object.entries(message.running_meta)) {
+        if (!meta || typeof meta !== "object") continue;
         if (meta.source === "artnet") patch.running_meta[id] = { ...meta, freshness: "stale" };
+      }
+    if (message.config && Array.isArray(message.config.scenes)) {
+      const validSceneIds = new Set(
+        message.config.scenes
+          .filter((s) => s && s.id != null)
+          .map((s) => String(s.id)),
+      );
+      for (const key of ["faders", "running", "running_meta"]) {
+        const current = patch[key] ?? this.state[key];
+        if (!current || typeof current !== "object") continue;
+        const pruned = {};
+        let changed = false;
+        for (const [id, val] of Object.entries(current)) {
+          if (validSceneIds.has(id)) pruned[id] = val;
+          else {
+            changed = true;
+            if (key === "running_meta") this.receipts.running_meta.delete(id);
+          }
+        }
+        if (changed) patch[key] = pruned;
+      }
+    }
     if (message.panel_running && Object.getPrototypeOf(message.panel_running) === Object.prototype)
       patch.panel_running = { ...message.panel_running };
     for (const key of ["values_meta", "running_meta"])
-      if (patch[key])
+      if (patch[key] && typeof patch[key] === "object")
         for (const [id, meta] of Object.entries(patch[key])) {
           if (key === "values_meta" && (id === "live_at" || id === "live_age")) continue;
+          if (!meta || typeof meta !== "object") continue;
           const old = this.receipts[key].get(id);
           if (!old || old.updated_at !== meta.updated_at)
             this.receipts[key].set(id, {
@@ -414,6 +489,7 @@ export class BridgeClient {
         for (const key of request.liveColorKeys ?? []) fadingColorKeys.add(key);
     }
     for (const [id, attrs] of Object.entries(patch.shown || {})) {
+      if (!attrs || typeof attrs !== "object") continue;
       for (const [key,value] of Object.entries(attrs)) {
         const sentKey = `sent:${id}:${key}`;
         const meta = merged.values_meta?.[sentKey];
@@ -424,12 +500,13 @@ export class BridgeClient {
         patch.history[id] = {...patch.history[id], [key]: {value, quality:online && meta.freshness === "fresh" ? "pending" : "unconfirmed",sentAt:prevEntry?.sentAt ?? Date.now(),basisAt:Date.now(),intent:"absolute",requestId:prevEntry?.requestId,ackAt:prevEntry?.ackAt,ackReadbackAt:prevEntry?.ackReadbackAt}};
       }
     }
-    if (patch.live && merged.values_meta?.live?.source === source) {
+    if (patch.live && typeof patch.live === "object" && merged.values_meta?.live?.source === source) {
       const { live: sharedMeta, live_at: liveAt, live_age: liveAge } = merged.values_meta;
       const receiptAt = this.receipts.values_meta.get("live")?.at ?? Date.now();
       const liveTtlMs = Math.max(6000, Math.round((merged.status?.dmx_ttl || 6) * 1000));
       const cycleMs = Math.round((merged.status?.dmx_cycle_seconds || 0) * 1000);
       for (const [id,attrs] of Object.entries(patch.live)) {
+        if (!attrs || typeof attrs !== "object") continue;
         // Only old servers omit live_at. A missing fixture in a new map has no evidence.
         const liveMeta = liveAt == null ? sharedMeta : { ...sharedMeta, updated_at: liveAt[id] };
         // Server timestamps order samples. Only elapsed time crosses the clock boundary.
@@ -475,50 +552,65 @@ export class BridgeClient {
     if (typeof patch.master === "number" && this.newObservation("master",masterMeta,patch.master)) patch.masterEvidence = {value:patch.master, quality:online && masterMeta?.freshness === "fresh" ? (masterMeta.source === source ? "confirmed" : "pending") : "last"};
     else if (!showChanged && !patchChanged) patch.masterEvidence = {...this.state.masterEvidence, quality:(!online || ("master" in patch && patch.master == null) || (patch.values_meta && masterMeta?.freshness !== "fresh")) && this.state.masterEvidence.value != null ? "last" : this.state.masterEvidence.quality};
     this.publish(patch);
-    if ("ok" in message) {
-      const p = this.pending.get(message.request_id);
-      if (!p) return;
-      clearTimeout(p.timer);
-      this.pending.delete(message.request_id);
-      if (p.a === "blackout") this.publish({ blackoutPending: false });
-      const uncertain =
-        ["unknown", "partial", "failed"].includes(message.outcome) ||
-        (message.command_evidence || []).some((v) => v !== "sent");
-      if (p.a === "scene_go") {
-        if (Array.isArray(message.skipped_off) && message.skipped_off.length) {
-          this.publish({ skippedOff: message.skipped_off });
-        } else if (message.ok && !uncertain) {
-          this.publish({ skippedOff: [] });
-        }
+  }
+  _settleAck(message) {
+    const p = this.pending.get(message.request_id);
+    if (!p) return;
+    clearTimeout(p.timer);
+    this.pending.delete(message.request_id);
+    let publishErr = null;
+    const safePublish = (patch) => {
+      try {
+        this.publish(patch);
+      } catch (err) {
+        if (!publishErr) publishErr = err;
       }
-      if (isSupersededSliderReply(p.a, message)) {
-        p.resolve({ ...message, superseded: true });
-        return;
-      }
-      if (!message.ok || uncertain) this.invalidateRequest(message.request_id);
-      else this.markAckedRequest(message.request_id);
-      if (!message.ok || uncertain) {
-        const code = message.code ?? message.reason?.code ?? (message.conflict ? "plan_revision" : undefined) ??
-          (message.outcome === "unknown" || (message.command_evidence || []).includes("unknown") ? "command_unknown"
-            : message.outcome === "partial" ? "command_partial" : undefined);
-        const error = new BridgeError({ ...message, code });
-        this.publish({ error, feedback: null });
-        p.reject(error);
-      } else {
-        if (["plan_editing", "edit_begin", "edit_end", "highlight_ping", "scene_flash_ping"].includes(p.a)) {
-          p.resolve(message);
-          return;
-        }
-        this.publish({
-          feedback: {
-            a: message.a,
-            text: "Обработка мостом завершена; состояние — по readback",
-          },
-          error: null,
-        });
-        p.resolve(message);
+    };
+    if (p.a === "blackout") safePublish({ blackoutPending: false });
+    const uncertain =
+      ["unknown", "partial", "failed"].includes(message.outcome) ||
+      (message.command_evidence || []).some((v) => v !== "sent");
+    if (p.a === "scene_go") {
+      if (Array.isArray(message.skipped_off) && message.skipped_off.length) {
+        safePublish({ skippedOff: message.skipped_off });
+      } else if (message.ok && !uncertain) {
+        safePublish({ skippedOff: [] });
       }
     }
+    if (isSupersededSliderReply(p.a, message)) {
+      p.resolve({ ...message, superseded: true });
+      if (publishErr) throw publishErr;
+      return;
+    }
+    try {
+      if (!message.ok || uncertain) this.invalidateRequest(message.request_id);
+      else this.markAckedRequest(message.request_id);
+    } catch (err) {
+      if (!publishErr) publishErr = err;
+    }
+    if (!message.ok || uncertain) {
+      const code = message.code ?? message.reason?.code ?? (message.conflict ? "plan_revision" : undefined) ??
+        (message.outcome === "unknown" || (message.command_evidence || []).includes("unknown") ? "command_unknown"
+          : message.outcome === "partial" ? "command_partial" : undefined);
+      const error = new BridgeError({ ...message, code });
+      safePublish({ error, feedback: null });
+      p.reject(error);
+    } else {
+      if (["plan_editing", "edit_begin", "edit_end", "highlight_ping", "scene_flash_ping"].includes(p.a)) {
+        p.resolve(message);
+        if (publishErr) throw publishErr;
+        return;
+      }
+      safePublish({
+        feedback: {
+          a: message.a,
+          text: "Обработка мостом завершена; состояние — по readback",
+        },
+        error: null,
+      });
+      p.resolve(message);
+    }
+    if (publishErr) throw publishErr;
   }
   nextFlashToken() {
     return `${this.prefix}:flash:${++this.flashSerial}`;

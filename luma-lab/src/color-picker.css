@@ -1,0 +1,119 @@
+.show-color-picker {
+  --color-target: 34px;
+  --color-dot: 23px;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.show-color-picker.is-compact {
+  --color-target: 28px;
+  --color-dot: 19px;
+}
+.show-color-heading,
+.show-color-row,
+.show-color-saved {
+  display: flex;
+  align-items: center;
+}
+.show-color-heading {
+  gap: 8px;
+}
+.show-color-row {
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-top: 3px;
+}
+.show-color-choice,
+.show-color-plus,
+.show-color-remove,
+.show-color-manage {
+  color: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.show-color-choice,
+.show-color-plus,
+.show-color-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: var(--color-target);
+  min-height: var(--color-target);
+  padding: 3px;
+  border-radius: 999px;
+}
+.show-color-dot {
+  display: inline-block;
+  flex: none;
+  width: var(--color-dot, 23px);
+  height: var(--color-dot, 23px);
+  box-sizing: border-box;
+  border: 1px solid var(--line-strong, #666);
+  border-radius: 50%;
+}
+.show-color-choice[aria-pressed="true"] .show-color-dot {
+  outline: 2px solid var(--accent, #afa0ff);
+  outline-offset: 2px;
+}
+.show-color-plus {
+  border: 1px dashed var(--line-strong, #666);
+  font-size: 1.15rem;
+}
+.show-color-remove,
+.show-color-manage {
+  color: var(--muted, #aaa);
+}
+.show-color-manage {
+  padding: 4px;
+  text-decoration: underline;
+}
+.show-color-picker button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.show-color-picker button:focus-visible,
+.show-color-entry input:focus-visible {
+  outline: 2px solid var(--accent, #afa0ff);
+  outline-offset: 2px;
+}
+.show-color-popover {
+  display: grid;
+  gap: 8px;
+}
+.color-wheel.show-color-wheel {
+  position: relative;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, #fff, transparent 70%),
+    conic-gradient(from 90deg, red, #ff0, #0f0, #0ff, #00f, #f0f, red);
+  touch-action: none;
+  cursor: crosshair;
+  width: 136px;
+  height: 136px;
+  margin: 5px auto;
+}
+.show-color-wheel > span {
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  border: 2px solid white;
+  border-radius: 50%;
+  box-shadow: 0 0 4px #000;
+}
+.show-color-entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.show-color-entry input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--line-strong, #666);
+  border-radius: 6px;
+  background: var(--panel, #222);
+  color: inherit;
+  font: inherit;
+}

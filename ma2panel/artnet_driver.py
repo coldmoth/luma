@@ -1,3 +1,4 @@
+from .color_palette import normalize_custom_colors
 """Standalone DMX mixing and IPv4 output. Fixture and engine universes start at one."""
 from contextlib import suppress
 import copy
@@ -241,11 +242,23 @@ def _patch(fixture):
 
 
 class DMXEngine:
+    def save_custom_colors(self, raw):
+        colors = normalize_custom_colors(raw, strict=True)
+        previous = self.plan.get("custom_colors", [])
+        self.plan["custom_colors"] = colors
+        try:
+            self.save()
+        except Exception:
+            self.plan["custom_colors"] = previous
+            raise
+        return colors
+
     def __init__(self, plan: dict, state_path: Path | None = None):
         self.state_path = Path(state_path) if state_path else None
         self.plan = json.loads(json.dumps(plan, allow_nan=False))
         self.plan.setdefault("groups", [])
         self.plan["desk_pages"] = sanitize_desk_pages(self.plan.get("desk_pages", []))
+        self.plan["custom_colors"] = normalize_custom_colors(self.plan.get("custom_colors"))
         self.plan.setdefault("scenes", [])
         self.plan.setdefault("scene_fade", 1.0)
         self.fixtures = {int(f["id"]): f for f in self.plan["fixtures"]}
@@ -258,6 +271,7 @@ class DMXEngine:
                 raise ValueError("State belongs to a different show or patch")
             self.plan.update({k: saved[k] for k in ("groups", "scenes", "scene_fade")})
             self.plan["desk_pages"] = sanitize_desk_pages(saved.get("desk_pages", self.plan["desk_pages"]))
+            self.plan["custom_colors"] = normalize_custom_colors(saved.get("custom_colors", self.plan["custom_colors"]))
             if "locked_fixtures" in saved:
                 self.plan["locked_fixtures"] = saved["locked_fixtures"]
             for fid, pos in saved["positions"].items():
@@ -303,6 +317,7 @@ class DMXEngine:
         next_plan = json.loads(json.dumps(plan, allow_nan=False))
         next_plan.setdefault("groups", [])
         next_plan["desk_pages"] = sanitize_desk_pages(next_plan.get("desk_pages", []))
+        next_plan["custom_colors"] = normalize_custom_colors(next_plan.get("custom_colors"))
         next_plan.setdefault("scenes", [])
         next_plan.setdefault("scene_fade", 1.0)
         next_fixtures = {int(f["id"]): f for f in next_plan["fixtures"]}
@@ -366,6 +381,7 @@ class DMXEngine:
             "fixtures": json.loads(json.dumps(self.plan["fixtures"])),
             "groups": json.loads(json.dumps(self.plan["groups"])),
             "desk_pages": json.loads(json.dumps(self.plan.get("desk_pages", []))),
+            "custom_colors": list(self.plan.get("custom_colors", [])),
             "scenes": json.loads(json.dumps(self.plan["scenes"])),
         }
 
@@ -381,6 +397,7 @@ class DMXEngine:
             return
         state = {k: self.plan[k] for k in ("groups", "scenes", "scene_fade")}
         state["desk_pages"] = self.plan.get("desk_pages", [])
+        state["custom_colors"] = self.plan.get("custom_colors", [])
         state["locked_fixtures"] = {k: v.copy() for k, v in self._locked.items()}
         state.update(show_name=self.show_name, patch=self.patch_key(),
                      positions={str(fid): {k: f[k] for k in ("x", "y", "z", "rot") if k in f}

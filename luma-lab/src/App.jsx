@@ -21,6 +21,7 @@ import Inspector, { TactileCapsule } from "./Inspector.jsx";
 import InspectorDock, { useInspectorSize } from "./InspectorDock.jsx";
 import Scenes, { HallScenesPanel, RecordSceneModal } from "./Scenes.jsx";
 import LiveTopBar from "./desk/LiveTopBar.jsx";
+import ActiveOutputDrawer, { ActiveDrawerTrigger, getActiveOutputSummary } from "./ActiveOutputDrawer.jsx";
 import ChaserStudio from "./ChaserStudio.jsx";
 import BpmControl from "./BpmControl.jsx";
 import { recordTap } from "./bpm.mjs";
@@ -30,7 +31,7 @@ import ArtNetWizard from "./ArtNetWizard.jsx";
 import { ArtNetGuideContext } from "./ArtNetSettings.jsx";
 import useHotkeys from "./useHotkeys.jsx";
 import { fixtureLockSet, isFixtureLocked } from "./LockedFixturesBanner.jsx";
-import { activeCues, commonValue, displayValues, rgbToHex, resolveFollowTargets, parseNavState, formatNavHash } from "./model.mjs";
+import { commonValue, displayValues, rgbToHex, resolveFollowTargets, parseNavState, formatNavHash } from "./model.mjs";
 import { useLanguage } from "./Language.jsx";
 import { errorMessage } from "./errors.mjs";
 import { DEFAULT_UI_PREFS, normalizeUiPrefs } from "./uiPrefs.mjs";
@@ -52,7 +53,11 @@ export default function App() {
   const inspectorSize = useInspectorSize();
   const compactArtNetPill = inspectorSize.viewport >= 960 && inspectorSize.viewport <= 1480;
   const state = useSyncExternalStore(bridge.subscribe, bridge.getSnapshot);
-  const activeCueCount = activeCues(state).length;
+  const output = useMemo(() => getActiveOutputSummary(state), [state]);
+  const activeCueCount = output.activeScenes.length;
+  const activeOutputTone = activeCueCount ? "teal" : output.badgeCount ? "warning" : "neutral";
+  const [activeDrawerOpen, setActiveDrawerOpen] = useState(false);
+  const toggleActiveDrawer = () => setActiveDrawerOpen((open) => !open);
   const initialNav = useRef(null);
   if (!initialNav.current) {
     let storedPage, storedTab;
@@ -712,6 +717,8 @@ export default function App() {
     >
       {/* Unified Studio Top Bar (56px, full-width, centered navigation on >= 960px) */}
       {liveMode ? <LiveTopBar state={state} page={page} onNavigate={setPage}
+        activeOutputCount={output.badgeCount} activeOutputTone={activeOutputTone}
+        activeDrawerOpen={activeDrawerOpen} onOpenActiveDrawer={toggleActiveDrawer}
         deskPageId={deskPageId} onDeskPageChange={setDeskPageId}
         onBlackout={deskBlackout} onBlackoutClear={deskBlackout} navigationLocked={!!draft}
         onExitLive={() => { setPage(page); setLiveMode(false); }} /> : <header className="global-bar">
@@ -790,6 +797,7 @@ export default function App() {
                 key={id}
                 type="button"
                 aria-label={count ? `${label} (${count})` : label}
+                title={label}
                 aria-current={page === id ? "page" : undefined}
                 className={page === id ? "active" : ""}
                 onClick={() => setPage(id)}
@@ -870,6 +878,8 @@ export default function App() {
               />
             )}
           </span>
+          <ActiveDrawerTrigger count={output.badgeCount} tone={activeOutputTone}
+            isOpen={activeDrawerOpen} onClick={toggleActiveDrawer} />
           {isArtNetDriver(state.status) && (
             <button
               type="button"
@@ -879,7 +889,11 @@ export default function App() {
                 setSettingsTab("system");
                 setPage("settings");
               }}
-              title={state.status?.artnet?.error || t("artnet.outputModeHint")}
+              title={[
+                state.status?.artnet?.error || t("artnet.outputModeHint"),
+                state.status?.artnet?.merge_in?.enabled && t(state.status.artnet.merge_in.active
+                  ? "artnet.mergeShortOn" : "artnet.mergeShortWait"),
+              ].filter(Boolean).join(" · ")}
             >
               <span className="artnet-pill-dot" aria-hidden="true" />
               <span>
@@ -1429,6 +1443,11 @@ export default function App() {
           );
         })}
       </nav>}
+
+      <ActiveOutputDrawer isOpen={activeDrawerOpen} onOpenChange={setActiveDrawerOpen}
+        state={state} summary={output} bridge={bridge} isArtNet={artNetMode} onNavigate={setPage}
+        onSelectFixture={(id) => applySelection([id], null, { confirm: true })}
+        onClearManual={runProgrammerClear} clearManualDisabled={programmerClearDisabled} />
 
       {calibratingMarkerId && page === "hall" && (
         <FocusCalibrator

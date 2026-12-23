@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .commands import ActionError, patch_rows, validate_hall, validate_height_z, validate_truss_t, validate_trusses
 from .focus import validate_focus_markers
+from .color_palette import normalize_custom_colors
 from .group_masters import sanitize_desk_pages
 
 
@@ -96,6 +97,12 @@ def validate_auto_plan(data, prepared):
         sanitize_desk_pages(data.get("desk_pages", []))
     except ValueError as exc:
         raise ActionError("неверные данные плана: desk_pages") from exc
+
+    if "custom_colors" in data:
+        try:
+            data["custom_colors"] = normalize_custom_colors(data["custom_colors"], strict=True)
+        except ValueError as exc:
+            raise ActionError("неверные данные плана: custom_colors") from exc
 
     fixtures = rows("fixtures", "id", positive)
     for fixture in fixtures:

@@ -10,6 +10,7 @@ import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/Segme
 import { Action, Range } from "./ui.jsx";
 import { Icon } from "./Icons.jsx";
 import { bridge, isArtNetDriver } from "./client.mjs";
+import { ColorPalettePicker } from "./ColorPalettePicker.jsx";
 import ArtNetEffectStudio from "./ArtNetEffectStudio.jsx";
 import { useLanguage } from "./Language.jsx";
 import { errorMessage } from "./errors.mjs";
@@ -21,7 +22,6 @@ import {
   autoOrderFixtures,
   buildColorPatternSteps,
   buildColorMatrixPreview,
-  hexToPercentRgb,
   moveColorItem,
   buildDimmerPatternSteps,
   buildGroupPatternSteps,
@@ -171,7 +171,6 @@ export default function ChaserStudio({ state, editScene = null, onClose, onOverl
     DEFAULT_COLOR_SWATCHES[5],
   ]);
   const [includeDim, setIncludeDim] = useState(true);
-  const [customColor, setCustomColor] = useState("#ff44aa");
   const [colorDimLevel, setColorDimLevel] = useState(100);
   const [pickedGroups, setPickedGroups] = useState(() =>
     hallGroups.slice(0, 2).map((g) => g.id),
@@ -1170,19 +1169,8 @@ export default function ChaserStudio({ state, editScene = null, onClose, onOverl
                     {!lockColor ? (
                       <small className="muted">{t("chaser.dimOnlyHint")}</small>
                     ) : (
-                      <div className="chaser-swatch-row">
-                        {DEFAULT_COLOR_SWATCHES.map((sw) => (
-                          <button
-                            key={sw.id}
-                            type="button"
-                            className={`chaser-swatch ${lockedColor?.id === sw.id ? "active" : ""}`}
-                            style={{ "--sw": rgbToHex(sw.rgb) }}
-                            title={sw.label}
-                            aria-label={sw.label}
-                            onClick={() => setLockedColor(sw)}
-                          />
-                        ))}
-                      </div>
+                      <ColorPalettePicker state={state} bridge={bridge} selectedRgb={lockedColor?.rgb}
+                        onPick={setLockedColor} compact />
                     )}
                   </div>
                 </div>
@@ -1229,8 +1217,10 @@ export default function ChaserStudio({ state, editScene = null, onClose, onOverl
                       <button type="button" className="chaser-chip-act danger" aria-label={t("chaser.removeColor")} onClick={() => setPickedColors(prev => prev.filter((_, i) => i !== idx))}>×</button>
                     </div>)}</div>
                   </div>
-                  <div><strong>{t("chaser.addColor")}</strong><div className="chaser-color-options">{DEFAULT_COLOR_SWATCHES.map(sw => <button key={sw.id} type="button" className="chaser-mini-btn chaser-color-option" disabled={pickedColors.length >= 8} onClick={() => setPickedColors(prev => [...prev, sw])}><i style={{ background: rgbToHex(sw.rgb) }} />+ {t(`chaser.swatch.${sw.id}`)}</button>)}</div>
-                    <div className="chaser-custom-color"><label>{t("chaser.customColor")} <input type="color" value={customColor} onChange={e => setCustomColor(e.target.value)} /></label><Button size="sm" variant="secondary" label={t("chaser.addCustom")} isDisabled={pickedColors.length >= 8} onClick={() => setPickedColors(prev => [...prev, { id: `custom-${Date.now()}`, label: customColor.toUpperCase(), rgb: hexToPercentRgb(customColor), custom: true }])} /></div>
+                  <div>
+                    <strong>{t("chaser.addColor")}</strong>
+                    <ColorPalettePicker state={state} bridge={bridge} addDisabled={pickedColors.length >= 8}
+                      onPick={(color) => setPickedColors((prev) => prev.length < 8 ? [...prev, color] : prev)} compact />
                     {ma2ColorPresets.length > 0 && <><small>{t("chaser.ma2Presets")}</small><div className="chaser-color-options">{ma2ColorPresets.map(pr => <button key={pr.n} type="button" className="chaser-mini-btn" disabled={pickedColors.length >= 8} onClick={() => setPickedColors(prev => [...prev, { id: `p-${pr.n}`, label: pr.name || `4.${pr.n}`, preset: `4.${pr.n}`, rgb: [100, 100, 100] }])}>+ {pr.name || `4.${pr.n}`}</button>)}</div></>}
                   </div>
                   <div className="chaser-color-dim-opt"><SegmentedControl size="sm" layout="fill" label={t("chaser.includeDim")} value={includeDim ? "color_dim" : "color_only"} onChange={v => setIncludeDim(v === "color_dim")}><SegmentedControlItem value="color_only" label={t("chaser.colorOnlyMode")} /><SegmentedControlItem value="color_dim" label={t("chaser.colorDimMode")} /></SegmentedControl>

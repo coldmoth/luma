@@ -1,3 +1,4 @@
+import { ColorPalettePicker } from "./ColorPalettePicker.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
@@ -404,18 +405,8 @@ export default function ArtNetEffectStudio({ state, editScene = null, onClose, o
               </button>
             ))}
           </div>
-          <div className="artnet-swatch-picker">
-            {DEFAULT_COLOR_SWATCHES.map((sw) => (
-              <button
-                key={sw.id}
-                type="button"
-                className="artnet-swatch-dot"
-                style={{ backgroundColor: rgbToHex(sw.rgb) }}
-                title={sw.label}
-                onClick={() => setPalette((prev) => (prev.length < 12 ? [...prev, sw.rgb] : prev))}
-              />
-            ))}
-          </div>
+          <ColorPalettePicker state={state} bridge={bridge} addDisabled={palette.length >= 12}
+            onPick={({ rgb }) => setPalette((prev) => (prev.length < 12 ? [...prev, rgb] : prev))} compact />
           <Switch label={t("artnet.includeDimmer")} value={includeDim} onChange={setIncludeDim} />
           {includeDim && <Range label="Dimmer" value={dimLevel} min={0} max={100} step={5} suffix="%" onCommit={setDimLevel} />}
         </Card>
@@ -452,18 +443,8 @@ export default function ArtNetEffectStudio({ state, editScene = null, onClose, o
           <Range label={t("artnet.maxDim")} value={maxDim} min={0} max={100} step={5} suffix="%" onCommit={setMaxDim} />
           <Switch label={t("artnet.tintColor")} value={useAccentColor} onChange={setUseAccentColor} />
           {useAccentColor && (
-            <div className="artnet-swatch-picker">
-              {DEFAULT_COLOR_SWATCHES.map((sw) => (
-                <button
-                  key={sw.id}
-                  type="button"
-                  className={`artnet-swatch-dot ${accentRgb.join(",") === sw.rgb.join(",") ? "active" : ""}`}
-                  style={{ backgroundColor: rgbToHex(sw.rgb) }}
-                  title={sw.label}
-                  onClick={() => setAccentRgb(sw.rgb)}
-                />
-              ))}
-            </div>
+            <ColorPalettePicker state={state} bridge={bridge} selectedRgb={accentRgb}
+              onPick={({ rgb }) => setAccentRgb(rgb)} compact />
           )}
         </Card>
       )}
@@ -483,18 +464,8 @@ export default function ArtNetEffectStudio({ state, editScene = null, onClose, o
           <Switch label={t("artnet.strobeOverrideDim")} value={overrideDim} onChange={setOverrideDim} />
           <Switch label={t("artnet.tintColor")} value={useAccentColor} onChange={setUseAccentColor} />
           {useAccentColor && (
-            <div className="artnet-swatch-picker">
-              {DEFAULT_COLOR_SWATCHES.map((sw) => (
-                <button
-                  key={sw.id}
-                  type="button"
-                  className={`artnet-swatch-dot ${accentRgb.join(",") === sw.rgb.join(",") ? "active" : ""}`}
-                  style={{ backgroundColor: rgbToHex(sw.rgb) }}
-                  title={sw.label}
-                  onClick={() => setAccentRgb(sw.rgb)}
-                />
-              ))}
-            </div>
+            <ColorPalettePicker state={state} bridge={bridge} selectedRgb={accentRgb}
+              onPick={({ rgb }) => setAccentRgb(rgb)} compact />
           )}
         </Card>
       )}
@@ -503,18 +474,9 @@ export default function ArtNetEffectStudio({ state, editScene = null, onClose, o
         <Card variant="default" padding={3} className="artnet-effect-card">
           <Range label="Dimmer" value={dimLevel} min={10} max={100} step={5} suffix="%" onCommit={setDimLevel} />
           <Range label="White" value={blinderWhite} min={0} max={100} step={5} suffix="%" onCommit={setBlinderWhite} />
-          <div className="artnet-swatch-picker">
-            {[{ id: "warm_blinder", label: "Warm Blinder", rgb: [100, 86, 62] }, ...DEFAULT_COLOR_SWATCHES].map((sw) => (
-              <button
-                key={sw.id}
-                type="button"
-                className={`artnet-swatch-dot ${accentRgb.join(",") === sw.rgb.join(",") ? "active" : ""}`}
-                style={{ backgroundColor: rgbToHex(sw.rgb) }}
-                title={sw.label}
-                onClick={() => setAccentRgb(sw.rgb)}
-              />
-            ))}
-          </div>
+          <ColorPalettePicker state={state} bridge={bridge} selectedRgb={accentRgb}
+            swatches={[{ id: "warm_blinder", label: t("colorPalette.warmBlinder"), rgb: [100, 86, 62] }, ...DEFAULT_COLOR_SWATCHES]}
+            onPick={({ rgb }) => setAccentRgb(rgb)} compact />
           <div className="artnet-effect-row">
             <NumberInput label={t("artnet.blinderAttack")} value={attackS} min={0} max={5} step={0.05} onChange={(v) => { if (typeof v === "number") setAttackS(v); }} />
             <NumberInput label={t("artnet.blinderRelease")} value={releaseS} min={0} max={5} step={0.05} onChange={(v) => { if (typeof v === "number") setReleaseS(v); }} />

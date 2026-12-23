@@ -20,6 +20,7 @@ from .artnet_settings import (effective_artnet_settings, open_browser_when_ready
 from .safety import read_settings_pair
 from .artnet_diag import ArtNetDiagUploader, build_artnet_relay_report, sniff_dmx
 from .artnet_driver import ArtNetTransport, DMXEngine, SCENE_KINDS, number
+from .color_palette import normalize_custom_colors
 from .group_masters import sanitize_desk_pages, prune_scene_pages
 from .artnet_merge import ArtNetInMerger
 from .artnet_plan_ops import (
@@ -70,7 +71,7 @@ def _check_universe_offset(universes, protocol, offset):
         raise ValueError(f"Universe offset out of range: {errors}")
 
 
-EDITS = PLAN_EDITS | {"scene_page_set", "desk_pages_save", "group_save", "group_delete", "fixture_pos", "layout_save", "plan_save",
+EDITS = PLAN_EDITS | {"scene_page_set", "desk_pages_save", "custom_colors_save", "group_save", "group_delete", "fixture_pos", "layout_save", "plan_save",
          "scene_create", "scene_local_update", "scene_delete", "scene_rename", "scene_reorder",
          "scene_kind_set", "scene_fade_set", "scene_fade", "scene_set_fade",
          "chaser_create", "chaser_generate", "chaser_update", "effect_create", "effect_update"}
@@ -443,7 +444,7 @@ class _Show:
                            "hall": hall, "dmx_map": plan.get("dmx_map", {}),
                            "revision": self.revision, "show": e.show_name, "plan": plan.get("plan", {}),
                            "attrs": {"pan": {"min": -270, "max": 270}, "tilt": {"min": -135, "max": 135}},
-                           "presets": [], "pages": [1], "desk_pages": plan.get("desk_pages", []), "scene_order_version": 1, "scene_fade": plan["scene_fade"],
+                           "presets": [], "pages": [1], "desk_pages": plan.get("desk_pages", []), "custom_colors": normalize_custom_colors(plan.get("custom_colors")), "scene_order_version": 1, "scene_fade": plan["scene_fade"],
                            "plans": [],
                            "focus_markers": plan.get("focus_markers", plan.get("markers",
                                                        hall.get("focus_markers", hall.get("markers", [])))),
@@ -546,6 +547,10 @@ class _Show:
                 scene.update(previous)
                 raise
             self.version += 1
+        elif a == "custom_colors_save":
+            colors = e.save_custom_colors(msg.get("colors"))
+            self.version += 1
+            return {"custom_colors": colors}
         elif a == "desk_pages_save":
             pages = sanitize_desk_pages(msg.get("pages"))
             previous_pages = e.plan.get("desk_pages", [])
@@ -849,7 +854,7 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
                 # Local state changes survive a failed send and will be retried on the next tick.
                 if msg["a"] in EDITS or msg["a"] in {"effect_tune", "chaser_update"}:
                     show.broadcast(show.config())
-                if msg["a"] in PLAN_EDITS | {"scene_page_set", "desk_pages_save"}:
+                if msg["a"] in PLAN_EDITS | {"scene_page_set", "desk_pages_save", "custom_colors_save"}:
                     frames = show.render_merged(time.monotonic())
                     show.broadcast(show.light(frames))
                     show.broadcast(show.scenes())

@@ -8,7 +8,7 @@ FULL = {"scene_fade", "select_group", "select_fixtures", "dim", "color", "clear"
         "nudge", "jog", "aim", "move_start", "move", "zoom", "focus", "strobe", "preset_save", "preset_go", "preset_delete",
         "focus_marker_save", "focus_marker_delete", "focus_marker_calibrate", "focus_marker_predict", "focus_marker_go", "focus_follow",
         "truss_save", "truss_delete",
-        "bpm_set", "scene_flash_start", "scene_flash_stop", "scene_flash_ping", "scene_kind_set", "scene_reorder", "scene_page_set", "desk_pages_save",
+        "bpm_set", "scene_flash_start", "scene_flash_stop", "scene_flash_ping", "scene_kind_set", "scene_reorder", "scene_page_set", "desk_pages_save", "custom_colors_save",
         "group_master_set", "group_masters_reset",
         "chaser_create", "chaser_update", "chaser_generate",
         "chaser_draft_start", "chaser_draft_capture", "chaser_draft_add_scene",
@@ -34,7 +34,7 @@ PLAN_WRITES = (SLIDERS - {"master"}) | {"select_group", "select_fixtures", "stor
 LINK_REQUIRED = PLAN_WRITES | {"master", "bpm_set", "blackout", "page_go", "clear", "programmer_clear", "patch_apply", "rdm_identify", "show_save", "show_load", "show_new", "undo"}
 READINESS_ACTIONS = {
     "view": {"show_status", "shows_list"},
-    "plan": {"group_save", "group_delete", "desk_pages_save", "scene_page_set", "layout_save", "hall_save", "fixture_flag", "scene_fade", "scene_kind_set", "scene_reorder",
+    "plan": {"group_save", "group_delete", "desk_pages_save", "custom_colors_save", "scene_page_set", "layout_save", "hall_save", "fixture_flag", "scene_fade", "scene_kind_set", "scene_reorder",
              "preset_save", "preset_delete", "focus_marker_save", "focus_marker_delete",
              "focus_marker_calibrate", "focus_marker_predict",
              "truss_save", "truss_delete",

@@ -33,6 +33,7 @@ from .commands import (FULL, PLAN_WRITES, SIMPLE, SLIDERS, ActionError, apply_mo
                       head_lines, is_error_reply, load_config, movers, page_number, parse_executors, parse_executors_meta, parse_label, parse_running, scale,
                       absolute, check_dmx_map, check_uid, parse_address, parse_rdm_list, parse_type_footprints, parse_type_names, patch_plan, patch_rows, type_no, DMX_CANARY, DMX_CHUNK, dmx_lua, dmx_span, dmx_intervals, dmx_read_chunks, live_from_dmx, parse_dmx,
                       parse_positions, parse_ma2_objects, group_slot_empty, mirrored, pan_flip, rel_lines, select_line, store_lines, targets, unrecognised_lines, validate_hall, validate_height_z, validate_truss_t, validate_truss_payload)
+from .color_palette import normalize_custom_colors
 from .group_masters import (sanitize_desk_pages, prune_scene_pages,
                             normalize_group_master_value, build_group_masters_map)
 from .fixtures import merge_fixtures, parse_export, parse_group_export, save_config
@@ -248,7 +249,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
     operation = ContextVar("operation", default=None)
     bridge_epoch = uuid.uuid4().hex
     state["blackout_epoch"] = 0
-    config_writes = {"scene_page_set", "desk_pages_save", "scene_fade", "scene_kind_set", "scene_reorder", "layout_save", "hall_save", "fixture_flag", "group_save", "group_delete",
+    config_writes = {"scene_page_set", "desk_pages_save", "custom_colors_save", "scene_fade", "scene_kind_set", "scene_reorder", "layout_save", "hall_save", "fixture_flag", "group_save", "group_delete",
                      "preset_save", "preset_delete", "focus_marker_save", "focus_marker_delete", "focus_marker_calibrate",
                      "truss_save", "truss_delete",
                      "beam_home", "beam_invert", "dmx_map", "rdm_link",
@@ -342,6 +343,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 plans.append(name)
         return {"config": {**{k: cfg.get(k) for k in ("groups", "ma2groups", "ma2presets", "fixtures", "scenes", "plan", "hall", "presets", "attrs", "pages", "show", "fixtures_read", "dmx_map", "scene_order_version", "scene_fade", "ma2_layout")},
                            "desk_pages": cfg.get("desk_pages", []),
+                           "custom_colors": normalize_custom_colors(cfg.get("custom_colors")),
                            "focus_markers": cfg.get("focus_markers", []),
                            "trusses": cfg.get("trusses", []),
                            "dmx_map": {k: v for k, v in cfg.get("dmx_map", {}).items() if not v.get("stale") and not v.get("unsupported")},
@@ -981,7 +983,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             if why := link_block():
                 return why
             if state.get("recovering"):
-                if a in PLAN_WRITES | {"desk_pages_save", "scene_page_set"} and (why := show_block()):
+                if a in PLAN_WRITES | {"desk_pages_save", "custom_colors_save", "scene_page_set"} and (why := show_block()):
                     return why
                 return reason("recovering", "восстанавливается контекст MA2; дождитесь чтения приборов")
         if rdm.active and a not in ("rdm_stop", "rdm_check"):
@@ -1073,7 +1075,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 return why
             if a in {"group_master_set", "group_masters_reset"}:
                 return None
-            if a in PLAN_WRITES | {"desk_pages_save", "scene_page_set"}:
+            if a in PLAN_WRITES | {"desk_pages_save", "custom_colors_save", "scene_page_set"}:
                 return binding
             if a == "scene_slot_find":
                 return link_block()
@@ -2229,6 +2231,11 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             scenes = cfg.get("scenes", [])
             target = find(scenes, action.get("id"))
             return {"scenes": [{**scene, "page_id": page_id} if scene is target else scene for scene in scenes]}
+        if a == "custom_colors_save":
+            try:
+                return {"custom_colors": normalize_custom_colors(action.get("colors"), strict=True)}
+            except ValueError as exc:
+                raise ActionError(str(exc)) from exc
         if a == "desk_pages_save":
             try:
                 pages = sanitize_desk_pages(action.get("pages"))
@@ -4301,7 +4308,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 return {**{"ok": True, "a": a}, "search": await rdm.check()}
             except ActionError as e:
                 return {"ok": False, "a": a, "err": str(e), **({"search": rdm.snapshot()} if a != "rdm_prepare" else {})}
-        if a not in SIMPLE | FULL | {"desk_pages_save", "scene_page_set"}:
+        if a not in SIMPLE | FULL | {"desk_pages_save", "custom_colors_save", "scene_page_set"}:
             return {"ok": False, "a": a, "err": "неизвестное действие"}
         if why := standard_block(a):
             return refusal(a, why)
@@ -4524,7 +4531,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                     await broadcast(shown_msg())
                 await broadcast(status_msg())
                 return {"ok": True, "a": a}
-            if a in PLAN_WRITES | {"desk_pages_save", "scene_page_set"} and (why := show_block()):
+            if a in PLAN_WRITES | {"desk_pages_save", "custom_colors_save", "scene_page_set"} and (why := show_block()):
                 return refusal(a, why)
             if a == "scene_fade":
                 fade_suffix(action, cfg)
@@ -4681,7 +4688,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                                  for fid in ids}
                     s["base_expires"] = min(sent_evidence.records[f"sent:{fid}:{attr}"][1] + 6 for fid in ids for attr in ("pan", "tilt"))
                 return {"ok": True, "a": a}
-            if a in ("scene_page_set", "desk_pages_save", "preset_save", "preset_delete", "group_save", "group_delete", "beam_home", "beam_invert", "dmx_map", "rdm_link"):
+            if a in ("scene_page_set", "desk_pages_save", "custom_colors_save", "preset_save", "preset_delete", "group_save", "group_delete", "beam_home", "beam_invert", "dmx_map", "rdm_link"):
                 async with action_lock:  # same wait: presets and beam_home read the heads' final pan/tilt
                     changes = config_edit(a, action, s)
                     save_working_plan({**cfg, "attrs": original_attrs, **changes})
@@ -4689,7 +4696,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                     if a == "group_delete" and "id" in action and lab_group_masters is not None:
                         lab_group_masters.pop(str(action["id"]), None)
                 await broadcast(config_msg())
-                return {"ok": True, "a": a}
+                return {"ok": True, "a": a, **({"custom_colors": changes["custom_colors"]} if a == "custom_colors_save" else {})}
             if a == "focus_marker_predict":
                 x, y = action.get("x"), action.get("y")
                 if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 1 for v in (x, y)):

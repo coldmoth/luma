@@ -157,7 +157,7 @@ function ActiveCueCard({ scene, state, isArtNet, send, playback, blocks, index, 
   );
 }
 
-export default function ActiveCuesView({ state, bridge, onNavigate, isArtNet }) {
+export default function ActiveCuesView({ state, bridge, onNavigate, isArtNet, embedded = false }) {
   const { t } = useLanguage();
   const activeScenes = activeCues(state);
   const activeIds = new Set(activeScenes.map(({ id }) => id));
@@ -184,10 +184,10 @@ export default function ActiveCuesView({ state, bridge, onNavigate, isArtNet }) 
   });
 
   return (
-    <section className="active-cues-view">
+    <section className={embedded ? "active-cues-view active-cues-view--embedded" : "active-cues-view"}>
       <header className="active-cues-heading">
         <div className="active-cues-title">
-          <h1>{t("activeCues.title")}</h1>
+          {embedded ? <h2>{t("activeDrawer.sceneHeading")}</h2> : <h1>{t("activeCues.title")}</h1>}
           <Badge variant={activeScenes.length ? "teal" : "neutral"} label={String(activeScenes.length)} />
         </div>
         <div className="active-cues-actions">
@@ -208,7 +208,9 @@ export default function ActiveCuesView({ state, bridge, onNavigate, isArtNet }) 
             onClick={() => activeScenes.forEach((scene) => playback("scene_off", scene))} />
         </div>
       </header>
-      {visibleIds.length === 0 ? (
+      {visibleIds.length === 0 ? embedded ? (
+        <p className="active-drawer-note">{t("activeDrawer.noScenes")}</p>
+      ) : (
         <Card variant="default" padding={3}>
           <EmptyState title={t("activeCues.empty")} actions={
             <>

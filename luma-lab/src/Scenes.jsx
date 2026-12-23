@@ -809,44 +809,90 @@ export function HallScenesPanel({
     }
   }
 
+  const actionsBar = !compact && (onRecord || onCreateChaser || onShortcuts) && (
+    <div className="hall-scenes-actions">
+      {onRecord && (
+        <Button
+          label={t("scenes.recordScene")}
+          variant="primary"
+          size="sm"
+          icon={<Icon name="plus" size={14} />}
+          onClick={onRecord}
+        />
+      )}
+      {onCreateChaser && (
+        <Button
+          label={t("scenes.kindChaser")}
+          variant="secondary"
+          size="sm"
+          icon={<Icon name="repeat" size={14} />}
+          onClick={onCreateChaser}
+        />
+      )}
+      {onShortcuts && (
+        <Button
+          label={t("scenes.keysShort")}
+          variant="secondary"
+          size="sm"
+          icon={<Icon name="keyboard" size={14} />}
+          onClick={onShortcuts}
+        />
+      )}
+    </div>
+  );
+
   return (
     <section
       className={`hall-scenes-panel ${compact ? "compact" : "side"}`}
       aria-label={t("scenes.quick")}
       inert={inert || undefined}
     >
-      <div className="hall-scenes-head">
-        <div className="hall-scenes-title">
-          <span className="hall-scenes-eyebrow">
-            {compact ? t("hall.scenesOneTap") : t("scenes.quick")}
-          </span>
-          {!compact && <Badge variant="neutral" label={String(scenes.length)} />}
-          {compact && displayLive.length > 0 && (
-            <span className="hall-scenes-live-list" role="status">
-              {displayLive.map((scene) => (
-                <span className="hall-scenes-live-pill" key={scene.id}>
-                  <i className="live-pulse" aria-hidden="true" />
-                  <span>{scene.label || t("scenes.unnamed", { index: scenes.indexOf(scene) + 1 })}</span>
-                </span>
-              ))}
+      <div className={compact ? "hall-scenes-top compact" : "hall-scenes-top side"}>
+        <div className="hall-scenes-head">
+          <div className="hall-scenes-title">
+            <span className="hall-scenes-eyebrow">
+              {compact ? t("hall.scenesOneTap") : t("scenes.quick")}
             </span>
+            {!compact && <Badge variant="neutral" label={String(scenes.length)} />}
+            {compact && displayLive.length > 0 && (
+              <span className="hall-scenes-live-list" role="status">
+                {displayLive.map((scene) => (
+                  <span className="hall-scenes-live-pill" key={scene.id}>
+                    <i className="live-pulse" aria-hidden="true" />
+                    <span>{scene.label || t("scenes.unnamed", { index: scenes.indexOf(scene) + 1 })}</span>
+                  </span>
+                ))}
+              </span>
+            )}
+          </div>
+          {compact ? (
+            <div className="hall-scenes-head-actions">
+              {onRecord && (
+                <Button
+                  label={t("scenes.recordScene")}
+                  variant="primary"
+                  size="sm"
+                  icon={<Icon name="plus" size={13} />}
+                  onClick={onRecord}
+                />
+              )}
+              {onAllScenes ? (
+                <button type="button" className="text-button hall-scenes-more" onClick={onAllScenes}>
+                  {t("scenes.all")} <Icon name="arrow" size={13} />
+                </button>
+              ) : (
+                !onRecord && <span className="hall-scenes-hint">{t("hall.tapFixtureHint")}</span>
+              )}
+            </div>
+          ) : (
+            onAllScenes && (
+              <button type="button" className="text-button hall-scenes-more" onClick={onAllScenes}>
+                {t("scenes.all")} <Icon name="arrow" size={13} />
+              </button>
+            )
           )}
         </div>
-        {compact ? (
-          onAllScenes ? (
-            <button type="button" className="text-button hall-scenes-more" onClick={onAllScenes}>
-              {t("scenes.all")} <Icon name="arrow" size={13} />
-            </button>
-          ) : (
-            <span className="hall-scenes-hint">{t("hall.tapFixtureHint")}</span>
-          )
-        ) : (
-          onAllScenes && (
-            <button type="button" className="text-button hall-scenes-more" onClick={onAllScenes}>
-              {t("scenes.all")} <Icon name="arrow" size={13} />
-            </button>
-          )
-        )}
+        {actionsBar}
       </div>
 
       {flashReasonId && <FlashBlockStatus id={flashReasonId} reason={flashBlock} />}
@@ -1050,38 +1096,6 @@ export function HallScenesPanel({
               </div>
             );
           })}
-        </div>
-      )}
-
-      {!compact && (onRecord || onCreateChaser || onShortcuts) && (
-        <div className="hall-scenes-footer">
-          {onRecord && (
-            <Button
-              label={t("scenes.recordScene")}
-              variant="primary"
-              size="sm"
-              icon={<Icon name="plus" size={14} />}
-              onClick={onRecord}
-            />
-          )}
-          {onCreateChaser && (
-            <Button
-              label={t("scenes.kindChaser")}
-              variant="secondary"
-              size="sm"
-              icon={<Icon name="repeat" size={14} />}
-              onClick={onCreateChaser}
-            />
-          )}
-          {onShortcuts && (
-            <Button
-              label={t("scenes.keysShort")}
-              variant="secondary"
-              size="sm"
-              icon={<Icon name="keyboard" size={14} />}
-              onClick={onShortcuts}
-            />
-          )}
         </div>
       )}
     </section>

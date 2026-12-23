@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { ActiveDrawerTrigger } from "../ActiveOutputDrawer.jsx";
 import { Button } from "@astryxdesign/core/Button";
 import { bridge, isArtNetDriver } from "../client.mjs";
 import { useLanguage } from "../Language.jsx";
@@ -81,6 +82,7 @@ function LiveExitButton({ onExitLive, t }) {
 export default function LiveTopBar({
   state, page, onNavigate, deskPageId, onDeskPageChange, onExitLive,
   onBlackout, onBlackoutClear, navigationLocked = false,
+  activeOutputCount, activeOutputTone, activeDrawerOpen, onOpenActiveDrawer,
 }) {
   const { t } = useLanguage();
   const deskPages = state.deskPages ?? [];
@@ -117,6 +119,8 @@ export default function LiveTopBar({
         variant={blackoutActive ? "primary" : "destructive"}
         label={blackoutActive ? t("desk.clearBlackout") : "BLACKOUT"}
         isDisabled={!toggleBlackout} onClick={toggleBlackout} />}
+      <ActiveDrawerTrigger count={activeOutputCount} tone={activeOutputTone}
+        isOpen={activeDrawerOpen} onClick={onOpenActiveDrawer} />
       <LiveExitButton onExitLive={onExitLive} t={t} />
     </div>
   </header>;

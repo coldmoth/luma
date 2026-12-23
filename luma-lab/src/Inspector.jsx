@@ -1,3 +1,4 @@
+import { ColorPalettePicker, ColorWheel, useShowColors } from "./ColorPalettePicker.jsx";
 import { Collapsible } from "@astryxdesign/core/Collapsible";
 import { useLanguage } from "./Language.jsx";
 import { errorMessage } from "./errors.mjs";
@@ -447,6 +448,7 @@ export function TactileCapsule({
 }
 
 function ColorControl({
+  state,
   value,
   rgbValue,
   wPct,
@@ -463,9 +465,8 @@ function ColorControl({
   const { t } = useLanguage();
   const [draft, setDraft] = useState(value || "#aa87ff");
   const [recent, setRecent] = useStored("recentColors", []);
-  const [saved, setSaved] = useStored("savedColors", []);
+  const { colors, canSave, addColor } = useShowColors(state, bridge);
   const [mode, setMode] = useState("RGB");
-  const dragging = useRef(false);
   const fadeTargetRgb = useRef(null);
   const followColorFade = Number(fade) > 0 && Boolean(value);
 
@@ -496,17 +497,6 @@ function ColorControl({
   const hsv = hexToHSV(/^#[0-9a-f]{6}$/i.test(draft) ? draft : "#aa87ff");
   const rgb = hexToRGB(/^#[0-9a-f]{6}$/i.test(draft) ? draft : "#aa87ff");
 
-  function wheel(e, commit = false) {
-    const r = e.currentTarget.getBoundingClientRect();
-    const x = e.clientX - r.left - r.width / 2;
-    const y = e.clientY - r.top - r.height / 2;
-    const h = ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
-    const s = clamp((Math.hypot(x, y) / (r.width / 2)) * 100);
-    const c = hsvToHex(h, s, 100);
-    setDraft(c);
-    if (commit) apply(c);
-  }
-
   return (
     <section className="color-control" title={title}>
       <div className="field-top">
@@ -530,33 +520,7 @@ function ColorControl({
         ))}
       </div>
       <div className="color-picker">
-        <div
-          className={`color-wheel ${disabled ? "disabled" : ""}`}
-          role="group"
-          aria-label={t("inspector.colorWheel")}
-          aria-disabled={disabled}
-          onPointerDown={(e) => {
-            if (disabled) return;
-            dragging.current = true;
-            e.currentTarget.setPointerCapture(e.pointerId);
-            wheel(e);
-          }}
-          onPointerMove={(e) => {
-            if (dragging.current && !disabled) wheel(e);
-          }}
-          onPointerUp={(e) => {
-            if (dragging.current && !disabled) wheel(e, true);
-            dragging.current = false;
-          }}
-          onPointerCancel={() => (dragging.current = false)}
-        >
-          <span
-            style={{
-              left: `calc(50% - 5px + ${Math.cos((hsv[0] * Math.PI) / 180) * hsv[1] * 0.46}%)`,
-              top: `calc(50% - 5px + ${Math.sin((hsv[0] * Math.PI) / 180) * hsv[1] * 0.46}%)`,
-            }}
-          />
-        </div>
+        <ColorWheel hex={draft} disabled={disabled} onChange={setDraft} onCommit={apply} />
         {(showExact || showPalette) && (
           <div className="color-entry">
             {showExact && (
@@ -588,8 +552,8 @@ function ColorControl({
               <button
                 type="button"
                 className="text-button"
-                disabled={disabled || !/^#[0-9a-f]{6}$/i.test(draft)}
-                onClick={() => setSaved((v) => [...new Set([...v, draft])].slice(-14))}
+                disabled={disabled || !canSave || colors.length >= 24 || !/^#[0-9a-f]{6}$/i.test(draft) || colors.includes(draft.toLowerCase())}
+                onClick={() => addColor(draft)}
               >
                 {t("inspector.saveColor")}
               </button>
@@ -661,28 +625,21 @@ function ColorControl({
           </Collapsible>
         </>
       )}
-      {showPalette && (saved.length > 0 || recent.length > 0) && (
+      {showPalette && (
         <Collapsible className="color-advanced" trigger={t("inspector.savedRecentColors")} defaultIsOpen={false}>
-          {[
-            [t("inspector.savedColors"), saved],
-            [t("inspector.recent"), recent],
-          ].map(([name, list]) => (
-            <div key={name}>
-              <small>{name}</small>
+          <ColorPalettePicker state={state} bridge={bridge} swatches={[]} selectedHex={value}
+            disabled={disabled} onPick={({ hex }) => apply(hex)} compact />
+          {recent.length > 0 && (
+            <>
+              <small>{t("inspector.recent")}</small>
               <div className="swatches">
-                {list.map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    style={{ "--swatch": c }}
-                    aria-label={`${name}: ${c}`}
-                    disabled={disabled}
-                    onClick={() => apply(c)}
-                  />
+                {recent.map((c) => (
+                  <button key={c} type="button" style={{ "--swatch": c }}
+                    aria-label={t("common.colorValue", { color: c })} disabled={disabled} onClick={() => apply(c)} />
                 ))}
               </div>
-            </div>
-          ))}
+            </>
+          )}
         </Collapsible>
       )}
     </section>
@@ -955,6 +912,7 @@ export default function Inspector({
         {tools.color !== false &&
           (common("color") ? (
             <ColorControl
+              state={state}
               key={selectedIds.join(",")}
               value={hex}
               rgbValue={rgb}

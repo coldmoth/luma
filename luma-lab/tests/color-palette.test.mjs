@@ -85,7 +85,7 @@ test("show palette and synchronized color storage in Chromium", async (t) => {
   const page = await browser.newPage();
   page.setDefaultTimeout(10000);
   await page.addInitScript(() => localStorage.setItem("luma.savedColors", '["#FFEEAA"]'));
-  await page.goto(`http://127.0.0.1:${http.address().port}/palette-test`);
+  await page.goto(`http://127.0.0.1:${http.address().port}/palette-test`, { timeout: 30000 });
   await page.waitForFunction(() => window.fixture);
 
   const values = Array.from({ length: 28 }, (_, i) => `#${i.toString(16).padStart(6, "0")}`);

@@ -70,7 +70,7 @@ test("Interface settings and bulk fixture height controls", async (t) => {
     const page = await browser.newPage();
     page.setDefaultTimeout(10000);
     page.setDefaultNavigationTimeout(30000);
-    await page.goto(`http://127.0.0.1:${http.address().port}/bulk-z-test`);
+    await page.goto(`http://127.0.0.1:${http.address().port}/bulk-z-test`, { timeout: 30000 });
 
     await t.test("Interface shows five enabled inspector switches and the MOCK badge", async () => {
       for (const [language, messages] of Object.entries({ en, ru })) {

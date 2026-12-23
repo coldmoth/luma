@@ -128,7 +128,7 @@ test("Stage 2 controls send independent RGBW and cue fade actions and save the s
     const page = await browser.newPage();
     page.setDefaultTimeout(10000);
     page.setDefaultNavigationTimeout(30000);
-    await page.goto(`http://127.0.0.1:${http.address().port}/stage2-test`);
+    await page.goto(`http://127.0.0.1:${http.address().port}/stage2-test`, { timeout: 30000 });
     const actions = () => page.evaluate(() => window.actions.splice(0));
     const slider = (channel) => page.locator(`[data-rgbw-channel="${channel}"]`);
     const rgbw = page.locator("[data-rgbw-collapsible]").getByRole("button", { name: "RGBW channels RGBW %", exact: true });

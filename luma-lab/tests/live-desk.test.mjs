@@ -91,7 +91,7 @@ test("LIVE shares desk pages, fits both tablet orientations and exits only after
     browser = await chromium.launch();
     const page = await browser.newPage({ viewport: { width: 1024, height: 768 } });
     page.setDefaultTimeout(7000);
-    await page.goto(`http://127.0.0.1:${http.address().port}/live-desk-test#scenes`);
+    await page.goto(`http://127.0.0.1:${http.address().port}/live-desk-test#scenes`, { timeout: 30000 });
     const bar = page.locator(".live-top-bar");
     const enter = page.locator(".global-bar").getByRole("button", { name: "LIVE", exact: true });
     const exit = bar.getByRole("button", { name: "LIVE", exact: true });

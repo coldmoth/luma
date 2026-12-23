@@ -97,7 +97,7 @@ test("Stage 3 fixture locking", async () => {
     page.setDefaultTimeout(10000);
     page.setDefaultNavigationTimeout(30000);
     const url = `http://127.0.0.1:${http.address().port}/stage3-test`;
-    await page.goto(`${url}#hall`);
+    await page.goto(`${url}#hall`, { timeout: 30000 });
     const actions = () => page.evaluate(() => window.actions.splice(0));
     const setLocks = (ids, liveIds, blocked) => page.evaluate(
       ([ids, liveIds, blocked]) => window.setLocks(ids, liveIds, blocked), [ids, liveIds, blocked],

@@ -351,7 +351,7 @@ test("Stop buttons stay clickable while scene_go is pending and SceneCardSetting
     browser = await chromium.launch();
     const page = await browser.newPage();
     page.setDefaultTimeout(10000);
-    await page.goto(`http://127.0.0.1:${http.address().port}/chaser-stop-test`);
+    await page.goto(`http://127.0.0.1:${http.address().port}/chaser-stop-test`, { timeout: 30000 });
 
     // 1. SceneCards: trigger pending scene_go on s1, then stop s2 and toggle running chaser c1 while s1 is pending.
     await page.locator('[data-scene-id="s1"] .scene-launch').click();

@@ -106,7 +106,7 @@ jobs:
           assert report['source_sha']==__import__('os').environ['CANDIDATE_SHA']
           assert all(v=='success' for v in report['checks'].values())
           assert not report['blockers']
-          actual={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in pathlib.Path('release-assets').rglob('*.zip')}
+          actual={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in (*pathlib.Path('release-assets').rglob('*.zip'), *pathlib.Path('macos-assets').rglob('*.dmg'))}
           assert actual==report['assets'], 'Candidate artifact identity mismatch'
           inputs=list(pathlib.Path('release-assets').rglob('build-inputs.json'))
           assert len(inputs)==1
@@ -510,10 +510,10 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: macos-release-candidate
-          path: macos-candidate
+          path: candidate/macos
       - name: Bind successful jobs to exact source and ZIP files
         run: |
-          mapfile -d '' assets < <(find candidate macos-candidate -type f \( -name '*.zip' -o -name '*.dmg' \) -print0)
+          mapfile -d '' assets < <(find candidate -type f \( -name '*.zip' -o -name '*.dmg' \) -print0)
           args=()
           for asset in "${assets[@]}"; do args+=(--asset "$asset"); done
           python scripts/quality_gate.py record --report evidence/quality.json --sha "$CANDIDATE_SHA" "${args[@]}" --checks-json '{"python":"success","node":"success","chromium":"success","webkit":"success","e2e":"success","windows":"success","delivered":"success","first-run":"success","update-rollback":"success","migration":"success","archives":"success","docs":"success","reproducible":"success"}'

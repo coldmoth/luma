@@ -162,7 +162,7 @@ jobs:
           file "$mount_dir/LUMA.app/Contents/MacOS/LUMA" | grep -q 'x86_64'
           file "$mount_dir/LUMA.app/Contents/Resources/program/python/bin/python3.12" | grep -q 'x86_64'
           codesign --verify --deep --strict "$mount_dir/LUMA.app"
-          hdiutil detach "$mount_dir"
+          hdiutil detach "$mount_dir" || hdiutil detach -force "$mount_dir"
           # Verify and live smoke-test arm64 bundle from read-only DMG
           hdiutil attach -nobrowse -readonly -mountpoint "$mount_dir" LUMA-macos-arm64.dmg
           app="$mount_dir/LUMA.app"
@@ -185,7 +185,7 @@ jobs:
           wait "$app_pid" || true
           app_pid=""
           ! curl -s http://127.0.0.1:18893/api/mode >/dev/null 2>&1
-          hdiutil detach "$mount_dir"
+          hdiutil detach "$mount_dir" || hdiutil detach -force "$mount_dir"
           trap - EXIT
           rm -rf "$mount_dir" "$data_dir"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

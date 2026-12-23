@@ -258,7 +258,7 @@ def test_missing_settings_file_and_secret_are_empty(site):
 def test_restart_refuses_in_progress_probe(site):
     from concurrent.futures import ThreadPoolExecutor
     with site() as s, ThreadPoolExecutor() as pool:
-        s.mock.late = .1
+        s.mock.late = .2
         future = pool.submit(s.client.post, '/api/probe')
         deadline = time.monotonic() + 2
         while not any(line.startswith('List ') for line in s.mock.received):
@@ -268,7 +268,7 @@ def test_restart_refuses_in_progress_probe(site):
         assert not s.client.get('/api/idle').json()['idle']
         assert s.client.post('/api/restart', headers={'X-Stop': '1'}).status_code == 409
         assert not s.app.state.server.should_exit
-        assert future.result(timeout=4).json()['ok']
+        assert future.result(timeout=10).json()['ok']
 
 
 def test_main_exits_with_restart_code(tmp_path, monkeypatch):

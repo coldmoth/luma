@@ -82,7 +82,7 @@ test("demo and import use the Art-Net show API request formats", async (t) => {
       const file = new File(["show contents"], name);
       await importArtNetShow(format, file, "Import failed");
       assert.deepEqual(fetch.mock.calls.at(-1).arguments, [
-        `/api/artnet/shows/import-${format}?name=${encodeURIComponent(name)}`,
+        `/api/artnet/shows/import?format=${format}&name=${encodeURIComponent(name)}`,
         { method: "POST", body: file },
       ]);
     }

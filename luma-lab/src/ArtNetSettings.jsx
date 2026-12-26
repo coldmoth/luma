@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
@@ -18,6 +18,11 @@ import { qrSvgPath } from "./qr.mjs";
 import TabletHelp from "./TabletHelp.jsx";
 
 const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+const ANZHEE_SOURCE_REQUIRED = "needs_anzhee_source";
+const DEFAULT_SHOW_FORMATS = [
+  { id: "luma", label: "LUMA (.luma.json)", extensions: [".luma.json", ".json"], can_import: true, can_export: true, export_available: true, export_reason: null },
+  { id: "anzhee", label: "Anzhee Eventure (.pro)", extensions: [".pro"], can_import: true, can_export: true, export_available: false, export_reason: ANZHEE_SOURCE_REQUIRED },
+];
 
 export const ArtNetGuideContext = createContext(null);
 
@@ -70,14 +75,104 @@ export function loadArtNetDemoShow(failure) {
   return postJson("/api/artnet/shows/demo", {}, failure);
 }
 
-export async function importArtNetShow(format, file, failure) {
+export async function importArtNetShow(format = "auto", file, failure) {
+  if (typeof format === "object" && format !== null) {
+    failure = file;
+    file = format;
+    format = "auto";
+  }
   const res = await fetch(
-    `/api/artnet/shows/import-${format}?name=${encodeURIComponent(file.name)}`,
+    `/api/artnet/shows/import?format=${encodeURIComponent(format)}&name=${encodeURIComponent(file.name)}`,
     { method: "POST", body: file },
   );
   const data = await res.json().catch(() => ({}));
   if (!res.ok || data.ok === false) throw new Error(data.detail || data.err || failure);
   return data;
+}
+
+export async function fetchArtNetShowFormats(failure) {
+  try {
+    const res = await fetch("/api/artnet/shows/formats");
+    const data = await res.json();
+    if (!res.ok || !Array.isArray(data?.formats)) throw new Error(failure);
+    return data.formats;
+  } catch {
+    return DEFAULT_SHOW_FORMATS;
+  }
+}
+
+export async function previewArtNetShowExport(format, failure) {
+  const res = await fetch(`/api/artnet/shows/export/preview?format=${encodeURIComponent(format)}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || typeof data?.available !== "boolean" || (data.ok === false && data.available)) {
+    throw new Error(data?.detail || data?.err || data?.reason || failure);
+  }
+  return data;
+}
+
+export function formatExportSlot(item, t) {
+  if (item?.page == null || item.fader == null) return "";
+  return t("artnet.showExport.slot", { page: item.page, fader: item.fader });
+}
+
+function exportUnavailableMessage(reason, t) {
+  return t(reason === ANZHEE_SOURCE_REQUIRED ? "artnet.showExport.needsAnzheeSource" : "artnet.showExport.unavailable");
+}
+
+function ShowExportReport({ report, t }) {
+  const { updated = [], added = [], skipped = [], warnings = [], target_page: targetPage } = report;
+  const placements = [
+    { key: "updated", items: updated },
+    { key: "added", items: added },
+  ];
+  return (
+    <Card variant="default" padding={3} className="artnet-export-report">
+      <h4>{t("artnet.showExport.report")}</h4>
+      {placements.map(({ key, items }) => (
+        <div key={key}>
+          <strong>{t(`artnet.showExport.${key}`, { count: items.length })}</strong>
+          {key === "added" && items.length > 0 && targetPage != null && (
+            <> · {t("artnet.showExport.page", { page: targetPage })}</>
+          )}
+          {items.length > 0 && (
+            <ul>
+              {items.map((item, index) => {
+                const slot = formatExportSlot(item, t);
+                return (
+                  <li key={item.id ?? index}>
+                    {slot && <><Badge variant="neutral" label={slot} /> · </>}
+                    {item.label || item.id}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      ))}
+      {skipped.length > 0 && (
+        <div>
+          <strong>{t("artnet.showExport.skipped", { count: skipped.length })}</strong>
+          <ul>
+            {skipped.map((item, index) => (
+              <li key={item.id ?? index}>
+                {item.label || item.id}{item.reason && <> · {item.reason}</>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {warnings.length > 0 && (
+        <div>
+          <strong>{t("artnet.showExport.warnings")}</strong>
+          <ul>{warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>
+        </div>
+      )}
+    </Card>
+  );
 }
 
 export function DeskSniffCard({ t: translate } = {}) {
@@ -188,9 +283,23 @@ export default function ArtNetSettings({
   const [copied, setCopied] = useState(false);
 
   const [shows, setShows] = useState([]);
+  const activeShow = state.config?.show;
+  const importInput = useRef(null);
+  const [formatsVersion, setFormatsVersion] = useState(0);
+  const [formatsSnapshot, setFormatsSnapshot] = useState(null);
+  const [selectedExportFormat, setSelectedExportFormat] = useState("luma");
+  const [exportResult, setExportResult] = useState(null);
   const [newShowName, setNewShowName] = useState("");
   const [saveName, setSaveName] = useState(() => state.config?.show || "");
   const [busyShow, setBusyShow] = useState(false);
+  const showNetworkSection = section === "all" || section === "connection";
+  const showShowsSection = section === "all" || section === "shows";
+  const formatsReady = formatsSnapshot?.show === activeShow && formatsSnapshot?.version === formatsVersion;
+  const exportFormats = (formatsReady ? formatsSnapshot.formats : DEFAULT_SHOW_FORMATS).filter((format) => format.can_export);
+  const selectedExport = exportFormats.find((format) => format.id === selectedExportFormat) ?? exportFormats[0];
+  const currentExportResult = formatsReady && exportResult?.snapshot === formatsSnapshot &&
+    exportResult.format === selectedExport?.id ? exportResult : null;
+  const exportUnavailable = selectedExport?.export_available === false || currentExportResult?.preview?.available === false;
 
   const isOffline = artnet.dry_run === true;
   const savedHost = artnet.host || "127.0.0.1";
@@ -248,6 +357,19 @@ export default function ArtNetSettings({
     refreshNetwork();
     refreshShows();
   }, [refreshNetwork, refreshShows]);
+
+  useEffect(() => {
+    if (!showShowsSection) return;
+    let active = true;
+    fetchArtNetShowFormats().then((formats) => {
+      if (active) setFormatsSnapshot({ show: activeShow, version: formatsVersion, formats });
+    });
+    return () => { active = false; };
+  }, [activeShow, formatsVersion, showShowsSection]);
+
+  function refreshShowFormats() {
+    setFormatsVersion((version) => version + 1);
+  }
 
   async function postConfig(payload, successMsg) {
     setSavingNet(true);
@@ -335,6 +457,7 @@ export default function ArtNetSettings({
     setNotice("");
     try {
       const data = await loadArtNetDemoShow(t("artnet.demoShowError"));
+      refreshShowFormats();
       if (Array.isArray(data.shows)) setShows(data.shows);
       else await refreshShows();
       setNotice(t("artnet.demoShowLoaded"));
@@ -345,13 +468,16 @@ export default function ArtNetSettings({
     }
   }
 
-  async function uploadShow(format, file) {
+  async function uploadShow(event) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
     if (busyShow || !file) return;
     setBusyShow(true);
     setErr("");
     setNotice("");
     try {
-      const data = await importArtNetShow(format, file, t("artnet.showImportError"));
+      const data = await importArtNetShow("auto", file, t("artnet.showImportError"));
+      refreshShowFormats();
       setShows(Array.isArray(data.shows) ? data.shows : []);
       setNotice(
         t("artnet.importSuccess", {
@@ -362,6 +488,30 @@ export default function ArtNetSettings({
       );
     } catch (e) {
       setErr(e.message || String(e));
+    } finally {
+      setBusyShow(false);
+    }
+  }
+
+  async function exportShow() {
+    if (busyShow || !formatsReady || !selectedExport || exportUnavailable) return;
+    const format = selectedExport.id;
+    const failure = t("artnet.showExport.error");
+    setBusyShow(true);
+    setExportResult(null);
+    try {
+      const preview = await previewArtNetShowExport(format, failure);
+      setExportResult({ format, snapshot: formatsSnapshot, preview });
+      if (preview.available) {
+        const link = document.createElement("a");
+        link.href = `/api/artnet/shows/export?format=${encodeURIComponent(format)}`;
+        link.download = preview.filename || "";
+        document.body.append(link);
+        link.click();
+        link.remove();
+      }
+    } catch (error) {
+      setExportResult({ format, snapshot: formatsSnapshot, error: error.message || failure });
     } finally {
       setBusyShow(false);
     }
@@ -460,9 +610,6 @@ export default function ArtNetSettings({
   } catch {
     qr = null;
   }
-
-  const showNetworkSection = section === "all" || section === "connection";
-  const showShowsSection = section === "all" || section === "shows";
 
   return (
     <InternationalizationProvider locale={language === "ru" ? "ru-RU" : "en-US"}>
@@ -721,7 +868,16 @@ export default function ArtNetSettings({
                   })}
                 </p>
               </div>
-              <Button size="sm" variant="ghost" label={t("settings.showsRefresh")} onClick={refreshShows} />
+              <Button
+                size="sm"
+                variant="ghost"
+                label={t("settings.showsRefresh")}
+                isDisabled={busyShow}
+                onClick={() => {
+                  refreshShows();
+                  refreshShowFormats();
+                }}
+              />
             </div>
 
             <form className="artnet-save-row" onSubmit={createEmptyShow}>
@@ -731,41 +887,53 @@ export default function ArtNetSettings({
 
             <div className="artnet-upload-row">
               <Button size="sm" variant="secondary" label={t("artnet.loadDemoShow")} isDisabled={busyShow} onClick={loadDemoShow} />
-              <label className="show-upload-label artnet-file-btn">
-                <span>{t("artnet.importAnzheeBtn")}</span>
-                <input
-                  type="file"
-                  accept=".pro,.tar,.gz"
-                  disabled={busyShow}
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) uploadShow("anzhee", file);
-                    e.target.value = "";
-                  }}
-                />
-              </label>
+              <Button
+                size="sm"
+                variant="secondary"
+                label={t("artnet.showImportUniversal")}
+                isDisabled={busyShow}
+                onClick={() => importInput.current?.click()}
+              />
+              <input ref={importInput} type="file" accept=".luma.json,.json,.pro,.tar,.gz" hidden disabled={busyShow} onChange={uploadShow} />
+            </div>
 
-              <label className="show-upload-label artnet-file-btn">
-                <span>{t("artnet.importLumaBtn")}</span>
-                <input
-                  type="file"
-                  accept=".json,.luma.json"
-                  disabled={busyShow}
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) uploadShow("luma", file);
-                    e.target.value = "";
-                  }}
-                />
-              </label>
+            <div className="artnet-upload-row artnet-export-controls">
+              {selectedExport && (
+                <div className="artnet-export-format">
+                  <SegmentedControl
+                    size="sm"
+                    layout="fill"
+                    label={t("artnet.showExport.format")}
+                    value={selectedExport.id}
+                    isDisabled={busyShow}
+                    onChange={(value) => {
+                      setSelectedExportFormat(value);
+                      setExportResult(null);
+                    }}
+                  >
+                    {exportFormats.map((format) => (
+                      <SegmentedControlItem key={format.id} value={format.id} label={format.label} />
+                    ))}
+                  </SegmentedControl>
+                </div>
+              )}
+              <Button
+                size="sm"
+                variant="secondary"
+                label={t("artnet.showExport.action")}
+                isDisabled={busyShow || !formatsReady || !selectedExport || exportUnavailable}
+                onClick={exportShow}
+              />
+            </div>
 
-              <a
-                className="artnet-export-link"
-                href="/api/artnet/shows/export"
-                download={`${state.config?.show || "show"}.luma.json`}
-              >
-                {t("artnet.exportLumaBtn")}
-              </a>
+            <div aria-live="polite">
+              {formatsReady && exportUnavailable && (
+                <p className="muted">{exportUnavailableMessage(currentExportResult?.preview?.reason ?? selectedExport?.export_reason, t)}</p>
+              )}
+              {currentExportResult?.error && <Banner status="error" title={currentExportResult.error} />}
+              {currentExportResult?.preview?.available && currentExportResult.preview.report && (
+                <ShowExportReport report={currentExportResult.preview.report} t={t} />
+              )}
             </div>
 
             <div className="artnet-save-row">

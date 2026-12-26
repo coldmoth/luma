@@ -677,6 +677,24 @@ h1 {
   place-items: center;
   color: var(--sub);
 }
+.artnet-upload-row.artnet-export-controls {
+  align-items: flex-end;
+}
+
+.artnet-export-format {
+  width: min(100%, 22rem);
+}
+
+.artnet-export-report h4 {
+  margin: 0;
+}
+
+.artnet-export-report ul {
+  margin: 4px 0 0;
+  padding-inline-start: 1.25rem;
+  overflow-wrap: anywhere;
+}
+
 .artnet-empty-hall {
   position: absolute;
   inset: 0;

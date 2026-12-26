@@ -12,12 +12,13 @@ import os
 from pathlib import Path
 import re
 import sys
+import tarfile
 import time
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 import uuid
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from .artnet_settings import (effective_artnet_settings, open_browser_when_ready, register_artnet_restart, register_mode_api, save_artnet_settings)
@@ -41,15 +42,19 @@ from .artnet_plan_ops import (
 )
 from .artnet_demo import build_demo_plan
 from .artnet_shows import (
+    copy_show_source,
     default_empty_plan,
     delete_portable_show,
+    delete_show_sources,
     discover_lan_urls,
+    find_show_source,
     list_saved_shows,
     load_portable_show,
-    parse_anzhee_bytes,
     sanitize_show_name,
     save_portable_show,
+    save_show_source,
 )
+from .show_adapters import detect_adapter, get_adapter, list_adapters
 from .actions import list_action_specs
 from .commands import FULL, READINESS_ACTIONS, SIMPLE
 from .diagnostic_upload import UploadError
@@ -1325,14 +1330,59 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
                 "groups": len(engine.plan["groups"]), "scenes": len(engine.scenes),
                 "shows": list_saved_shows(library_dir)}
 
+    @app.get("/api/artnet/shows/formats")
+    async def shows_formats():
+        formats = []
+        for adapter in list_adapters():
+            source_path = find_show_source(library_dir, engine.show_name, engine.plan, adapter.id)
+            available, reason = adapter.check_export(engine.plan, source_path=source_path)
+            formats.append({"id": adapter.id, "label": adapter.label, "extensions": adapter.extensions,
+                            "can_import": adapter.can_import, "can_export": adapter.can_export,
+                            "export_available": available, "export_reason": reason})
+        return {"show": engine.show_name, "formats": formats}
+
+    def show_export_args(format):
+        try:
+            adapter = get_adapter(format)
+            filename = sanitize_show_name(engine.show_name) + adapter.extensions[0]
+            plan = engine.export_show()
+            source_path = find_show_source(library_dir, engine.show_name, plan, adapter.id)
+            return adapter, filename, plan, source_path
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    async def render_export(adapter, plan, source_path):
+        try:
+            return await asyncio.to_thread(adapter.export_bytes, plan, source_path=source_path)
+        except (ValueError, KeyError, TypeError, OSError, tarfile.TarError, EOFError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
     @app.get("/api/artnet/shows/export")
-    async def shows_export():
-        data = engine.export_show()
-        safe = sanitize_show_name(engine.show_name)
-        return JSONResponse(
-            content=data,
-            headers={"Content-Disposition": f'attachment; filename="{safe}.luma.json"'},
-        )
+    async def shows_export(format: str = "luma"):
+        adapter, filename, plan, source_path = show_export_args(format)
+        available, reason = adapter.check_export(plan, source_path=source_path)
+        if not available:
+            raise HTTPException(409, reason)
+        raw, _ = await render_export(adapter, plan, source_path)
+        disposition = f'attachment; filename="{filename}"' if filename.isascii() else (
+            "attachment; filename*=UTF-8''" + quote(filename, safe=""))
+        return Response(raw, media_type="application/json" if adapter.id == "luma" else "application/x-tar",
+                        headers={"Content-Disposition": disposition})
+
+    @app.get("/api/artnet/shows/export/preview")
+    @app.post("/api/artnet/shows/export/preview")
+    async def shows_export_preview(format: str = "luma"):
+        adapter, filename, plan, source_path = show_export_args(format)
+        available, reason = adapter.check_export(plan, source_path=source_path)
+        report = None
+        if available:
+            try:
+                _, report = await render_export(adapter, plan, source_path)
+            except HTTPException as exc:
+                return {"ok": False, "format": adapter.id, "filename": filename, "available": True,
+                        "reason": str(exc.detail), "report": None}
+        return {"ok": available, "format": adapter.id, "filename": filename, "available": available,
+                "reason": reason, "report": report}
 
     @app.post("/api/artnet/shows/save")
     async def shows_save(request: Request):
@@ -1343,9 +1393,18 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
                 body = raw
         try:
             name = sanitize_show_name(body.get("name") or engine.show_name)
-            engine.plan["show_name"] = name
+            old_name = engine.show_name
             data = engine.export_show()
+            if find_show_source(library_dir, old_name, data):
+                source_path = copy_show_source(library_dir, old_name, name, plan=data)
+                if source_path is not None:
+                    data["source"]["source_file"] = source_path.name
+            else:
+                delete_show_sources(library_dir, name)
             save_portable_show(library_dir, name, data)
+            engine.plan["show_name"] = name
+            if "source" in data:
+                engine.plan["source"] = data["source"]
             engine.save()
         except (ValueError, OSError) as exc:
             raise HTTPException(400, str(exc)) from exc
@@ -1381,41 +1440,51 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
             raise HTTPException(404, "Show not found")
         return {"ok": True, "shows": list_saved_shows(library_dir)}
 
-    @app.post("/api/artnet/shows/import-anzhee")
-    async def shows_import_anzhee(request: Request):
+    async def import_show(request: Request, format: str, *, legacy_luma: bool = False):
+        content_length = request.headers.get("content-length")
+        if content_length and content_length.isdigit() and int(content_length) > 50 * 1024 * 1024:
+            raise HTTPException(413, "Show archive exceeds 50 MB limit")
         raw = await request.body()
-        filename = request.query_params.get("name") or "anzhee.pro"
+        if len(raw) > 50 * 1024 * 1024:
+            raise HTTPException(413, "Show archive exceeds 50 MB limit")
+        name = request.query_params.get("name")
         save_copy = request.query_params.get("save", "1") not in {"0", "false"}
-        max_scenes = min(64, max(1, int(request.query_params.get("max_scenes", "24"))))
         try:
-            plan_data = await asyncio.to_thread(parse_anzhee_bytes, raw, filename, max_scenes=max_scenes)
-            show.switch_plan(plan_data)
+            adapter = detect_adapter(name or "", raw) if format == "auto" else get_adapter(format)
+            if not adapter.can_import:
+                raise ValueError(f"Import unsupported for {adapter.id}")
+            options = {}
+            if adapter.id == "anzhee":
+                options["max_scenes"] = min(64, max(1, int(request.query_params.get("max_scenes", "24"))))
+            filename = name or f"{adapter.id}{adapter.extensions[0]}"
+            plan_data = await asyncio.to_thread(adapter.import_bytes, raw, filename, **options)
+            if adapter.id == "luma" and name and (not legacy_luma or not plan_data.get("show_name")):
+                plan_data["show_name"] = sanitize_show_name(name)
+            show._validate_universes(plan_data)
+            prepared = engine.prepare_plan(plan_data)
+            if adapter.id == "anzhee":
+                path = save_show_source(library_dir, prepared.show_name, adapter.id, raw, ephemeral=not save_copy)
+                prepared.plan["source"]["source_file"] = path.name
             if save_copy:
-                save_portable_show(library_dir, engine.show_name, engine.export_show())
-        except (ValueError, KeyError, TypeError, OSError) as exc:
+                save_portable_show(library_dir, prepared.show_name, prepared.export_show())
+            show.switch_plan(prepared.plan)
+        except (ValueError, KeyError, TypeError, OSError, tarfile.TarError, EOFError) as exc:
             raise HTTPException(400, str(exc)) from exc
-        return {"ok": True, "current": engine.show_name, "fixtures": len(engine.fixtures),
+        return {"ok": True, "format": adapter.id, "current": engine.show_name, "fixtures": len(engine.fixtures),
                 "groups": len(engine.plan["groups"]), "scenes": len(engine.scenes),
                 "shows": list_saved_shows(library_dir)}
 
+    @app.post("/api/artnet/shows/import")
+    async def shows_import(request: Request, format: str = "auto"):
+        return await import_show(request, format)
+
+    @app.post("/api/artnet/shows/import-anzhee")
+    async def shows_import_anzhee(request: Request):
+        return await import_show(request, "anzhee")
+
     @app.post("/api/artnet/shows/import-luma")
     async def shows_import_luma(request: Request):
-        raw = await request.body()
-        save_copy = request.query_params.get("save", "1") not in {"0", "false"}
-        try:
-            plan_data = json.loads(raw.decode("utf-8-sig"))
-            if not isinstance(plan_data, dict) or not isinstance(plan_data.get("fixtures"), list):
-                raise ValueError("Invalid .luma.json show file")
-            if request.query_params.get("name") and not plan_data.get("show_name"):
-                plan_data["show_name"] = sanitize_show_name(request.query_params["name"])
-            show.switch_plan(plan_data)
-            if save_copy:
-                save_portable_show(library_dir, engine.show_name, engine.export_show())
-        except (ValueError, UnicodeDecodeError, KeyError, TypeError, OSError) as exc:
-            raise HTTPException(400, str(exc)) from exc
-        return {"ok": True, "current": engine.show_name, "fixtures": len(engine.fixtures),
-                "groups": len(engine.plan["groups"]), "scenes": len(engine.scenes),
-                "shows": list_saved_shows(library_dir)}
+        return await import_show(request, "luma", legacy_luma=True)
 
     root = Path(static_dir) if static_dir else Path(__file__).resolve().parents[1] / "static"
     ui = root / "luma" if (root / "luma").is_dir() else root

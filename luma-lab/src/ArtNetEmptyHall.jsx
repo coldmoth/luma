@@ -49,7 +49,6 @@ export default function ArtNetEmptyHall({ onOpenFixtures, onOpenConnection, onOp
         </div>
         <p>{t("artnet.emptyHallIntro")}</p>
         <p>{t("artnet.emptyHallRoute")}</p>
-        {error && <Banner status="error" title={error} />}
         <div className="artnet-empty-hall-actions">
           {onOpenGuide && (
             <Button variant="primary" label={t("artnet.wizardTitle")} isDisabled={busy} onClick={onOpenGuide} />
@@ -72,6 +71,7 @@ export default function ArtNetEmptyHall({ onOpenFixtures, onOpenConnection, onOp
         </div>
         <input ref={anzheeInput} type="file" accept=".pro,.tar,.gz" hidden disabled={busy} onChange={(event) => handleImport(event, "anzhee")} />
         <input ref={lumaInput} type="file" accept=".json,.luma.json" hidden disabled={busy} onChange={(event) => handleImport(event, "luma")} />
+        {error && <Banner status="error" title={error} />}
       </Card>
     </div>
   );

@@ -274,6 +274,8 @@ class DMXEngine:
             self.plan["custom_colors"] = normalize_custom_colors(saved.get("custom_colors", self.plan["custom_colors"]))
             if "locked_fixtures" in saved:
                 self.plan["locked_fixtures"] = saved["locked_fixtures"]
+            if "source" in saved:
+                self.plan["source"] = saved["source"]
             for fid, pos in saved["positions"].items():
                 self.fixtures[int(fid)].update(pos)
         self._group_masters = {}
@@ -370,7 +372,7 @@ class DMXEngine:
 
     def export_show(self) -> dict:
         """Return a self-contained portable LUMA show JSON (patch + 2D + groups + scenes + effects)."""
-        return {
+        data = {
             "format": "luma.show.v1",
             "show_name": self.show_name,
             "hall": self.plan.get("hall", {"w": 18, "d": 24, "stage": "top", "stageDepth": 4}),
@@ -384,6 +386,9 @@ class DMXEngine:
             "custom_colors": list(self.plan.get("custom_colors", [])),
             "scenes": json.loads(json.dumps(self.plan["scenes"])),
         }
+        if "source" in self.plan:
+            data["source"] = json.loads(json.dumps(self.plan["source"]))
+        return data
 
     @property
     def show_name(self):
@@ -398,6 +403,8 @@ class DMXEngine:
         state = {k: self.plan[k] for k in ("groups", "scenes", "scene_fade")}
         state["desk_pages"] = self.plan.get("desk_pages", [])
         state["custom_colors"] = self.plan.get("custom_colors", [])
+        if "source" in self.plan:
+            state["source"] = self.plan["source"]
         state["locked_fixtures"] = {k: v.copy() for k, v in self._locked.items()}
         state.update(show_name=self.show_name, patch=self.patch_key(),
                      positions={str(fid): {k: f[k] for k in ("x", "y", "z", "rot") if k in f}

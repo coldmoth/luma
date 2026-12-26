@@ -2,14 +2,15 @@
 from __future__ import annotations
 
 from contextlib import suppress
+import io
 import json
 from pathlib import Path
 import re
 import socket
-import tempfile
+import tarfile
 import uuid
 
-from .anzhee_import import parse_anzhee_show
+from .anzhee_import import _parse_anzhee_archive
 
 
 SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9А-Яа-яЁё _.\-()]+$")
@@ -103,10 +104,77 @@ def load_portable_show(shows_dir: Path, name: str) -> dict:
     return json.loads(target.read_text(encoding="utf-8-sig"))
 
 
+def _source_path(shows_dir: Path, show_name: str, adapter_id: str, ext: str = ".pro") -> Path:
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", adapter_id) or not re.fullmatch(r"\.[a-z0-9]+", ext):
+        raise ValueError("Invalid source archive format")
+    root = Path(shows_dir).resolve() / "_sources"
+    target = root / f"{sanitize_show_name(show_name)}.{adapter_id}{ext}"
+    if root.is_symlink() or target.is_symlink():
+        raise ValueError("Invalid source archive path")
+    return target
+
+
+def save_show_source(shows_dir: Path, show_name: str, adapter_id: str,
+                     raw_bytes: bytes, ext: str = ".pro", *, ephemeral: bool = False) -> Path:
+    target = _source_path(shows_dir, show_name, adapter_id, ext)
+    if ephemeral:
+        target = target.with_name(f".active-{uuid.uuid4().hex}.{adapter_id}{ext}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temp = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        temp.write_bytes(raw_bytes)
+        temp.replace(target)
+    finally:
+        temp.unlink(missing_ok=True)
+    return target
+
+
+def find_show_source(shows_dir: Path, show_name: str, plan=None, adapter_id: str = "anzhee") -> Path | None:
+    try:
+        path = _source_path(shows_dir, show_name, adapter_id)
+    except ValueError:
+        return None
+    if plan is not None:
+        source = plan.get("source")
+        if not isinstance(source, dict) or source.get("adapter") != adapter_id:
+            return None
+        source_file = source.get("source_file", path.name)
+        if source_file != path.name:
+            if not isinstance(source_file, str) or not re.fullmatch(
+                rf"\.active-[0-9a-f]{{32}}\.{re.escape(adapter_id)}\.[a-z0-9]+", source_file
+            ):
+                return None
+            path = path.parent / source_file
+            if path.is_symlink():
+                return None
+    return path if path.is_file() else None
+
+
+def copy_show_source(shows_dir: Path, old_name: str, new_name: str,
+                     adapter_id: str = "anzhee", *, plan=None) -> Path | None:
+    source = find_show_source(shows_dir, old_name, plan=plan, adapter_id=adapter_id)
+    if source is None or source == _source_path(shows_dir, new_name, adapter_id):
+        return source
+    return save_show_source(shows_dir, new_name, adapter_id, source.read_bytes())
+
+
+def delete_show_sources(shows_dir: Path, show_name: str) -> None:
+    safe = sanitize_show_name(show_name)
+    root = Path(shows_dir).resolve() / "_sources"
+    if root.is_symlink() or not root.is_dir():
+        return
+    for target in root.iterdir():
+        suffix = target.name.removeprefix(safe + ".")
+        if target.name.startswith(safe + ".") and re.fullmatch(r"[a-z0-9][a-z0-9_-]*\.[a-z0-9]+", suffix):
+            if target.is_file() or target.is_symlink():
+                target.unlink(missing_ok=True)
+
+
 def delete_portable_show(shows_dir: Path, name: str) -> bool:
     target = _show_path(shows_dir, name)
     if not target.is_file():
         return False
+    delete_show_sources(shows_dir, name)
     target.unlink()
     return True
 
@@ -114,11 +182,10 @@ def delete_portable_show(shows_dir: Path, name: str) -> bool:
 def parse_anzhee_bytes(raw: bytes, filename: str = "show.pro", *, max_scenes: int = 24) -> dict:
     if not raw or len(raw) > 50 * 1024 * 1024:
         raise ValueError("Empty or oversized Anzhee .pro archive")
-    stem = sanitize_show_name(Path(filename).name)
-    with tempfile.NamedTemporaryFile(prefix="luma-anzhee-", suffix=".pro", delete=True) as tmp:
-        tmp.write(raw)
-        tmp.flush()
-        plan = parse_anzhee_show(Path(tmp.name), max_scenes=max_scenes)
+    filename = Path(filename).name
+    stem = sanitize_show_name(filename if not filename.lower().endswith((".pro", ".tar")) else filename[:-4])
+    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:*") as archive:
+        plan = _parse_anzhee_archive(archive, filename, max_scenes)
     plan["show_name"] = stem
     return plan
 

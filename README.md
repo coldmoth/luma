@@ -6,11 +6,17 @@
 Design your venue in 2D & 3D, run standalone Art-Net / sACN shows directly from macOS or Windows, or connect to grandMA2 onPC — and operate live from a laptop or any tablet over LAN.
 
 [![Latest Release](https://img.shields.io/github/v/release/coldmoth/luma?label=release&color=7c3aed)](https://github.com/coldmoth/luma/releases/latest)
-[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon%20%2F%20Intel-1f2937)](#macos)
-[![Windows](https://img.shields.io/badge/Windows-10%2F11%20x64-1f2937)](#windows-10--11-x64)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-emerald.svg)](LICENSE)
 
-[**Download for macOS**](#macos) · [**Download for Windows**](#windows-10--11-x64) · [**Releases & Changelog**](https://github.com/coldmoth/luma/releases) · [**Documentation**](docs/README.md) · [**Быстрый старт (RU)**](docs/QUICKSTART-RU.md)
+<br/>
+
+[![Download for Windows (x64)](https://img.shields.io/badge/Download-Windows%2010%2F11%20x64-0078D4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/coldmoth/luma/releases/latest/download/ma2-panel-win.zip)
+[![Download for macOS Apple Silicon](https://img.shields.io/badge/Download-macOS%20Apple%20Silicon%20(M1--M4)-111827?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/coldmoth/luma/releases/latest/download/LUMA-macos-arm64.dmg)
+[![Download for macOS Intel](https://img.shields.io/badge/Download-macOS%20Intel-374151?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/coldmoth/luma/releases/latest/download/LUMA-macos-x86_64.dmg)
+
+<sub>**Latest Beta (`v3.8.0-beta.2`):** [Windows x64](https://github.com/coldmoth/luma/releases/download/v3.8.0-beta.2/ma2-panel-win.zip) · [macOS Apple Silicon (M1–M4)](https://github.com/coldmoth/luma/releases/download/v3.8.0-beta.2/LUMA-macos-arm64.dmg) · [macOS Intel](https://github.com/coldmoth/luma/releases/download/v3.8.0-beta.2/LUMA-macos-x86_64.dmg)</sub>
+
+[**Install Guide (macOS / Windows)**](#quick-start) · [**Releases & Changelog**](https://github.com/coldmoth/luma/releases) · [**Documentation**](docs/README.md) · [**Быстрый старт (RU)**](docs/QUICKSTART-RU.md)
 
 </div>
 

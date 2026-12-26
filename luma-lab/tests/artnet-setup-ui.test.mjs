@@ -26,6 +26,12 @@ test("Art-Net setup controls render only in the relevant modes and settings sect
       const shows = render(ArtNetSettings, { section: "shows" });
       assert.ok(shows.includes(messages["artnet.newShowName"]));
       assert.ok(shows.includes(messages["artnet.createShow"]));
+      assert.ok(shows.includes(messages["artnet.showImportUniversal"]));
+      assert.ok(shows.includes(messages["artnet.showExport.format"]));
+      assert.ok(shows.includes(messages["artnet.showExport.action"]));
+      assert.equal([...shows.matchAll(/type="file"/g)].length, 1);
+      assert.match(shows, /accept="\.luma\.json,\.json,\.pro,\.tar,\.gz"/);
+      assert.doesNotMatch(shows, /artnet-file-btn|<select\b/);
       assert.doesNotMatch(shows, /data-artnet-diagnostics-card/);
 
       const connection = render(ArtNetSettings, { section: "connection" });

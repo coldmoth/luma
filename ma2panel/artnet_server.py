@@ -54,6 +54,7 @@ from .artnet_shows import (
     save_portable_show,
     save_show_source,
 )
+from .show_transfer import categories, select as select_transfer, merge as merge_transfer
 from .show_adapters import detect_adapter, get_adapter, list_adapters
 from .actions import list_action_specs
 from .commands import FULL, READINESS_ACTIONS, SIMPLE
@@ -806,6 +807,7 @@ class _Show:
         scene_state = None
         status_state = None
         merger_error = None
+        last_merge_packets = 0
         last_loop_error = (None, 0.0)
         while True:
             try:
@@ -835,8 +837,9 @@ class _Show:
                 light_pending = light_pending or changed
                 light_due = scenes_due or (light_pending and now - last_light >= 0.08)
                 if self.clients:
-                    if expired or status_changed:
+                    if expired or status_changed or (scenes_due and mstat["enabled"] and mstat["packets_received"] != last_merge_packets):
                         self.broadcast(self.status())
+                        last_merge_packets = mstat["packets_received"]
                     if light_due:
                         self.broadcast(self.light(frames))
                         light_pending, last_light = False, now
@@ -911,6 +914,7 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
     diag_tasks = set()
     client_error_last = [-1e9]
     program_root = Path(__file__).resolve().parents[1]
+    version_root = program_root if (program_root / "VERSION").is_file() else Path(__file__).resolve().parent
     last_sniff = None
     last_sniff_at = None
     sniff_task = None
@@ -969,7 +973,7 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
             app.state.server.should_exit = True
 
     def update_health():
-        return {'version': panel_version(program_root), 'pid': os.getpid(), 'instance': app.state.instance,
+        return {'version': panel_version(version_root), 'pid': os.getpid(), 'instance': app.state.instance,
                 'operation': os.environ.get('MA2_UPDATE_ID', '')}
 
     browser_update.register(app, program_root, lambda request: bool(
@@ -1142,7 +1146,7 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
         mode_label = "Art-Net (Offline)" if artnet_info.get("dry_run") else f"Art-Net ({artnet_info.get('host', '—')})"
         return {
             "ok": True,
-            "version": panel_version(Path(__file__).resolve().parents[1]),
+            "version": panel_version(version_root),
             "ma2": mode_label,
             "driver": "artnet",
             "errors": list(show.errors),
@@ -1357,9 +1361,32 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
         except (ValueError, KeyError, TypeError, OSError, tarfile.TarError, EOFError) as exc:
             raise HTTPException(400, str(exc)) from exc
 
+    async def export_selection(request, plan, source_path):
+        body = {}
+        if request.method == "POST":
+            with suppress(ValueError, TypeError):
+                body = await request.json() or {}
+        include = body.get("include", request.query_params.get("include"))
+        scene_ids = body.get("scene_ids", request.query_params.get("scene_ids"))
+        if isinstance(scene_ids, str):
+            scene_ids = scene_ids.split(",")
+        try:
+            selected_categories = categories(include)
+            filtered = select_transfer(plan, selected_categories, scene_ids)
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+        is_selective = (
+            selected_categories != categories(None)
+            or (scene_ids is not None and len(filtered.get("scenes", [])) < len(plan.get("scenes", [])))
+        )
+        effective_source = None if (is_selective and filtered.get("fixtures")) else source_path
+        return filtered, effective_source
+
     @app.get("/api/artnet/shows/export")
-    async def shows_export(format: str = "luma"):
+    @app.post("/api/artnet/shows/export")
+    async def shows_export(request: Request, format: str = "luma"):
         adapter, filename, plan, source_path = show_export_args(format)
+        plan, source_path = await export_selection(request, plan, source_path)
         available, reason = adapter.check_export(plan, source_path=source_path)
         if not available:
             raise HTTPException(409, reason)
@@ -1371,8 +1398,9 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
 
     @app.get("/api/artnet/shows/export/preview")
     @app.post("/api/artnet/shows/export/preview")
-    async def shows_export_preview(format: str = "luma"):
+    async def shows_export_preview(request: Request, format: str = "luma"):
         adapter, filename, plan, source_path = show_export_args(format)
+        plan, source_path = await export_selection(request, plan, source_path)
         available, reason = adapter.check_export(plan, source_path=source_path)
         report = None
         if available:
@@ -1455,23 +1483,36 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
                 raise ValueError(f"Import unsupported for {adapter.id}")
             options = {}
             if adapter.id == "anzhee":
-                options["max_scenes"] = min(64, max(1, int(request.query_params.get("max_scenes", "24"))))
+                if "max_scenes" in request.query_params:
+                    options["max_scenes"] = int(request.query_params["max_scenes"])
             filename = name or f"{adapter.id}{adapter.extensions[0]}"
             plan_data = await asyncio.to_thread(adapter.import_bytes, raw, filename, **options)
             if adapter.id == "luma" and name and (not legacy_luma or not plan_data.get("show_name")):
                 plan_data["show_name"] = sanitize_show_name(name)
+            include = categories(request.query_params.get("include"))
+            mode = request.query_params.get("mode", "replace")
+            if mode == "merge":
+                plan_data, imported = merge_transfer(engine.export_show(), plan_data, include)
+            elif mode == "replace":
+                plan_data = select_transfer(plan_data, include)
+                imported = {"patch": len(plan_data.get("fixtures", [])), "layout": len(plan_data.get("fixtures", [])) if "layout" in include else 0,
+                            "groups": len(plan_data.get("groups", [])),
+                            "scenes": sum(not (s.get("kind", "scene") != "scene" or s.get("effect") or s.get("effects")) for s in plan_data.get("scenes", [])),
+                            "chasers": sum(bool(s.get("kind", "scene") != "scene" or s.get("effect") or s.get("effects")) for s in plan_data.get("scenes", []))}
+            else:
+                raise ValueError("Invalid import mode")
             show._validate_universes(plan_data)
             prepared = engine.prepare_plan(plan_data)
-            if adapter.id == "anzhee":
+            if adapter.id == "anzhee" and mode == "replace":
                 path = save_show_source(library_dir, prepared.show_name, adapter.id, raw, ephemeral=not save_copy)
                 prepared.plan["source"]["source_file"] = path.name
             if save_copy:
                 save_portable_show(library_dir, prepared.show_name, prepared.export_show())
-            show.switch_plan(prepared.plan)
+            show.switch_plan(prepared.plan, persist=save_copy)
         except (ValueError, KeyError, TypeError, OSError, tarfile.TarError, EOFError) as exc:
             raise HTTPException(400, str(exc)) from exc
         return {"ok": True, "format": adapter.id, "current": engine.show_name, "fixtures": len(engine.fixtures),
-                "groups": len(engine.plan["groups"]), "scenes": len(engine.scenes),
+                "groups": len(engine.plan["groups"]), "scenes": len(engine.scenes), "imported": imported,
                 "shows": list_saved_shows(library_dir)}
 
     @app.post("/api/artnet/shows/import")

@@ -46,16 +46,16 @@ class _LumaAdapter(ShowAdapter):
 
 class _AnzheeAdapter(ShowAdapter):
     def import_bytes(self, raw, filename, **options):
-        return parse_anzhee_bytes(raw, filename, max_scenes=options.get("max_scenes", 24))
+        return parse_anzhee_bytes(raw, filename, max_scenes=options.get("max_scenes"))
 
     def export_bytes(self, plan, *, source_path=None, **options):
         available, reason = self.check_export(plan, source_path=source_path)
         if not available:
             raise ValueError(reason)
-        return export_anzhee_show(plan, source_path)
+        return export_anzhee_show(plan, source_path if source_path and Path(source_path).is_file() else None)
 
     def check_export(self, plan, *, source_path=None):
-        return (True, None) if source_path is not None and Path(source_path).is_file() else (False, "needs_anzhee_source")
+        return (True, None) if (source_path is not None and Path(source_path).is_file()) or plan.get("fixtures") else (False, "empty_patch")
 
 
 _ADAPTERS: dict[str, ShowAdapter] = {}

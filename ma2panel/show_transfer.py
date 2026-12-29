@@ -350,3 +350,173 @@ def register(app, c):
             return fail('готового снимка файла нет; проверьте состояние операции', 409)
         return FileResponse(op['_download'], media_type='application/octet-stream', filename=op['name'] + '.show.gz',
                             headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
+
+
+# Portable Art-Net show selection and merge.
+from copy import deepcopy
+
+CATEGORIES = frozenset(('patch', 'layout', 'groups', 'scenes', 'chasers'))
+
+
+def categories(value):
+    if value is None:
+        return CATEGORIES
+    result = set(value.split(',') if isinstance(value, str) else value)
+    if result - CATEGORIES:
+        raise ValueError('Unknown include categories: ' + ', '.join(sorted(result - CATEGORIES)))
+    return result
+
+
+def is_chaser(scene):
+    return scene.get('kind', 'scene') != 'scene' or bool(scene.get('effect') or scene.get('effects'))
+
+
+def select(plan, include, scene_ids=None):
+    result = deepcopy(plan)
+    if 'patch' not in include:
+        if 'layout' in include:
+            result['fixture_layout'] = [
+                {'id': f['id'], 'x': f.get('x', 0.5), 'y': f.get('y', 0.5), 'rot': f.get('rot', 0)}
+                for f in result.get('fixtures', []) if 'id' in f
+            ]
+        result['fixtures'], result['dmx_map'] = [], {}
+    if 'layout' not in include:
+        for fixture in result.get('fixtures', []):
+            fixture.update(x=0.5, y=0.5, rot=0)
+        result.pop('hall', None)
+        result.pop('fixture_layout', None)
+    if 'groups' not in include:
+        result['groups'] = []
+    ids = None if scene_ids is None else {str(x) for x in scene_ids}
+    result['scenes'] = [s for s in result.get('scenes', [])
+                        if ('chasers' if is_chaser(s) else 'scenes') in include
+                        and (ids is None or str(s.get('id')) in ids)]
+    return result
+
+
+def _prune_scene_payload(scene, valid, lengths):
+    for key in ('snapshot', 'dmx_channels'):
+        if isinstance(scene.get(key), dict):
+            scene[key] = {
+                k: v for k, v in scene[key].items()
+                if str(k) in valid and (key != 'dmx_channels' or len(v) == lengths[str(k)])
+            }
+
+
+def _prune_and_validate_effects(scene, valid, patch, available_ids, remap=None):
+    from .artnet_effects import validate_effect
+    effects = ([scene['effect']] if scene.get('effect') else []) + (scene.get('effects') or [])
+    if not effects:
+        return True
+    for effect in effects:
+        if 'fixture_ids' in effect:
+            effect['fixture_ids'] = [fid for fid in effect['fixture_ids'] if str(fid) in valid]
+        if 'source_scene_ids' in effect:
+            if remap:
+                effect['source_scene_ids'] = [remap.get(str(sid), str(sid)) for sid in effect['source_scene_ids']]
+            else:
+                effect['source_scene_ids'] = [str(sid) for sid in effect['source_scene_ids']]
+        for step in effect.get('steps', []):
+            for item in step.get('items', []):
+                item['ids'] = [fid for fid in item.get('ids', []) if str(fid) in valid]
+            step['items'] = [item for item in step.get('items', []) if item.get('ids')]
+        validate_effect(effect, patch, {sid: {} for sid in available_ids})
+    return True
+
+
+def merge(current, imported, include):
+    result = deepcopy(current)
+    incoming = deepcopy(imported)
+    old = {str(f['id']): f for f in result.get('fixtures', [])}
+    new = {str(f['id']): f for f in incoming.get('fixtures', [])}
+    layout_map = {str(f['id']): f for f in (incoming.get('fixtures') or incoming.get('fixture_layout') or []) if 'id' in f}
+    if 'patch' in include:
+        result['fixtures'] = incoming.get('fixtures', [])
+        result['dmx_map'] = incoming.get('dmx_map', {})
+        if 'layout' not in include:
+            for f in result['fixtures']:
+                for key, default in (('x', .5), ('y', .5), ('rot', 0)):
+                    f[key] = old.get(str(f['id']), {}).get(key, default)
+    if 'layout' in include:
+        if 'hall' in incoming:
+            result['hall'] = incoming['hall']
+        for f in result.get('fixtures', []):
+            source = layout_map.get(str(f['id']))
+            if source:
+                for key in ('x', 'y', 'rot'):
+                    if key in source:
+                        f[key] = source[key]
+    valid = {str(f['id']) for f in result.get('fixtures', [])}
+    lengths = {str(f['id']): len(f.get('channels') or []) or f.get('channel_count', 0) for f in result.get('fixtures', [])}
+    patch = {int(fid): None for fid in valid}
+
+    if 'patch' in include:
+        for group in result.get('groups', []):
+            group['fixtures'] = [i for i in group.get('fixtures', []) if str(i) in valid]
+        kept_static, kept_chasers = [], []
+        for scene in result.get('scenes', []):
+            _prune_scene_payload(scene, valid, lengths)
+            if is_chaser(scene):
+                kept_chasers.append(scene)
+            elif scene.get('snapshot') or scene.get('dmx_channels'):
+                kept_static.append(scene)
+        surviving_ids = {str(s['id']) for s in kept_static}
+        valid_chasers = []
+        for scene in kept_chasers:
+            try:
+                _prune_and_validate_effects(scene, valid, patch, surviving_ids)
+            except (ValueError, KeyError, TypeError):
+                continue
+            valid_chasers.append(scene)
+            surviving_ids.add(str(scene['id']))
+        result['scenes'] = kept_static + valid_chasers
+
+    counts = dict(patch=len(new) if 'patch' in include else 0, layout=len(layout_map.keys() & valid) if 'layout' in include else 0, groups=0, scenes=0, chasers=0)
+    def unique(value, used):
+        base = str(value); candidate = base; i = 2
+        while candidate in used:
+            candidate = f'{base}-{i}'; i += 1
+        used.add(candidate)
+        return candidate
+    if 'groups' in include:
+        groups = result.setdefault('groups', [])
+        used = {str(g['id']) for g in groups}
+        for group in incoming.get('groups', []):
+            group['fixtures'] = [i for i in group.get('fixtures', []) if str(i) in valid]
+            group['id'] = unique(group['id'], used)
+            groups.append(group); counts['groups'] += 1
+    scenes = result.setdefault('scenes', [])
+    used = {str(s['id']) for s in scenes}
+    identities = {str(s.get('identity', s['id'])) for s in scenes}
+    chaser_candidates = []
+    remap = {}
+    for scene in incoming.get('scenes', []):
+        category = 'chasers' if is_chaser(scene) else 'scenes'
+        if category not in include:
+            continue
+        _prune_scene_payload(scene, valid, lengths)
+        if category == 'scenes':
+            if not (scene.get('snapshot') or scene.get('dmx_channels')):
+                continue
+            old_id = str(scene['id'])
+            scene['id'] = unique(scene['id'], used)
+            scene['identity'] = unique(scene.get('identity', scene['id']), identities)
+            remap[old_id] = scene['id']
+            scenes.append(scene)
+            counts['scenes'] += 1
+        else:
+            chaser_candidates.append(scene)
+    available = {str(s['id']) for s in scenes}
+    for scene in chaser_candidates:
+        try:
+            _prune_and_validate_effects(scene, valid, patch, available, remap=remap)
+        except (ValueError, KeyError, TypeError):
+            continue
+        old_id = str(scene['id'])
+        scene['id'] = unique(scene['id'], used)
+        scene['identity'] = unique(scene.get('identity', scene['id']), identities)
+        remap[old_id] = scene['id']
+        scenes.append(scene)
+        available.add(str(scene['id']))
+        counts['chasers'] += 1
+    return result, counts

@@ -15,7 +15,8 @@ import ArtNetEffectStudio from "./ArtNetEffectStudio.jsx";
 import { useLanguage } from "./Language.jsx";
 import { errorMessage } from "./errors.mjs";
 import { rgbToHex } from "./model.mjs";
-import { beatPeriodMs } from "./bpm.mjs";
+import EffectLivePreview from "./EffectLivePreview.jsx";
+import { previewStepFrames } from "./effectPreview.mjs";
 import { availableGroupIds, selectionGroups } from "./FixturesWorkspace.jsx";
 import {
   DEFAULT_COLOR_SWATCHES,
@@ -27,10 +28,10 @@ import {
   buildGroupPatternSteps,
   moveOrderItem,
   reverseOrder,
-  stepIndexAtBeat,
   toggleClickOrder,
 } from "./chaserPatterns.mjs";
 
+const EMPTY_LIST = [];
 let studioSlotSeq = 0;
 
 function useSlotOffer(state, pageInt, validPage, t, enabled = true) {
@@ -106,9 +107,9 @@ export default function ChaserStudio({ state, editScene = null, onClose, onOverl
   const isArtNet = isArtNetDriver(state.status);
   const nameId = useId();
   const config = state.config || {};
-  const fixtures = config.fixtures || [];
-  const trusses = config.trusses || [];
-  const scenes = config.scenes || [];
+  const fixtures = config.fixtures || EMPTY_LIST;
+  const trusses = config.trusses || EMPTY_LIST;
+  const scenes = config.scenes || EMPTY_LIST;
   const ma2ColorPresets = config.ma2_catalog?.color_presets || [];
   const hallGroups = useMemo(() => selectionGroups(config, t), [config, t]);
   const hiddenLocal = !isArtNet && scenes.some((sc) => sc.kind !== "chaser" && isLocalScene(sc));
@@ -119,7 +120,7 @@ export default function ChaserStudio({ state, editScene = null, onClose, onOverl
 
   const safetyMode = state.status?.safety?.mode;
   const storeExecs = state.status?.safety?.store || [];
-  const allowedFixtureIds = state.status?.safety?.fixtures || [];
+  const allowedFixtureIds = state.status?.safety?.fixtures || EMPTY_LIST;
   const hallFixtures = useMemo(
     () =>
       fixtures.filter(
@@ -175,8 +176,7 @@ export default function ChaserStudio({ state, editScene = null, onClose, onOverl
   const [pickedGroups, setPickedGroups] = useState(() =>
     hallGroups.slice(0, 2).map((g) => g.id),
   );
-  const [previewPlaying, setPreviewPlaying] = useState(true);
-  const [previewBeat, setPreviewBeat] = useState(0);
+  const [previewStep, setPreviewStep] = useState(null);
 
   // Live hall probe state ("Проверить в зале")
   const [probeIndex, setProbeIndex] = useState(null);
@@ -244,7 +244,6 @@ export default function ChaserStudio({ state, editScene = null, onClose, onOverl
       }
       const fid = orderedIds[idx];
       setLocalError("");
-      setPreviewPlaying(false);
       setProbeIndex(idx);
 
       const canHighlight =
@@ -340,75 +339,28 @@ export default function ChaserStudio({ state, editScene = null, onClose, onOverl
     fixtures,
   ]);
 
-  // Animate pattern preview on Stage map at current BPM
-  useEffect(() => {
-    if (mode !== "pattern" || !previewPlaying || probeIndex != null || generated.previewFrames.length < 2) {
-      return;
-    }
-    const ms = Math.max(180, Math.min(1800, beatPeriodMs(state.bpm || 120)));
-    const timer = setInterval(() => {
-      setPreviewBeat((b) => b + 1);
-    }, ms);
-    return () => clearInterval(timer);
-  }, [mode, previewPlaying, probeIndex, generated.previewFrames.length, state.bpm]);
-
   const handleStageOrderClick = useCallback((fid) => {
     setOrderedIds((prev) => toggleClickOrder(prev, fid));
   }, []);
-
-  // Push overlay state up to Stage.jsx
-  const currentPreviewFrame = useMemo(() => {
-    if (mode !== "pattern" || !previewPlaying || probeIndex != null) return null;
-    if (!generated.previewFrames.length) return null;
-    const idx = stepIndexAtBeat(previewBeat, generated.previewFrames.length, direction);
-    return generated.previewFrames[idx] || null;
-  }, [mode, previewPlaying, probeIndex, generated.previewFrames, previewBeat, direction]);
+  const patternOverlay = useMemo(() => ({
+    orderedIds: patternType === "groups" ? [] : orderedIds,
+    scopeIds: patternType === "groups" ? generated.scopeIds : null,
+    highlightedId: probeIndex != null ? orderedIds[probeIndex] ?? null : null,
+    clickOrderMode: patternType !== "groups" && clickOrderMode,
+    onOrderClick: handleStageOrderClick,
+  }), [patternType, orderedIds, generated.scopeIds, probeIndex, clickOrderMode, handleStageOrderClick]);
+  const sceneFrames = useMemo(
+    () => mode === "scenes" ? previewStepFrames({ source_scene_ids: sceneSteps }, scenes, fixtures) : [],
+    [mode, sceneSteps, scenes, fixtures],
+  );
 
   useEffect(() => {
-    if (!onOverlayChange) return;
-    if (mode === "pattern") {
-      onOverlayChange({
-        orderedIds: patternType === "groups" ? [] : orderedIds,
-        scopeIds: patternType === "groups" ? generated.scopeIds : null,
-        highlightedId: probeIndex != null ? orderedIds[probeIndex] ?? null : null,
-        previewFrame: currentPreviewFrame,
-        clickOrderMode: patternType !== "groups" && clickOrderMode,
-        onOrderClick: handleStageOrderClick,
-      });
-    } else if (mode === "live") {
-      const scope = activeDraft
-        ? activeDraft.scope_ids
-        : liveScope === "selected"
-          ? state.selected
-          : hallFixtures.map((f) => f.id);
-      onOverlayChange({
-        orderedIds: [],
-        scopeIds: scope,
-        highlightedId: null,
-        previewFrame: null,
-        clickOrderMode: false,
-        onOrderClick: null,
-      });
-    } else {
-      onOverlayChange(null);
-    }
-  }, [
-    onOverlayChange,
-    mode,
-    patternType,
-    orderedIds,
-    generated.scopeIds,
-    probeIndex,
-    currentPreviewFrame,
-    clickOrderMode,
-    handleStageOrderClick,
-    activeDraft,
-    liveScope,
-    state.selected,
-    hallFixtures,
-  ]);
-
-  useEffect(() => () => onOverlayChange?.(null), [onOverlayChange]);
+    if (mode !== "live" || !onOverlayChange) return;
+    const scope = activeDraft ? activeDraft.scope_ids
+      : liveScope === "selected" ? state.selected : hallFixtures.map((f) => f.id);
+    onOverlayChange({ scopeIds: scope });
+    return () => onOverlayChange(null);
+  }, [mode, onOverlayChange, activeDraft, liveScope, state.selected, hallFixtures]);
 
   const trimmedName = name.trim();
   const hasQuotes = trimmedName.includes('"');
@@ -757,7 +709,7 @@ export default function ChaserStudio({ state, editScene = null, onClose, onOverl
             step={5}
             suffix="%"
             disabled={saving}
-            onCommit={setStepFade}
+            live={33} onCommit={setStepFade}
           />
         </div>
       </div>
@@ -844,7 +796,7 @@ export default function ChaserStudio({ state, editScene = null, onClose, onOverl
           </div>
         )}
 
-        {/* TAB 0: ART-NET PROCEDURAL EFFECTS & ROCK ACCENTS */}
+        {/* TAB 0: ART-NET EFFECTS */}
         {mode === "effects" && isArtNet && (
           <div className="chaser-studio-body">
             <ArtNetEffectStudio
@@ -881,16 +833,19 @@ export default function ChaserStudio({ state, editScene = null, onClose, onOverl
                     })}
                   />
                 )}
-                <Action
-                  type="button"
-                  disabled={generated.previewFrames.length < 2 || probeIndex != null}
-                  onClick={() => setPreviewPlaying((v) => !v)}
-                >
-                  <Icon name={previewPlaying ? "stop" : "play"} size={12} />
-                  {t(previewPlaying ? "chaser.previewStop" : "chaser.previewPlay")}
-                </Action>
               </div>
             </div>
+
+            <EffectLivePreview
+              effect={{ type: "step_chaser", fixture_ids: generated.scopeIds, direction, step_fade: stepFade }}
+              frames={generated.previewFrames}
+              fixtures={fixtures}
+              bpm={state.bpm}
+              onOverlayChange={onOverlayChange}
+              overlay={patternOverlay}
+              blocked={probeIndex != null}
+              onStepChange={setPreviewStep}
+            />
 
             {patternType !== "groups" ? (
               <div className="chaser-order-block">
@@ -1149,7 +1104,7 @@ export default function ChaserStudio({ state, editScene = null, onClose, onOverl
                     max={100}
                     step={5}
                     suffix="%"
-                    onCommit={setActiveLevel}
+                    live={33} onCommit={setActiveLevel}
                   />
                   <Range
                     label={t("chaser.baseLevel")}
@@ -1158,7 +1113,7 @@ export default function ChaserStudio({ state, editScene = null, onClose, onOverl
                     max={80}
                     step={5}
                     suffix="%"
-                    onCommit={setBaseLevel}
+                    live={33} onCommit={setBaseLevel}
                   />
                   <div className="chaser-color-lock">
                     <CheckboxInput
@@ -1200,10 +1155,9 @@ export default function ChaserStudio({ state, editScene = null, onClose, onOverl
                 {pickedColors.length < 2 ? <small>{t("chaser.needColors")}</small> : (() => {
                   const count = state.selected.length ? Math.min(8, state.selected.length) : 6;
                   const matrix = buildColorMatrixPreview(colorPattern, pickedColors, count);
-                  const active = stepIndexAtBeat(previewBeat, generated.previewFrames.length || matrix.length, direction);
                   return <div className="chaser-color-matrix" data-chaser-color-matrix="">
                     <div className="chaser-matrix-row"><span />{Array.from({ length: count }, (_, i) => <span key={i}>{i + 1}</span>)}</div>
-                    {matrix.map((row, i) => <div key={i} className={`chaser-matrix-row ${previewPlaying && i === active ? "active" : ""}`}><span>#{i + 1}</span>{row.map((rgb, j) => <i key={j} style={{ background: rgbToHex(rgb) }} />)}</div>)}
+                    {matrix.map((row, i) => <div key={i} className={`chaser-matrix-row ${probeIndex == null && i === previewStep ? "active" : ""}`}><span>#{i + 1}</span>{row.map((rgb, j) => <i key={j} style={{ background: rgbToHex(rgb) }} />)}</div>)}
                   </div>;
                 })()}
                 <div className="chaser-color-builder">
@@ -1225,7 +1179,7 @@ export default function ChaserStudio({ state, editScene = null, onClose, onOverl
                   </div>
                   <div className="chaser-color-dim-opt"><SegmentedControl size="sm" layout="fill" label={t("chaser.includeDim")} value={includeDim ? "color_dim" : "color_only"} onChange={v => setIncludeDim(v === "color_dim")}><SegmentedControlItem value="color_only" label={t("chaser.colorOnlyMode")} /><SegmentedControlItem value="color_dim" label={t("chaser.colorDimMode")} /></SegmentedControl>
                     <small>{t(includeDim ? "chaser.colorDimHint" : "chaser.colorOnlyHint")}</small>
-                    {includeDim && <Range label={t("chaser.activeLevel")} value={colorDimLevel} min={10} max={100} step={5} suffix="%" onCommit={setColorDimLevel} />}
+                    {includeDim && <Range label={t("chaser.activeLevel")} value={colorDimLevel} min={10} max={100} step={5} suffix="%" live={33} onCommit={setColorDimLevel} />}
                   </div>
                 </div>
               </div>
@@ -1429,6 +1383,13 @@ export default function ChaserStudio({ state, editScene = null, onClose, onOverl
         {/* TAB 3: FROM EXISTING SCENES */}
         {mode === "scenes" && (
           <form className="chaser-studio-body" onSubmit={handleScenesSubmit}>
+            <EffectLivePreview
+              effect={{ type: "step_chaser", direction, step_fade: stepFade }}
+              frames={sceneFrames}
+              fixtures={fixtures}
+              bpm={state.bpm}
+              onOverlayChange={onOverlayChange}
+            />
             <div className="chaser-order-block">
               <div className="chaser-order-toolbar">
                 <span className="chaser-section-label">{t("scenes.chaserPickSteps")}</span>

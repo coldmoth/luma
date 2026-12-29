@@ -128,19 +128,6 @@ def _fade(timing):
     return min(10.0, max(0.0, timing / 1000)) if isinstance(timing, (int, float)) else 1.0
 
 
-def _label(slot, snapshot):
-    colors = [s["rgb"] for s in snapshot.values() if "rgb" in s]
-    label = "Свет"
-    if colors:
-        r, g, b = map(sum, zip(*colors))
-        bits = tuple(v > max(r, g, b) * 0.5 for v in (r, g, b))
-        label = {(1, 0, 0): "Красный", (0, 1, 0): "Зелёный", (0, 0, 1): "Синий",
-                 (1, 1, 0): "Жёлтый", (1, 0, 1): "Пурпурный", (0, 1, 1): "Голубой",
-                 (1, 1, 1): "Белый"}.get(bits, label)
-    prefix = f"П{slot // 10 + 1} Ф{slot % 10 + 1} · " if slot is not None else ""
-    return f"{prefix}{label} ({len(snapshot)})"
-
-
 def _bounded(value, low, high, default):
     try:
         value = float(value)
@@ -181,14 +168,15 @@ def _step_effect(data, fixtures):
 def _scenes(read, fixtures, limit):
     slots = sorted((r[0], r[1]) for r in read("Playback.info", []) if isinstance(r, list)
                    and len(r) >= 2 and type(r[0]) is int and r[0] >= 0)
-    names = {r[0]: r[2].strip() for page in read("cue.json", {}).values() if isinstance(page, list)
-             for r in page if r[2].strip().casefold() not in ("", "new cue", "new chase")}
+    rows = [r for page in read("cue.json", {}).values() if isinstance(page, list)
+            for r in page if isinstance(r, list) and len(r) >= 3 and isinstance(r[2], str)]
+    names = {r[0]: r[2] for r in rows if r[2].strip().casefold() not in ("", "new cue", "new chase")}
     first_slot = {cid: slot for slot, cid in reversed(slots)}
-    candidates = [cid for slot, cid in slots if slot < 10] + list(names)
+    candidates = [cid for slot, cid in slots if slot < 10] + list(names) + [r[0] for r in rows]
     candidates.extend(cid for slot, cid in slots if slot >= 10)
     scenes, seen = [], set()
     for cid in dict.fromkeys(candidates):
-        if len(scenes) >= limit:
+        if type(limit) is int and limit > 0 and len(scenes) >= limit:
             break
         data = read(f"cue/{cid}", {})
         cue = data.get("cue") or {}
@@ -196,21 +184,21 @@ def _scenes(read, fixtures, limit):
         identity = f"anzhee-cue-{cid}"
         scene = dict(id=identity, identity=identity, storage="local", exec=None, source_cue_id=cid,
                      playback_slot=slot, fade_s=_fade(cue.get("proptime")))
+        raw_name = data.get("name")
+        name = names.get(cid) or (raw_name if isinstance(raw_name, str) and raw_name.strip().casefold() not in ("", "new cue", "new chase") else None)
+        position = f"П{slot // 10 + 1} Ф{slot % 10 + 1}" if slot is not None else f"#{cid}"
         if isinstance(data.get("cues"), list) and data["cues"]:
             effect = _step_effect(data, fixtures)
             if effect is not None:
-                label = names.get(cid) or data.get("name") or f"Chase {cid}"
-                if label.strip().casefold() == "new chase" and slot is not None:
-                    label = f"П{slot // 10 + 1} Ф{slot % 10 + 1} · {label}"
+                label = name or f"Чейзер {position}"
                 scenes.append(dict(scene, kind="chaser", label=label, effect=effect))
             continue
         dmx, snapshot = _decode(cue.get("light") or [], fixtures)
         signature = tuple(sorted((k, bytes(v)) for k, v in dmx.items()))
-        name = names.get(cid)
         if not dmx or (not name and signature in seen):
             continue
         seen.add(signature)
-        scenes.append(dict(scene, kind="scene", label=name or _label(slot, snapshot),
+        scenes.append(dict(scene, kind="scene", label=name or (position if slot is not None else f"Сцена {position}"),
                            snapshot=snapshot, dmx_channels=dmx))
     return scenes
 
@@ -240,14 +228,23 @@ def _archive_patch(members, read):
 def _parse_anzhee_archive(archive, filename, max_scenes):
     members, read = _archive_reader(archive)
     fixtures, dmx_map = _archive_patch(members, read)
-    return dict(show_name=Path(filename).stem, hall=dict(w=18, d=24, stage="top", stageDepth=4),
+    groups = _layout(read("light.info", []), fixtures)
+    layout = read("lightLayout.info", [])
+    metadata = next((row for row in layout if isinstance(row, dict) and "luma_positions" in row), {}) if isinstance(layout, list) else {}
+    for fid, values in metadata.get("luma_positions", {}).items():
+        if int(fid) in fixtures and isinstance(values, list) and len(values) == 3:
+            fixtures[int(fid)].update(zip(("x", "y", "rot"), values))
+    for fid, label in metadata.get("luma_labels", {}).items():
+        if int(fid) in fixtures and isinstance(label, str):
+            fixtures[int(fid)]["label"] = label
+    return dict(show_name=Path(filename).stem, hall=metadata.get("luma_hall") or dict(w=18, d=24, stage="top", stageDepth=4),
                 fixtures=[fixtures[i] for i in sorted(fixtures)], dmx_map=dmx_map,
-                groups=_layout(read("light.info", []), fixtures),
+                groups=groups,
                 scenes=_scenes(read, fixtures, max_scenes),
                 source={"adapter": "anzhee", "filename": filename})
 
 
-def parse_anzhee_show(pro_path: str | Path, *, max_scenes: int = 16) -> dict:
+def parse_anzhee_show(pro_path: str | Path, *, max_scenes: int | None = None) -> dict:
     path = Path(pro_path)
     with tarfile.open(path, "r:*") as archive:
         return _parse_anzhee_archive(archive, path.name, max_scenes)
@@ -257,7 +254,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("show", type=Path)
     parser.add_argument("--out", type=Path)
-    parser.add_argument("--max-scenes", type=int, default=16)
+    parser.add_argument("--max-scenes", type=int, default=None)
     args = parser.parse_args()
     if args.out and args.out.exists() and args.out.samefile(args.show):
         parser.error("Output must differ from the source show")

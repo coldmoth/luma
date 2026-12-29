@@ -45,8 +45,8 @@ test("formats use server capabilities and fall back when offline or unsupported"
 
   fetch.mock.mockImplementationOnce(async () => Response.json({}, { status: 404 }));
   const fallback = await fetchArtNetShowFormats("Formats unavailable");
-  assert.deepEqual(fallback.map(({ id, export_available }) => [id, export_available]), [["luma", true], ["anzhee", false]]);
-  assert.equal(fallback[1].export_reason, "needs_anzhee_source");
+  assert.deepEqual(fallback.map(({ id, export_available }) => [id, export_available]), [["luma", true], ["anzhee", true]]);
+  assert.equal(fallback[1].export_reason, null);
   fetch.mock.mockImplementationOnce(async () => { throw new TypeError("Offline"); });
   assert.deepEqual(await fetchArtNetShowFormats("Formats unavailable"), fallback);
   fetch.mock.mockImplementationOnce(async () => new Response("<html>Mock</html>"));
@@ -63,7 +63,7 @@ test("preview returns the export report or availability reason and surfaces fail
     { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" },
   ]);
   for (const ok of [true, false]) {
-    const unavailable = { ok, available: false, reason: "needs_anzhee_source" };
+    const unavailable = { ok, available: false, reason: "empty_patch" };
     fetch.mock.mockImplementationOnce(async () => Response.json(unavailable));
     assert.deepEqual(await previewArtNetShowExport("anzhee", "Preview failed"), unavailable);
   }
@@ -110,19 +110,26 @@ test("export refreshes availability and renders the report below stationary cont
       import { LanguageProvider } from "/src/Language.jsx";
       import ArtNetSettings from "/src/ArtNetSettings.jsx";
       const e = React.createElement;
-      const state = { config: { show: "Test show" } };
+      const state = { config: { show: "Test show", scenes: [
+        { id: "keep", label: "Оставить", kind: "scene" },
+        { id: "drop", label: "Исключить", kind: "chaser" },
+      ] } };
       createRoot(document.querySelector("#root")).render(e(Theme, { theme: lumaTheme, mode: "dark" },
         e(LanguageProvider, { initialLanguage: "ru" }, e(ArtNetSettings, { state, section: "shows" }))));
     </script>`);
   const requests = [];
   const http = createServer((request, response) => {
     if (request.url === "/api/artnet/shows/export?format=anzhee") {
-      requests.push(request.method);
-      response.writeHead(200, {
-        "Content-Type": "application/octet-stream",
-        "Content-Disposition": 'attachment; filename="test.pro"',
+      const chunks = [];
+      request.on("data", (chunk) => chunks.push(chunk));
+      request.on("end", () => {
+        requests.push({ method: request.method, payload: JSON.parse(Buffer.concat(chunks).toString()) });
+        response.writeHead(200, {
+          "Content-Type": "application/octet-stream",
+          "Content-Disposition": 'attachment; filename="test.pro"',
+        });
+        response.end("test export");
       });
-      response.end("test export");
       return;
     }
     vite.middlewares(request, response);
@@ -140,10 +147,10 @@ test("export refreshes availability and renders the report below stationary cont
     await page.route("**/api/artnet/shows", (route) => route.fulfill({ json: { shows: [] } }));
     await page.route("**/api/artnet/shows/formats", (route) => route.fulfill({ json: { show: "Test show", formats: [
       { id: "luma", label: "LUMA (.luma.json)", can_export: true, export_available: true },
-      { id: "anzhee", label: "Anzhee Eventure (.pro)", can_export: true, export_available: anzheeAvailable, export_reason: "needs_anzhee_source" },
+      { id: "anzhee", label: "Anzhee Eventure (.pro)", can_export: true, export_available: anzheeAvailable, export_reason: "empty_patch" },
     ] } }));
     await page.route("**/api/artnet/shows/export/preview?format=anzhee", (route) => {
-      requests.push(route.request().method());
+      requests.push({ method: route.request().method(), payload: route.request().postDataJSON() });
       return route.fulfill({ json: { ok: true, available: true, filename: "test.pro", report: {
         updated: [], added: [{ id: "new", label: "Чейзер", page: 13, fader: 1 }], target_page: 13,
         skipped: [{ id: "skip", label: "Эффект", reason: "Ошибка" }], warnings: ["Проверить шаги"],
@@ -154,7 +161,7 @@ test("export refreshes availability and renders the report below stationary cont
     await exportButton.waitFor();
     const initialPosition = await exportButton.boundingBox();
     await page.getByText("Anzhee Eventure (.pro)", { exact: true }).click();
-    const hint = page.getByText(ru["artnet.showExport.needsAnzheeSource"], { exact: true });
+    const hint = page.getByText(ru["artnet.showExport.emptyPatch"], { exact: true });
     await hint.waitFor();
     assert.ok(await exportButton.isDisabled());
     assert.deepEqual(await exportButton.boundingBox(), initialPosition);
@@ -162,12 +169,18 @@ test("export refreshes availability and renders the report below stationary cont
     anzheeAvailable = true;
     await page.getByRole("button", { name: ru["settings.showsRefresh"] }).click();
     await hint.waitFor({ state: "hidden" });
+    const picker = page.getByText(ru["artnet.showExport.pickItems"], { exact: true });
+    await picker.click();
+    await page.getByRole("checkbox", { name: "Исключить" }).uncheck();
+    await picker.click();
+
     const downloadPromise = page.waitForEvent("download");
     await exportButton.click();
     const download = await downloadPromise;
     assert.equal(download.suggestedFilename(), "test.pro");
     assert.equal(await download.failure(), null);
-    assert.deepEqual(requests, ["POST", "GET"]);
+    const payload = { include: ["patch", "layout", "groups", "scenes", "chasers"], scene_ids: ["keep"] };
+    assert.deepEqual(requests, [{ method: "POST", payload }, { method: "POST", payload }]);
     const report = page.locator(".artnet-export-report");
     const reportText = (await report.innerText()).replace(/\s+/g, " ");
     for (const text of ["Обновлено: 0", "Добавлено: 1 · П13", "П13 Ф1 · Чейзер", "Пропущено: 1", "Проверить шаги"]) {

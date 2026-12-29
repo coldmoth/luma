@@ -1,5 +1,5 @@
 import { ColorPalettePicker } from "./ColorPalettePicker.jsx";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
@@ -9,6 +9,8 @@ import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/Segme
 import { Switch } from "@astryxdesign/core/Switch";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Range } from "./ui.jsx";
+import EffectLivePreview from "./EffectLivePreview.jsx";
+import { previewStepFrames } from "./effectPreview.mjs";
 import { bridge } from "./client.mjs";
 import { useLanguage } from "./Language.jsx";
 import { errorMessage } from "./errors.mjs";
@@ -97,18 +99,10 @@ export default function ArtNetEffectStudio({ state, editScene = null, onClose, o
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
 
-  useEffect(() => {
-    if (!onOverlayChange || isEditingStepChaser) return undefined;
-    onOverlayChange({
-      orderedIds: fixtureIds,
-      scopeIds: fixtureIds,
-      clickOrderMode: false,
-      onToggleFixture: null,
-      previewFrame: null,
-      highlightedId: null,
-    });
-    return () => onOverlayChange(null);
-  }, [fixtureIds, isEditingStepChaser, onOverlayChange]);
+  const overlay = useMemo(() => ({ orderedIds: fixtureIds, scopeIds: fixtureIds }), [fixtureIds]);
+  const stepFrames = useMemo(() => isEditingStepChaser
+    ? previewStepFrames(editingEffect, config.scenes ?? [], fixtures)
+    : undefined, [isEditingStepChaser, editingEffect, config.scenes, fixtures]);
 
   function selectEffectType(nextType) {
     setEffectType(nextType);
@@ -251,6 +245,14 @@ export default function ArtNetEffectStudio({ state, editScene = null, onClose, o
   return (
     <form className="artnet-effect-studio" onSubmit={handleSubmit} data-artnet-effect-studio="">
       {err && <Banner status="error" title={err} />}
+      <EffectLivePreview
+        effect={buildEffectPayload()}
+        frames={stepFrames}
+        fixtures={fixtures}
+        bpm={state.bpm}
+        onOverlayChange={onOverlayChange}
+        overlay={isEditingStepChaser ? undefined : overlay}
+      />
 
       {!isEditingStepChaser && (
         <div className="artnet-effect-types" role="radiogroup" aria-label={t("artnet.effectType")}>
@@ -333,7 +335,7 @@ export default function ArtNetEffectStudio({ state, editScene = null, onClose, o
             <SegmentedControlItem value="bounce" label={t("scenes.dirBounce")} />
             <SegmentedControlItem value="random" label={t("scenes.dirRandom")} />
           </SegmentedControl>
-          <Range label={t("scenes.chaserStepFade")} value={stepFade} min={0} max={100} step={5} suffix="%" onCommit={setStepFade} />
+          <Range live={33} label={t("scenes.chaserStepFade")} value={stepFade} min={0} max={100} step={5} suffix="%" onCommit={setStepFade} />
         </Card>
       )}
 
@@ -345,6 +347,7 @@ export default function ArtNetEffectStudio({ state, editScene = null, onClose, o
             <SegmentedControlItem value="bounce" label={t("scenes.dirBounce")} />
           </SegmentedControl>
           <Range
+            live={33}
             label={`${t("artnet.spread")} (${spread.toFixed(1)})`}
             value={Math.round(spread * 10)}
             min={0}
@@ -378,9 +381,9 @@ export default function ArtNetEffectStudio({ state, editScene = null, onClose, o
 
       {effectType === "rainbow" && (
         <Card variant="default" padding={3} className="artnet-effect-card">
-          <Range label={t("artnet.saturation")} value={saturation} min={10} max={100} step={5} suffix="%" onCommit={setSaturation} />
+          <Range live={33} label={t("artnet.saturation")} value={saturation} min={10} max={100} step={5} suffix="%" onCommit={setSaturation} />
           <Switch label={t("artnet.includeDimmer")} value={includeDim} onChange={setIncludeDim} />
-          {includeDim && <Range label="Dimmer" value={dimLevel} min={0} max={100} step={5} suffix="%" onCommit={setDimLevel} />}
+          {includeDim && <Range live={33} label={t("tool.dim")} value={dimLevel} min={0} max={100} step={5} suffix="%" onCommit={setDimLevel} />}
         </Card>
       )}
 
@@ -408,13 +411,13 @@ export default function ArtNetEffectStudio({ state, editScene = null, onClose, o
           <ColorPalettePicker state={state} bridge={bridge} addDisabled={palette.length >= 12}
             onPick={({ rgb }) => setPalette((prev) => (prev.length < 12 ? [...prev, rgb] : prev))} compact />
           <Switch label={t("artnet.includeDimmer")} value={includeDim} onChange={setIncludeDim} />
-          {includeDim && <Range label="Dimmer" value={dimLevel} min={0} max={100} step={5} suffix="%" onCommit={setDimLevel} />}
+          {includeDim && <Range live={33} label={t("tool.dim")} value={dimLevel} min={0} max={100} step={5} suffix="%" onCommit={setDimLevel} />}
         </Card>
       )}
 
       {SMOOTHNESS_TYPES.includes(effectType) && (
         <Card variant="default" padding={3} className="artnet-effect-card">
-          <Range label={t("artnet.smoothnessPercent")} value={smoothness} step={5} onCommit={setSmoothness} />
+          <Range live={33} label={t("artnet.smoothnessPercent")} value={smoothness} step={5} onCommit={setSmoothness} />
           <div className="active-cue-presets" role="group" aria-label={t("artnet.smoothnessPercent")}>
             {SMOOTHNESS_PRESETS.map((value) => (
               <Button key={value} size="sm" variant="secondary" label={value === 50 ? "50%" : t(value === 0 ? "activeCues.sharp" : "activeCues.smooth")}
@@ -435,12 +438,12 @@ export default function ArtNetEffectStudio({ state, editScene = null, onClose, o
           )}
           {effectType === "beat_pulse" && (
             <>
-              <Range label={`${t("artnet.pulseDecay")} (${decay.toFixed(1)})`} value={Math.round(decay * 10)} min={5} max={100} step={5} suffix="" onCommit={(v) => setDecay(v / 10)} />
-              <Range label={`${t("artnet.spread")} (${spread.toFixed(1)})`} value={Math.round(spread * 10)} min={0} max={20} step={1} suffix="" onCommit={(v) => setSpread(v / 10)} />
+              <Range live={33} label={`${t("artnet.pulseDecay")} (${decay.toFixed(1)})`} value={Math.round(decay * 10)} min={5} max={100} step={5} suffix="" onCommit={(v) => setDecay(v / 10)} />
+              <Range live={33} label={`${t("artnet.spread")} (${spread.toFixed(1)})`} value={Math.round(spread * 10)} min={0} max={20} step={1} suffix="" onCommit={(v) => setSpread(v / 10)} />
             </>
           )}
-          <Range label={t("artnet.minDim")} value={minDim} min={0} max={100} step={5} suffix="%" onCommit={setMinDim} />
-          <Range label={t("artnet.maxDim")} value={maxDim} min={0} max={100} step={5} suffix="%" onCommit={setMaxDim} />
+          <Range live={33} label={t("artnet.minDim")} value={minDim} min={0} max={100} step={5} suffix="%" onCommit={setMinDim} />
+          <Range live={33} label={t("artnet.maxDim")} value={maxDim} min={0} max={100} step={5} suffix="%" onCommit={setMaxDim} />
           <Switch label={t("artnet.tintColor")} value={useAccentColor} onChange={setUseAccentColor} />
           {useAccentColor && (
             <ColorPalettePicker state={state} bridge={bridge} selectedRgb={accentRgb}
@@ -458,9 +461,9 @@ export default function ArtNetEffectStudio({ state, editScene = null, onClose, o
           </SegmentedControl>
           <Switch label={t("artnet.strobeBpmSync")} value={bpmSync} onChange={setBpmSync} />
           {!bpmSync && (
-            <Range label={t("artnet.strobeRate")} value={rateHz} min={1} max={25} step={1} suffix=" Hz" onCommit={setRateHz} />
+            <Range live={33} label={t("artnet.strobeRate")} value={rateHz} min={1} max={25} step={1} suffix=" Hz" onCommit={setRateHz} />
           )}
-          <Range label={t("artnet.strobeDuty")} value={duty} min={10} max={90} step={5} suffix="%" onCommit={setDuty} />
+          <Range live={33} label={t("artnet.strobeDuty")} value={duty} min={10} max={90} step={5} suffix="%" onCommit={setDuty} />
           <Switch label={t("artnet.strobeOverrideDim")} value={overrideDim} onChange={setOverrideDim} />
           <Switch label={t("artnet.tintColor")} value={useAccentColor} onChange={setUseAccentColor} />
           {useAccentColor && (
@@ -472,8 +475,8 @@ export default function ArtNetEffectStudio({ state, editScene = null, onClose, o
 
       {effectType === "blinder" && (
         <Card variant="default" padding={3} className="artnet-effect-card">
-          <Range label="Dimmer" value={dimLevel} min={10} max={100} step={5} suffix="%" onCommit={setDimLevel} />
-          <Range label="White" value={blinderWhite} min={0} max={100} step={5} suffix="%" onCommit={setBlinderWhite} />
+          <Range live={33} label={t("tool.dim")} value={dimLevel} min={10} max={100} step={5} suffix="%" onCommit={setDimLevel} />
+          <Range live={33} label={t("chaser.swatch.white")} value={blinderWhite} min={0} max={100} step={5} suffix="%" onCommit={setBlinderWhite} />
           <ColorPalettePicker state={state} bridge={bridge} selectedRgb={accentRgb}
             swatches={[{ id: "warm_blinder", label: t("colorPalette.warmBlinder"), rgb: [100, 86, 62] }, ...DEFAULT_COLOR_SWATCHES]}
             onPick={({ rgb }) => setAccentRgb(rgb)} compact />

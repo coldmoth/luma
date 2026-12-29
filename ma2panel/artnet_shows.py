@@ -179,7 +179,7 @@ def delete_portable_show(shows_dir: Path, name: str) -> bool:
     return True
 
 
-def parse_anzhee_bytes(raw: bytes, filename: str = "show.pro", *, max_scenes: int = 24) -> dict:
+def parse_anzhee_bytes(raw: bytes, filename: str = "show.pro", *, max_scenes: int | None = None) -> dict:
     if not raw or len(raw) > 50 * 1024 * 1024:
         raise ValueError("Empty or oversized Anzhee .pro archive")
     filename = Path(filename).name

@@ -1193,8 +1193,11 @@ function DiagnosticsSection({ state, isLocal }) {
   }
 
   const entries = [...(Array.isArray(diag?.errors) ? diag.errors.map(entry => ({ entry, error: true })) : []), ...logEntries.map(entry => ({ entry, error: entry.ok === false }))].sort((a, b) => String(b.entry?.t || "").localeCompare(String(a.entry?.t || ""))).slice(0, 18);
+  const version = [diag?.version, state.status?.version].find(
+    (value) => typeof value === "string" && !["", "unknown", "неизвестно"].includes(value.trim().toLowerCase()),
+  ) || "—";
   return <>
-    <div className="section-heading"><div><h2>{t("common.diagnostics")}</h2><p>{t("settings.nativeDiagnosticsHint")}</p></div><div className="diag-header-meta"><Badge variant="neutral" label={`${diag?.version || "—"} · ${diag?.ma2 || "—"}`} /></div></div>
+    <div className="section-heading"><div><h2>{t("common.diagnostics")}</h2><p>{t("settings.nativeDiagnosticsHint")}</p></div><div className="diag-header-meta"><Badge variant="neutral" label={`${version} · ${diag?.ma2 || "—"}`} /></div></div>
     <ErrorDetails error={state.error} />{loadError && <div role="alert">{loadError}</div>}
     {isArtNetDriver(state.status) && <DeskSniffCard />}
     <DiagnosticsUploadCard isMock={state.status?.mock === true} isLocal={isLocal} />

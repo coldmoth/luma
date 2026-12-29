@@ -1,5 +1,5 @@
 import { isLocalScene } from "./model.mjs";
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
@@ -12,6 +12,8 @@ import { bridge } from "./client.mjs";
 import { useActionHold } from "./actions/useActionHold.jsx";
 import { useLanguage } from "./Language.jsx";
 import { errorMessage } from "./errors.mjs";
+import EffectLivePreview from "./EffectLivePreview.jsx";
+import { previewStepFrames } from "./effectPreview.mjs";
 
 let chaserSlotSeq = 0;
 
@@ -44,6 +46,11 @@ export function ChaserBuilderModal({ state, onClose }) {
   );
   const [direction, setDirection] = useState("forward");
   const [stepFade, setStepFade] = useState(20);
+  const fixtures = state.config?.fixtures ?? [];
+  const previewFrames = useMemo(
+    () => previewStepFrames({ source_scene_ids: steps }, scenes, fixtures),
+    [steps, scenes, fixtures],
+  );
   const [requestId, setRequestId] = useState(null);
   const [localError, setLocalError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -183,6 +190,12 @@ export function ChaserBuilderModal({ state, onClose }) {
     >
       <InternationalizationProvider locale={language === "ru" ? "ru-RU" : "en-US"}>
         <form className="record-scene-form chaser-builder-form" onSubmit={handleSubmit}>
+          <EffectLivePreview
+            effect={{ type: "step_chaser", direction, step_fade: stepFade }}
+            frames={previewFrames}
+            fixtures={fixtures}
+            bpm={state.bpm}
+          />
           <p className="muted">{t("scenes.chaserIntro")}</p>
           {(findBlock || createBlock) && (
             <div className="record-scene-alert" role="alert">
@@ -335,6 +348,7 @@ export function ChaserBuilderModal({ state, onClose }) {
               step={5}
               suffix="%"
               disabled={saving}
+              live={33}
               onCommit={setStepFade}
             />
           </div>

@@ -68,7 +68,7 @@ def test_import(show):
     assert custom["dmx_channels"]["1"][0] == 255
     assert last["label"].startswith("П2 Ф1")
     assert parse_anzhee_show(show, max_scenes=2)["scenes"] == [first, custom]
-    assert parse_anzhee_show(show, max_scenes=0)["scenes"] == []
+    assert parse_anzhee_show(show, max_scenes=0)["scenes"] == plan["scenes"]
 
 
 REAL = Path("/Users/nevereply/Desktop/soboreeeee.pro")

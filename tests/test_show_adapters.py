@@ -67,7 +67,8 @@ def _read_export(raw):
     with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as archive:
         for member in archive.getmembers():
             assert member.name.startswith("./")
-            assert (member.uid, member.gid, member.uname, member.gname, member.mode) == (0, 0, "root", "root", 0o644)
+            assert (member.uid, member.gid, member.uname, member.gname) == (0, 0, "root", "root")
+            assert member.mode == (0o755 if member.isdir() else 0o777 if member.issym() else 0o644)
         assert archive.getmember("./graffiti").isdir()
         return {member.name[2:]: archive.extractfile(member).read()
                 for member in archive.getmembers() if member.isfile()}
@@ -88,7 +89,7 @@ def test_registry_and_detection(base):
         detect_adapter("unknown", b"garbage")
     with pytest.raises(ValueError, match="Unknown"):
         get_adapter("invalid")
-    assert anzhee.check_export({}) == (False, "needs_anzhee_source")
+    assert anzhee.check_export({}) == (False, "empty_patch")
     assert anzhee.check_export({}, source_path=path) == (True, None)
 
 
@@ -186,11 +187,11 @@ def test_show_api(base, tmp_path):
         formats = client.get(api + "/formats").json()
         assert formats["show"] == "Start"
         assert [(f["id"], f["export_available"], f["export_reason"]) for f in formats["formats"]] == [
-            ("luma", True, None), ("anzhee", False, "needs_anzhee_source")]
+            ("luma", True, None), ("anzhee", False, "empty_patch")]
         assert client.get(api + "/export?format=anzhee").status_code == 409
         unavailable = client.get(api + "/export/preview?format=anzhee").json()
         assert unavailable == {"ok": False, "format": "anzhee", "filename": "Start.pro", "available": False,
-                               "reason": "needs_anzhee_source", "report": None}
+                               "reason": "empty_patch", "report": None}
         assert client.post(api + "/import?max_scenes=no", content=path.read_bytes()).status_code == 400
         assert client.post(api + "/import?format=anzhee", content=b"broken").status_code == 400
         imported = client.post(api + "/import?name=Event.pro&max_scenes=2", content=path.read_bytes()).json()
@@ -272,3 +273,92 @@ def test_real_anzhee_chaser():
     returned = get_adapter("anzhee").import_bytes(raw, "returned.pro", max_scenes=1000)
     actual = next(s for s in returned["scenes"] if s["source_cue_id"] == 353)
     assert actual["effect"] == chase["effect"]
+
+
+def test_synthetic_archive_round_trip_and_permissions(base):
+    path, _ = base
+    plan = parse_anzhee_show(path, max_scenes=2)
+    plan['fixtures'][0].update(x=.33, y=.71, rot=45)
+    plan['groups'] = [{'id': 'g', 'label': 'Front', 'fixtures': [1], 'color': '#aabbcc'}]
+    raw, report = export_anzhee_show(plan, None)
+    assert len(report['added']) == 2 and not report['skipped']
+    with tarfile.open(fileobj=io.BytesIO(raw)) as archive:
+        members = archive.getmembers()
+        assert archive.getmember('.').isdir()
+        for member in members:
+            assert (member.uid, member.gid, member.uname, member.gname) == (0, 0, 'root', 'root')
+            assert member.mode == (0o755 if member.isdir() else 0o777 if member.issym() else 0o644)
+        assert archive.getmember('./config').linkname == '/opt/Files/admin/config'
+    restored = get_adapter('anzhee').import_bytes(raw, 'test.pro')
+    assert restored['fixtures'][0]['x'] == .33 and restored['fixtures'][0]['y'] == .71
+    assert restored['fixtures'][0]['rot'] == 45
+    assert restored['groups'][0]['fixtures'] == [1]
+    assert [s['kind'] for s in restored['scenes']] == ['scene', 'chaser']
+    assert restored['scenes'][0]['dmx_channels'] == plan['scenes'][0]['dmx_channels']
+
+
+def test_selective_merge_and_export(base, tmp_path):
+    path, _ = base
+    plan = parse_anzhee_show(path, max_scenes=2)
+    app = create_artnet_app(plan, dry_run=True, shows_dir=tmp_path / 'shows', state_path=tmp_path / 'state')
+    with TestClient(app) as client:
+        api = '/api/artnet/shows'
+        data = client.post(api + '/export', json={'include': ['patch', 'scenes'], 'scene_ids': [plan['scenes'][0]['id']]}).json()
+        assert len(data['scenes']) == 1 and data['groups'] == []
+        assert data['fixtures'][0]['x'] == .5
+        response = client.post(api + '/import?format=luma&mode=merge&include=scenes&save=0', json=plan)
+        assert response.status_code == 200, response.text
+        assert response.json()['imported']['scenes'] == 1
+        scenes = client.get(api + '/export').json()['scenes']
+        assert len(scenes) == 3 and len({s['id'] for s in scenes}) == 3
+
+
+@pytest.mark.skipif(not Path('/Users/nevereply/Downloads/soboreeeee.pro').is_file(), reason='real show unavailable')
+def test_real_show_imports_both_indexes():
+    plan = parse_anzhee_show('/Users/nevereply/Downloads/soboreeeee.pro')
+    assert len(plan['fixtures']) == 23
+    assert len(plan['scenes']) > 24
+    assert any(scene['playback_slot'] is None for scene in plan['scenes'])
+
+
+def test_diag_reads_packaged_version(tmp_path):
+    app = create_artnet_app(default_empty_plan('Start'), dry_run=True, shows_dir=tmp_path / 'shows')
+    with TestClient(app) as client:
+        assert client.get('/api/diag').json()['version'] == (Path(__file__).resolve().parents[1] / 'ma2panel/VERSION').read_text().strip()
+
+
+def test_output_loop_broadcasts_packet_count_without_source_change(tmp_path, monkeypatch):
+    import asyncio
+    app = create_artnet_app(default_empty_plan('Start'), dry_run=True, shows_dir=tmp_path / 'shows')
+    show = app.state.show
+    show.clients['test'] = set()
+    show.merger.enabled = True
+    messages = []
+    monkeypatch.setattr(show, 'broadcast', messages.append)
+
+    async def run():
+        task = asyncio.create_task(show.output_loop())
+        await asyncio.sleep(.15)
+        show.merger.packets_received = 7
+        await asyncio.sleep(1.1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    asyncio.run(run())
+    assert any(msg.get('status', {}).get('artnet', {}).get('merge_in', {}).get('packets_received') == 7 for msg in messages)
+
+
+def test_merge_filters_effect_fixtures_and_remaps_scene_references(base):
+    from ma2panel.show_transfer import merge
+    path, _ = base
+    plan = parse_anzhee_show(path, max_scenes=2)
+    static = plan['scenes'][0]
+    second = {**static, 'id': 'second', 'identity': 'second'}
+    chase = {'id': 'linked', 'kind': 'chaser', 'effect': {'type': 'step_chaser',
+             'source_scene_ids': [static['id'], 'second']}}
+    effect = {'id': 'effect', 'kind': 'chaser', 'effect': {'type': 'rainbow', 'fixture_ids': [1, 999]}}
+    result, counts = merge(plan, {**plan, 'scenes': [static, second, chase, effect]}, {'scenes', 'chasers'})
+    assert counts['scenes'] == 2 and counts['chasers'] == 2
+    imported = result['scenes'][-4:]
+    assert imported[2]['effect']['source_scene_ids'] == [imported[0]['id'], imported[1]['id']]
+    assert imported[3]['effect']['fixture_ids'] == [1]

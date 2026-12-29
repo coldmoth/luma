@@ -144,7 +144,7 @@ def _build_cue(scene, original, cid, scenes, patch, fixtures):
                    cue={**steps[0], **body, "light": steps[0]["light"],
                         "proptime": _proptime(body.get("proptime"), fade_s, timing_frames)})
     else:
-        if scene.get("kind") != "scene":
+        if scene.get("kind", "scene") != "scene":
             raise ValueError(f"unsupported scene kind: {scene.get('kind')}")
         frames = _static_frames(scene, patch)
         if not frames:
@@ -178,10 +178,15 @@ def _write_archive(base, replacements):
         for member in base.getmembers():
             name = str(Path(member.name))
             info = copy(member)
-            info.name = "./" + name
+            info.name = "." if name == "." else "./" + name
             info.uid = info.gid = 0
             info.uname = info.gname = "root"
-            info.mode = 0o644
+            if member.isdir():
+                info.mode = 0o755
+            elif member.issym():
+                info.mode = 0o777
+            else:
+                info.mode = 0o644
             if name in replacements and member.isfile():
                 raw = replacements.pop(name)
                 info.size = len(raw)
@@ -193,7 +198,9 @@ def _write_archive(base, replacements):
                 archive.addfile(info)
         for name, raw in replacements.items():
             info = tarfile.TarInfo("./" + name)
+            info.uid = info.gid = 0
             info.uname = info.gname = "root"
+            info.mode = 0o644
             info.size = len(raw)
             archive.addfile(info, io.BytesIO(raw))
     return output.getvalue()
@@ -264,7 +271,66 @@ def _prepare_export(plan, base):
     return replacements, report
 
 
-def export_anzhee_show(plan: dict, base_pro_path: str | Path) -> tuple[bytes, dict]:
-    with tarfile.open(base_pro_path, "r:*") as base:
+def _synthetic_base(plan):
+    files = {"Playback.info": [{"page": 0, "ver": 1000}], "cue.json": {}, "cue.info": {},
+             "match.info": {}, "hash.info": {"version": ""}, "light.info": [],
+             "lightLayout.info": [], "pickerColor.info": [], "projectconfig.json": {},
+             "sysfun.json": {}, "viewwin.json": {}}
+    layouts = {}
+    labels = {}
+    for fixture in plan.get("fixtures", []):
+        model = fixture.get("type", "Fixture")
+        factory = fixture.get("factory", "")
+        devname = model.removeprefix(factory + " ") if factory else model
+        channels = fixture.get("channels") or []
+        if not channels:
+            mapping = plan.get("dmx_map", {}).get(model, {})
+            roles = {mapping.get(key): role for key, role in (("dim", "dimmer"), ("r", "red"), ("g", "green"), ("b", "blue")) if mapping.get(key)}
+            count = fixture.get("channel_count") or max(roles, default=1)
+            channels = [{"offset": n, "role": roles.get(n, "other"), "name": roles.get(n, "Other")} for n in range(1, count + 1)]
+        codes = {"dimmer": (1, "I"), "shutter": (2, "I"), "red": (6, "C"), "green": (7, "C"),
+                 "blue": (8, "C"), "white": (12, "C"), "focus": (37, "O")}
+        attrs = {}
+        for n, channel in enumerate(channels, 1):
+            role = str(channel.get("role") or "other").lower()
+            code, group = codes.get(role, (52, "O"))
+            attrs[str(n)] = {"control": [role.title(), code, 65535, -1, -1, -1, group, n, "", 1, -1, "", ""], "function": []}
+        lib = {"base": {"factory": factory, "devname": devname, "color": "0", "kind": "Other", "modenum": 1,
+                        "photo": "", "remark": "", "type": "Other", "ver": "1.0", "xlong": 0, "ylong": 0},
+               "mode": [{"seqno": 1, "id": 0, "XYCols": 20, "XYRows": 20, "name": fixture.get("mode", "Default"), "count": len(channels),
+                         "channel": [[str(n), c.get("offset", n)] for n, c in enumerate(channels, 1)]}],
+               "attribute": attrs, "subset": {}}
+        raw = _encode(lib)
+        digest = md5(raw, usedforsecurity=False).hexdigest()
+        files[digest] = lib
+        files["hash.info"][digest] = devname
+        fid = fixture["id"]
+        start = (fixture.get("universe", 1) - 1) * 512 + fixture.get("address", 1) - 1
+        files["match.info"].setdefault(digest, {}).setdefault("1", []).append([fid, start, fixture.get("label", devname)])
+        x, y = fixture.get("x", .5), fixture.get("y", .5)
+        files["light.info"].append([fid, round(x * 4000), round(y * 4000), 1, 1, 0, "", "", 0, 0, 0, 0, "", {}])
+        layouts[str(fid)] = [x, y, fixture.get("rot", 0)]
+        labels[str(fid)] = fixture.get("label", devname)
+    for n, group in enumerate(plan.get("groups", []), 1):
+        color = int(str(group.get("color", "#000000")).lstrip("#"), 16)
+        files["light.info"].append([n, 0, 0, 1, 1, 0, "", group.get("label", ""), color, 0, 0, 0, "group", {str(fid): i for i, fid in enumerate(group.get("fixtures", []))}])
+    files["lightLayout.info"] = [{"name": "LUMA", "data": [], "luma_positions": layouts, "luma_labels": labels, "luma_hall": plan.get("hall")}]
+    output = io.BytesIO()
+    with tarfile.open(fileobj=output, mode="w", format=tarfile.GNU_FORMAT) as archive:
+        for name in (".", "./cue"):
+            info = tarfile.TarInfo(name); info.type = tarfile.DIRTYPE; info.mode = 0o755
+            info.uid = info.gid = 0; info.uname = info.gname = "root"; archive.addfile(info)
+        for name, target in (("config", "/opt/Files/admin/config"), ("rc", "/opt/App/rc"), ("img", "/opt/Files/admin/img"), ("lightlib", "/opt/Files/admin/lightlib"), ("project", "/opt/Files/admin/project")):
+            info = tarfile.TarInfo("./" + name); info.type = tarfile.SYMTYPE; info.linkname = target; info.mode = 0o777
+            info.uid = info.gid = 0; info.uname = info.gname = "root"; archive.addfile(info)
+        for name, value in files.items():
+            raw = _encode(value); info = tarfile.TarInfo("./" + name); info.size = len(raw); info.mode = 0o644
+            info.uid = info.gid = 0; info.uname = info.gname = "root"; archive.addfile(info, io.BytesIO(raw))
+    return output.getvalue()
+
+
+def export_anzhee_show(plan: dict, base_pro_path: str | Path | None = None) -> tuple[bytes, dict]:
+    source = base_pro_path if base_pro_path is not None else io.BytesIO(_synthetic_base(plan))
+    with tarfile.open(fileobj=source if base_pro_path is None else None, name=str(source) if base_pro_path is not None else None, mode="r:*") as base:
         replacements, report = _prepare_export(plan, base)
         return _write_archive(base, replacements), report

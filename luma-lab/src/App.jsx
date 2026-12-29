@@ -162,7 +162,7 @@ export default function App() {
 
   useEffect(() => () => clearTimeout(blackoutArmTimer.current), []);
 
-  function openSettings(tab = "interface") {
+  function openSettings(tab = "system") {
     setSettingsTab(tab);
     setPage("settings");
   }
@@ -1294,6 +1294,7 @@ export default function App() {
                 onResetUiPrefs={resetUiPrefs}
                 onShortcuts={() => setModal("shortcuts")}
                 onOpenWizard={() => openGuide()}
+                onNavigate={setPage}
               />
             </ArtNetGuideContext.Provider>
           )}

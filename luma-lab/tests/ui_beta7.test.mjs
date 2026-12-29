@@ -34,7 +34,7 @@ test("legacy dim:false leaves both inspectors on and Settings describes the fixe
   assert.match(capsule, /capsule-quick-dim/);
   globalThis.window = { location: { hostname: "localhost" } };
   try {
-    const settings = render(Settings, props);
+    const settings = render(Settings, { ...props, section: "interface" });
     assert.match(settings, /data-interface-subtabs/);
     const viewSettings = render(InterfaceSettings, { ...props, initialSubTab: "view" });
     assert.match(viewSettings, /Dimmer is always shown\. Choose extra controls in the inspector\./);

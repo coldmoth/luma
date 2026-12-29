@@ -1,3 +1,4 @@
+import { SETTINGS_SECTION_IDS, settingsSection } from "./settings/sections.mjs";
 export const clamp = (v, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, v));
 export function deskConfigSnapshot(config) {
   return { deskPages: config?.desk_pages ?? [] };
@@ -1163,11 +1164,11 @@ export function orbitModifierLabel(mac = isMacPlatform()) {
 }
 
 const NAV_PAGES = ["hall", "fixtures", "scenes", "layout", "settings"];
-const NAV_TABS = ["interface", "system", "diagnostics", "preparation"];
+const NAV_TABS = SETTINGS_SECTION_IDS;
 export function parseNavState(hash, storedPage, storedTab) {
-  const match = /^#([a-z]+)(?:\/([a-z]+))?$/.exec(hash === "#active" ? "#scenes" : hash || "");
-  const valid = match && NAV_PAGES.includes(match[1]) && (!match[2] || (match[1] === "settings" && NAV_TABS.includes(match[2])));
-  return { page: valid ? match[1] : (storedPage === "active" ? "scenes" : NAV_PAGES.includes(storedPage) ? storedPage : "hall"), settingsTab: valid && match[2] ? match[2] : (NAV_TABS.includes(storedTab) ? storedTab : "interface") };
+  const match = /^#([a-z]+)(?:\/([a-z0-9_-]+))?$/.exec(hash === "#active" ? "#scenes" : hash || "");
+  const valid = match && NAV_PAGES.includes(match[1]) && (!match[2] || match[1] === "settings");
+  return { page: valid ? match[1] : (storedPage === "active" ? "scenes" : NAV_PAGES.includes(storedPage) ? storedPage : "hall"), settingsTab: valid && match[2] ? settingsSection(match[2]) : settingsSection(storedTab) };
 }
 export function formatNavHash(page, settingsTab) {
   const nav = parseNavState("", page, settingsTab);

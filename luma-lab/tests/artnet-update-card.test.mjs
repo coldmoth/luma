@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createTestViteServer } from "./vite-test-server.mjs";
 import { en, ru } from "../src/messages.mjs";
 
-test("ProgramUpdateCard renders in Art-Net connection/system settings with bridgeVersion", async () => {
+test("ProgramUpdateCard renders only in the updates section for Art-Net", async () => {
   const vite = await createTestViteServer({
     server: { middlewareMode: true, ws: false },
     optimizeDeps: { noDiscovery: true },
@@ -38,17 +38,14 @@ test("ProgramUpdateCard renders in Art-Net connection/system settings with bridg
         isLocal: true,
         bridgeVersion: "3.7.1",
       });
-      assert.match(connection, /update-program-card/);
-      assert.ok(connection.includes(messages["settings.updateTitle"]));
-      assert.ok(connection.includes(messages["settings.updateCheck"]));
-      assert.ok(connection.includes("3.7.1"));
+      assert.doesNotMatch(connection, /update-program-card/);
 
       const all = render(ArtNetSettings, {
         section: "all",
         isLocal: true,
         bridgeVersion: "3.7.1",
       });
-      assert.match(all, /update-program-card/);
+      assert.doesNotMatch(all, /update-program-card/);
 
       const shows = render(ArtNetSettings, {
         section: "shows",
@@ -62,8 +59,10 @@ test("ProgramUpdateCard renders in Art-Net connection/system settings with bridg
         section: "system",
         tools: {},
       });
-      assert.match(systemTab, /update-program-card/);
-      assert.ok(systemTab.includes(messages["settings.updateTitle"]));
+      assert.doesNotMatch(systemTab, /update-program-card/);
+      const updates = render(Settings, { section: "updates", tools: {} });
+      assert.match(updates, /update-program-card/);
+      assert.ok(updates.includes(messages["settings.updateTitle"]));
 
       assert.ok(messages["settings.updateIncompatibleHint"].includes("LUMA.app"));
     }

@@ -12,13 +12,10 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { Icon } from "./Icons.jsx";
 import { useLanguage } from "./Language.jsx";
 import ModeSwitcherCard from "./ModeSwitcherCard.jsx";
-import { ProgramUpdateCard } from "./ProgramUpdateCard.jsx";
 import { networkDraft } from "./connection/networkDraft.mjs";
 import { connectionStatus, protocolName } from "./connection/status.mjs";
 import { RuntimeContext } from "./connection/useRuntimeMode.jsx";
 import { bridge } from "./client.mjs";
-import { qrSvgPath } from "./qr.mjs";
-import TabletHelp from "./TabletHelp.jsx";
 import { ShowCategories, ShowExportItems } from "./ShowTransferOptions.jsx";
 import { SHOW_CATEGORIES, showImportUrl, showExportSelection, showDownloadFilename } from "./showTransfer.mjs";
 
@@ -201,6 +198,7 @@ export function DeskSniffCard({ t: translate } = {}) {
   const [capture, setCapture] = useState(null);
   const [capturing, setCapturing] = useState(false);
   const [captureError, setCaptureError] = useState("");
+  const [lastCheck, setLastCheck] = useState(null);
 
   async function sniff() {
     setCapturing(true);
@@ -212,6 +210,7 @@ export function DeskSniffCard({ t: translate } = {}) {
     } catch (error) {
       setCaptureError(error.message || t("artnet.sniffError"));
     } finally {
+      setLastCheck(new Date());
       setCapturing(false);
     }
   }
@@ -222,6 +221,7 @@ export function DeskSniffCard({ t: translate } = {}) {
     <Card variant="default" padding={4} className="prep-card" data-artnet-diagnostics-card="">
       <h3>{t("artnet.diagTitle")}</h3>
       <Button size="sm" variant="secondary" label={t("artnet.sniffButton")} isLoading={capturing} isDisabled={capturing} onClick={sniff} />
+      {lastCheck && <time>{lastCheck.toLocaleString()}</time>}
       {captureError && <Banner status="error" title={captureError} />}
       {capture?.errors?.length > 0 && <Banner status="warning" title={t("artnet.sniffInputError", { error: capture.errors.join(", ") })} />}
       {capture && (
@@ -299,8 +299,6 @@ export default function ArtNetSettings({
   const [err, setErr] = useState("");
 
   const [networkInfo, setNetworkInfo] = useState(null);
-  const [selectedUrlIdx, setSelectedUrlIdx] = useState(0);
-  const [copied, setCopied] = useState(false);
 
   const [shows, setShows] = useState([]);
   const activeShow = state.config?.show;
@@ -344,20 +342,26 @@ export default function ArtNetSettings({
     return () => setNetworkDirty(false);
   }, [showNetworkSection, setNetworkDirty, unsavedNetwork, invalidMapping, savingNet]);
 
+  const previousNetwork = useRef({ host: artnet.host || "127.0.0.1", protocol: artnet.protocol || "artnet", offset: artnet.universe_offset ?? 0 });
   useEffect(() => {
-    if (artnet.host) setHost(artnet.host);
-    if (artnet.protocol) setProtocol(artnet.protocol);
-    if (Number.isInteger(artnet.universe_offset)) setUniverseOffset(artnet.universe_offset);
+    const previous = previousNetwork.current;
+    if (artnet.host && host === previous.host) setHost(artnet.host);
+    if (artnet.protocol && protocol === previous.protocol) setProtocol(artnet.protocol);
+    if (Number.isInteger(artnet.universe_offset) && universeOffset === previous.offset) setUniverseOffset(artnet.universe_offset);
+    previousNetwork.current = { host: artnet.host || "127.0.0.1", protocol: artnet.protocol || "artnet", offset: artnet.universe_offset ?? 0 };
   }, [artnet.host, artnet.protocol, artnet.universe_offset]);
 
   useEffect(() => {
     if (Array.isArray(artnet.nodes) && artnet.nodes.length) setNodes(artnet.nodes);
   }, [artnet.nodes]);
 
+  const previousMerge = useRef({ mode: merge.mode || "htp", port: merge.listen_port || 6454, filter: merge.source_filter || "" });
   useEffect(() => {
-    if (merge.mode) setMergeMode(merge.mode);
-    if (Number.isInteger(merge.listen_port)) setMergePort(merge.listen_port);
-    if (typeof merge.source_filter === "string") setMergeFilter(merge.source_filter);
+    const previous = previousMerge.current;
+    if (merge.mode && mergeMode === previous.mode) setMergeMode(merge.mode);
+    if (Number.isInteger(merge.listen_port) && mergePort === previous.port) setMergePort(merge.listen_port);
+    if (typeof merge.source_filter === "string" && mergeFilter === previous.filter) setMergeFilter(merge.source_filter);
+    previousMerge.current = { mode: merge.mode || "htp", port: merge.listen_port || 6454, filter: merge.source_filter || "" };
   }, [merge.mode, merge.listen_port, merge.source_filter]);
 
   useEffect(() => {
@@ -651,15 +655,6 @@ export default function ArtNetSettings({
     }
   }
 
-  const { loopbackOnly, urls } = selectArtNetQrUrls(networkInfo);
-  const qrUrl = urls[selectedUrlIdx] || urls[0];
-  let qr = null;
-  try {
-    if (qrUrl) qr = qrSvgPath(qrUrl);
-  } catch {
-    qr = null;
-  }
-
   return (
     <InternationalizationProvider locale={language === "ru" ? "ru-RU" : "en-US"}>
       <section className="artnet-settings" data-artnet-settings="">
@@ -683,60 +678,6 @@ export default function ArtNetSettings({
             </Card>
 
             <ModeSwitcherCard onOpen={openGuide} />
-
-            <Card variant="default" padding={4} className="prep-card" data-artnet-qr-card="">
-              <h3>{t("settings.qrTitle")}</h3>
-              <p className="muted">{t("artnet.qrHint")}</p>
-              {(loopbackOnly || !urls.length) && <Banner status="warning" title={t("settings.qrUnavailable")} />}
-              {qrUrl && (
-                <div className="qr-access-grid">
-                  {qr && (
-                    <svg
-                      className="qr-plate"
-                      viewBox={`${-4} ${-4} ${qr.size + 8} ${qr.size + 8}`}
-                      shapeRendering="crispEdges"
-                      aria-label={t("settings.qrTitle")}
-                    >
-                      <rect x="-4" y="-4" width={qr.size + 8} height={qr.size + 8} fill="white" />
-                      <path d={qr.d} fill="black" />
-                    </svg>
-                  )}
-                  <div>
-                    <div className="qr-url-row">
-                      <code>{qrUrl}</code>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        label={copied ? t("settings.qrCopied") : t("settings.qrCopy")}
-                        onClick={async () => {
-                          try {
-                            await navigator.clipboard.writeText(qrUrl);
-                            setCopied(true);
-                          } catch {
-                            setCopied(false);
-                          }
-                        }}
-                      />
-                    </div>
-                    {urls.length > 1 && (
-                      <div className="qr-url-pills">
-                        {urls.map((item, idx) => (
-                          <button
-                            key={item}
-                            type="button"
-                            aria-pressed={idx === selectedUrlIdx}
-                            onClick={() => { setSelectedUrlIdx(idx); setCopied(false); }}
-                          >
-                            {item}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-              <TabletHelp />
-            </Card>
 
             <Card variant="default" padding={4} className="prep-card" data-artnet-network-card="">
               <div className="artnet-card-head">
@@ -882,7 +823,6 @@ export default function ArtNetSettings({
               </div>
             </Card>
 
-            <ProgramUpdateCard isMock={false} bridgeVersion={bridgeVersion} isLocal={isLocal} />
           </>
         )}
 

@@ -255,6 +255,7 @@ test("Stage 2 Interface Settings customize Hall, Inspector, Scenes, Console and 
 
     // 2. Open Settings -> Interface: verify General/View sub-tabs & Presets
     await page.locator("header nav button", { hasText: "Settings" }).click();
+    await page.locator(".settings-nav button", { hasText: "Interface" }).click();
     assert.equal(await page.locator('[data-interface-subtabs]').count(), 1);
     assert.equal(await page.locator('[data-interface-section="presets"]').count(), 1);
     assert.equal(await page.locator('[data-interface-section="console"]').count(), 1);

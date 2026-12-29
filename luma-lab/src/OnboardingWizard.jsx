@@ -25,7 +25,7 @@ import {
   parseFixtureRange,
 } from "./allowlist.mjs";
 import { SAFETY_FLAGS, SAFETY_PRESETS } from "./Settings.jsx";
-import TabletHelp from "./TabletHelp.jsx";
+import TabletAccess from "./settings/TabletAccess.jsx";
 
 const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 const UNCONFIGURED_HOST = "ma2-unconfigured.invalid";
@@ -1274,47 +1274,7 @@ export default function OnboardingWizard({ state, initialStep = 0, onBack, onClo
                   {lanError && <Banner status="error" title={lanError} className="wizard-banner" />}
                   {lanNotice && <Banner status="info" title={lanNotice} className="wizard-banner" />}
 
-                  {!lanEnabled ? (
-                    <p className="wizard-tablet-hint">{t("wizard.step3.lanOffHint")}</p>
-                  ) : lanUrls.length === 0 ? (
-                    <p className="wizard-tablet-hint">{t("wizard.step3.lanNoUrls")}</p>
-                  ) : (
-                    <>
-                      <p className="wizard-tablet-hint">{t("wizard.step3.lanUrlsHint")}</p>
-                      <div className="wizard-qr-grid">
-                        {lanUrls.map((url) => {
-                          let hostname = "";
-                          try {
-                            hostname = new URL(url).hostname;
-                          } catch {}
-                          const qrSrc = hostname
-                            ? `/api/setup/qr?address=${encodeURIComponent(hostname)}`
-                            : "";
-                          return (
-                            <div className="wizard-qr-item" key={url}>
-                              {qrSrc && (
-                                <div className="wizard-qr-frame">
-                                  <img
-                                    src={qrSrc}
-                                    alt={t("wizard.step3.qrAlt", { url })}
-                                    className="wizard-qr-img"
-                                    onError={(e) => {
-                                      e.currentTarget.style.display = "none";
-                                    }}
-                                  />
-                                </div>
-                              )}
-                              <a href={url} target="_blank" rel="noopener noreferrer" className="wizard-qr-url">
-                                {url}
-                              </a>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </>
-                  )}
-
-                  <TabletHelp />
+                  <TabletAccess settingsData={{ network: { lan_urls: lanEnabled ? lanUrls : [], loopback_only: !lanEnabled } }} />
                 </Card>
               </div>
             )}

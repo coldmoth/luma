@@ -47,9 +47,8 @@ test("Art-Net connection settings render the mode card and tablet help without u
       element(ArtNetSettings, { state: { status: { driver: "artnet" } }, section: "connection" }),
     ));
     assert.match(markup, /data-runtime-mode-card/);
-    assert.match(markup, /data-artnet-qr-card.*data-artnet-network-card.*data-artnet-merge-card/);
-    assert.ok(markup.includes(en["settings.qrUnavailable"]));
-    assert.ok(markup.includes(en["wizard.step3.tabletHelpTrigger"]));
+    assert.match(markup, /data-artnet-network-card.*data-artnet-merge-card/);
+    assert.doesNotMatch(markup, /data-artnet-qr-card/);
     assert.doesNotMatch(markup, /qr-plate|http:\/\/localhost:8080\/luma\//);
   } finally {
     if (previousWindow === undefined) delete globalThis.window;

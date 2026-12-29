@@ -22,8 +22,10 @@ import { RuntimeContext } from "./connection/useRuntimeMode.jsx";
 import { connectionStatus } from "./connection/status.mjs";
 import ModeSwitcherCard from "./ModeSwitcherCard.jsx";
 import { ProgramUpdateCard } from "./ProgramUpdateCard.jsx";
-import TabletHelp from "./TabletHelp.jsx";
-import { qrSvgPath } from "./qr.mjs";
+import TabletAccess from "./settings/TabletAccess.jsx";
+import SettingsShell from "./settings/SettingsShell.jsx";
+import DiagnosticsPanel from "./settings/DiagnosticsPanel.jsx";
+import { makeMa2Draft, changedMa2Sections, matchingMa2Preset, ma2Diff } from "./settings/ma2Draft.mjs";
 import { errorMessage } from "./errors.mjs";
 import {
   formatExecRange,
@@ -134,13 +136,6 @@ export const SAFETY_PRESETS = [
   },
 ];
 
-const sections = [
-  ["interface", "settings.interface", "layers"],
-  ["system", "settings.system", "link"],
-  ["diagnostics", "common.diagnostics", "info"],
-  ["preparation", "common.preparation", "layout"],
-];
-
 function ClassicFallbackTools({ withEmbedded = false }) {
   const { t } = useLanguage();
   const [embedOpen, setEmbedOpen] = useState(false);
@@ -214,7 +209,7 @@ function TabletAccessCard({ settingsData, isMock }) {
   </Card>;
 }
 
-function ConnectionSafetySection({ state, isMock, settingsData, settingsError, bridgeVersion, isLocal, onSaved, onOpenWizard }) {
+function ConnectionSafetySection({ state, settingsData, settingsError, isLocal, onSaved, onOpenWizard, section, setSection, onDirtyChange }) {
   const { t } = useLanguage();
   const hostId = useId();
   const portId = useId();
@@ -222,6 +217,14 @@ function ConnectionSafetySection({ state, isMock, settingsData, settingsError, b
   const passId = useId();
 
   const [draft, setDraft] = useState(null);
+  const [openRestrictions, setOpenRestrictions] = useState(0);
+  const invalidRange = useRef(null);
+  useEffect(() => {
+    if (section !== "permissions" || !invalidRange.current) return;
+    const field = invalidRange.current;
+    const frame = requestAnimationFrame(() => { document.querySelector(`[data-range-field="${field}"] input`)?.focus(); invalidRange.current = null; });
+    return () => cancelAnimationFrame(frame);
+  }, [openRestrictions, section]);
   const [password, setPassword] = useState("");
   const [passwordTouched, setPasswordTouched] = useState(false);
   const [clearPassword, setClearPassword] = useState(false);
@@ -238,25 +241,20 @@ function ConnectionSafetySection({ state, isMock, settingsData, settingsError, b
   const [linkTestError, setLinkTestError] = useState("");
   const [linkBusy, setLinkBusy] = useState(false);
 
+  const baseline = useRef(null);
+  const baselineSettings = useRef(null);
   useEffect(() => {
     if (!settingsData?.settings) return;
-    const ma2 = { ...(settingsData.defaults?.ma2 || {}), ...(settingsData.settings.ma2 || {}) };
-    const safety = { ...(settingsData.defaults?.safety || {}), ...(settingsData.settings.safety || {}) };
-    setDraft({
-      host: ma2.host ?? "127.0.0.1",
-      port: ma2.port ?? 30000,
-      user: ma2.user ?? "Remote",
-      auto_launch: ma2.auto_launch !== false,
-      mode: safety.mode ?? "test",
-      flags: Object.fromEntries(SAFETY_FLAGS.map((k) => [k, Boolean(safety[k])])),
-      allowed_fixtures_text: formatFixtureRange(safety.allowed_fixtures || []),
-      allowed_scenes_text: formatExecRange(safety.allowed_scenes || []),
-      store_execs_text: formatExecRange(safety.store_execs || []),
-    });
-    setPassword("");
-    setPasswordTouched(false);
-    setClearPassword(false);
+    if (baseline.current && changedMa2Sections(draft, baseline.current, passwordTouched, clearPassword).length) return;
+    const next = makeMa2Draft(settingsData);
+    baseline.current = next;
+    baselineSettings.current = structuredClone(settingsData.settings);
+    setDraft(next);
+    setPassword(""); setPasswordTouched(false); setClearPassword(false);
   }, [settingsData]);
+  const changedSections = changedMa2Sections(draft, baseline.current, passwordTouched, clearPassword);
+  const changes = ma2Diff(draft, baseline.current, passwordTouched, clearPassword);
+  useEffect(() => { onDirtyChange(changedSections.length > 0); }, [changedSections.length, onDirtyChange]);
 
   const loginInfo = state.status?.login || null;
   const deskShow = state.status?.readiness?.show?.name || null;
@@ -271,7 +269,7 @@ function ConnectionSafetySection({ state, isMock, settingsData, settingsError, b
   const fixturesCheck = draft ? parseFixtureRange(draft.allowed_fixtures_text) : { ok: true, values: [] };
   const scenesCheck = draft ? parseExecRange(draft.allowed_scenes_text) : { ok: true, values: [] };
   const storeCheck = draft ? parseExecRange(draft.store_execs_text) : { ok: true, values: [] };
-  const showAllowlists = draft && (draft.mode === "test" || draft.mode === "store");
+  const showAllowlists = draft && (draft.mode === "test" || draft.mode === "store" || (openRestrictions > 0 && (!fixturesCheck.ok || !scenesCheck.ok || !storeCheck.ok)));
   const allowlistsHaveEmpty =
     Boolean(showAllowlists) &&
     ((fixturesCheck.ok && fixturesCheck.values.length === 0) ||
@@ -332,20 +330,32 @@ function ConnectionSafetySection({ state, isMock, settingsData, settingsError, b
     setSaveError("");
     setRestartError("");
     try {
+      if (!draft.host.trim() || !draft.user.trim() || !Number.isInteger(Number(draft.port)) || Number(draft.port) < 1 || Number(draft.port) > 65535) {
+        setSection("system");
+        setTimeout(() => document.getElementById(!draft.host.trim() ? hostId : !draft.user.trim() ? userId : portId)?.focus(), 0);
+        throw new Error(t("settings.invalidConnectionFields"));
+      }
+      const latestResponse = await fetch("/api/settings", { cache: "no-store" });
+      if (!latestResponse.ok) throw new Error(`HTTP ${latestResponse.status}`);
+      const latest = await latestResponse.json();
+      if (JSON.stringify(latest.settings) !== JSON.stringify(baselineSettings.current)) throw new Error(t("settings.settingsChangedElsewhere"));
       const parsedFixtures = parseFixtureRange(draft.allowed_fixtures_text);
       if (!parsedFixtures.ok) {
+        invalidRange.current = "fixtures"; setSection("permissions"); setOpenRestrictions(n => n + 1);
         throw new Error(t("settings.allowlistInvalidFixtures", { token: parsedFixtures.invalid }));
       }
       const parsedScenes = parseExecRange(draft.allowed_scenes_text);
       if (!parsedScenes.ok) {
+        invalidRange.current = "scenes"; setSection("permissions"); setOpenRestrictions(n => n + 1);
         throw new Error(t("settings.allowlistInvalidScenes", { token: parsedScenes.invalid }));
       }
       const parsedStore = parseExecRange(draft.store_execs_text);
       if (!parsedStore.ok) {
+        invalidRange.current = "store"; setSection("permissions"); setOpenRestrictions(n => n + 1);
         throw new Error(t("settings.allowlistInvalidStore", { token: parsedStore.invalid }));
       }
 
-      const next = structuredClone(settingsData.settings);
+      const next = structuredClone(latest.settings);
       next.ma2 = {
         ...(next.ma2 || {}),
         host: draft.host.trim(),
@@ -377,6 +387,7 @@ function ConnectionSafetySection({ state, isMock, settingsData, settingsError, b
       setPassword("");
       setPasswordTouched(false);
       setClearPassword(false);
+      baseline.current = null;
       onSaved?.();
     } catch (e) {
       setSaveError(e.message || String(e));
@@ -390,14 +401,13 @@ function ConnectionSafetySection({ state, isMock, settingsData, settingsError, b
 
   return (
     <>
-      <div className="section-heading">
+      <div hidden={section !== "system"}><div className="section-heading">
         <div>
           <h2>{t("settings.system")}</h2>
           <p>{t("settings.nativeSystemHint")}</p>
         </div>
       </div>
       <ModeSwitcherCard onOpen={onOpenWizard} />
-      <TabletAccessCard settingsData={settingsData} isMock={isMock} />
       <section className="settings-section">
         <div className="settings-section-title">
           <Icon name="link" />
@@ -412,11 +422,11 @@ function ConnectionSafetySection({ state, isMock, settingsData, settingsError, b
             <strong className={`badge-${ma2BadgeClass}`}>
               {t(`connection.${summary.link}`)}
             </strong>
-            <span>{draft ? `${draft.host}:${draft.port}` : "—"}</span>
+            <span>{settingsData?.settings?.ma2 ? `${settingsData.settings.ma2.host ?? "—"}:${settingsData.settings.ma2.port ?? "—"}` : "—"}</span>
           </div>
           <div className="native-status-card">
             <small>{t("settings.statusUser")}</small>
-            <strong>{loginInfo?.USER || draft?.user || "—"}</strong>
+            <strong>{loginInfo?.USER || settingsData?.settings?.ma2?.user || "—"}</strong>
             <span>{loginInfo?.VERSION ? `MA2 ${loginInfo.VERSION}` : t("settings.statusNoVersion")}</span>
           </div>
           <div className="native-status-card">
@@ -480,6 +490,7 @@ function ConnectionSafetySection({ state, isMock, settingsData, settingsError, b
         )}
       </section>
 
+      </div>
       {settingsError ? (
         <section className="settings-section">
           <Banner
@@ -488,8 +499,8 @@ function ConnectionSafetySection({ state, isMock, settingsData, settingsError, b
           />
         </section>
       ) : draft && (
-        <form onSubmit={saveSettings}>
-          <section className="settings-section">
+        <form noValidate onSubmit={saveSettings}>
+          <section className="settings-section" hidden={section !== "system"}>
             <div className="settings-section-title">
               <Icon name="settings" />
               <div>
@@ -579,7 +590,7 @@ function ConnectionSafetySection({ state, isMock, settingsData, settingsError, b
             </div>
           </section>
 
-          <section className="settings-section hall-view-settings">
+          <section className="settings-section hall-view-settings" hidden={section !== "permissions"}>
             <div className="settings-section-title">
               <Icon name="power" />
               <div>
@@ -587,9 +598,10 @@ function ConnectionSafetySection({ state, isMock, settingsData, settingsError, b
                 <p>{t("settings.safetyHint")}</p>
               </div>
             </div>
+            {!matchingMa2Preset(draft, SAFETY_PRESETS) && <p>{t("settings.manualProfile")}</p>}
             <div className="safety-mode-cards" role="radiogroup" aria-label={t("settings.safetyMode")}>
               {SAFETY_PRESETS.map((preset) => {
-                const selected = draft.mode === preset.id;
+                const selected = matchingMa2Preset(draft, SAFETY_PRESETS) === preset.id;
                 return (
                   <SelectableCard
                     key={preset.id}
@@ -620,7 +632,7 @@ function ConnectionSafetySection({ state, isMock, settingsData, settingsError, b
                 );
               })}
             </div>
-            <Collapsible trigger={t("settings.advancedRestrictions")} defaultIsOpen={false}><div className="safety-allowlists-inner">
+            <Collapsible key={openRestrictions} trigger={t("settings.advancedRestrictions")} defaultIsOpen={openRestrictions > 0}><div className="safety-allowlists-inner">
             {showAllowlists && (
               <div className="access-scope-block">
                 <div className="access-scope-head">
@@ -628,7 +640,7 @@ function ConnectionSafetySection({ state, isMock, settingsData, settingsError, b
                   <small>{t("settings.accessScopeHint")}</small>
                 </div>
                 <div className="access-scope-grid">
-                  <div className="allowlist-field-group">
+                  <div className="allowlist-field-group" data-range-field="fixtures">
                     <TextInput
                       label={t("settings.allowedFixtures")}
                       description={t("settings.allowedFixturesDesc")}
@@ -658,7 +670,7 @@ function ConnectionSafetySection({ state, isMock, settingsData, settingsError, b
                       }
                     />
                   </div>
-                  <div className="allowlist-field-group">
+                  <div className="allowlist-field-group" data-range-field="scenes">
                     <TextInput
                       label={t("settings.allowedScenes")}
                       description={t("settings.allowedScenesDesc")}
@@ -688,8 +700,8 @@ function ConnectionSafetySection({ state, isMock, settingsData, settingsError, b
                       }
                     />
                   </div>
-                  {draft.mode === "store" && (
-                    <div className="allowlist-field-group">
+                  {(draft.mode === "store" || (openRestrictions > 0 && !storeCheck.ok)) && (
+                    <div className="allowlist-field-group" data-range-field="store">
                       <TextInput
                         label={t("settings.storeExecs")}
                         description={t("settings.storeExecsDesc")}
@@ -773,6 +785,7 @@ function ConnectionSafetySection({ state, isMock, settingsData, settingsError, b
             />
           )}
 
+          {changedSections.length > 0 && <div role="status"><p>{t("settings.changedSections")}: {changedSections.map(id => t(id === "system" ? "settings.system" : "settings.permissionsSection")).join(", ")}</p><ul>{changes.map(({key, before, after}) => <li key={key}>{SAFETY_FLAGS.includes(key) ? t(`settings.flag.${key}`) : ({mode: t("settings.safetyMode"), allowed_fixtures_text: t("settings.allowedFixtures"), allowed_scenes_text: t("settings.allowedScenes"), store_execs_text: t("settings.storeExecs")}[key] || key)}{key !== "password" && `: ${String(before)} → ${String(after)}`}</li>)}</ul></div>}
           <div className="native-save-bar">
             <Action type="submit" variant="primary" disabled={saving || restarting}>
               <Icon name="check" size={14} />
@@ -783,7 +796,6 @@ function ConnectionSafetySection({ state, isMock, settingsData, settingsError, b
         </form>
       )}
 
-      <ProgramUpdateCard isMock={isMock} bridgeVersion={bridgeVersion} isLocal={isLocal} />
     </>
   );
 }
@@ -1063,75 +1075,6 @@ function DiagnosticsUploadCard({ isMock, isLocal }) {
   );
 }
 
-function DiagnosticsSection({ state, isLocal }) {
-  const { t } = useLanguage();
-  const [diag, setDiag] = useState(null);
-  const [logEntries, setLogEntries] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState("");
-  const [linkTesting, setLinkTesting] = useState(false);
-  const [linkTestResult, setLinkTestResult] = useState(null);
-
-  const refresh = useCallback(async () => {
-    setLoading(true);
-    setLoadError("");
-    try {
-      const [diagRes, logRes] = await Promise.all([
-        fetch("/api/diag", { cache: "no-store" }),
-        fetch("/api/log", { cache: "no-store" }),
-      ]);
-      if (!diagRes.ok) throw new Error(`HTTP ${diagRes.status}`);
-      const diagJson = await diagRes.json();
-      setDiag(diagJson);
-      if (logRes.ok) {
-        const logJson = await logRes.json();
-        setLogEntries(Array.isArray(logJson) ? logJson.slice(0, 30) : []);
-      }
-    } catch (e) {
-      setLoadError(e.message || String(e));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    refresh();
-  }, [refresh]);
-
-  async function runLinkTest() {
-    if (!isLocal) return;
-    setLinkTesting(true);
-    try {
-      const res = await fetch("/api/diag/link_test", { method: "POST" });
-      if (res.status === 403) {
-        throw new Error(t("settings.loopbackOnlyAction"));
-      }
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.ok) throw new Error(data.err || `HTTP ${res.status}`);
-      setLinkTestResult(data);
-      refresh();
-    } catch (e) {
-      setLoadError(e.message || String(e));
-    } finally {
-      setLinkTesting(false);
-    }
-  }
-
-  const entries = [...(Array.isArray(diag?.errors) ? diag.errors.map(entry => ({ entry, error: true })) : []), ...logEntries.map(entry => ({ entry, error: entry.ok === false }))].sort((a, b) => String(b.entry?.t || "").localeCompare(String(a.entry?.t || ""))).slice(0, 18);
-  const version = [diag?.version, state.status?.version].find(
-    (value) => typeof value === "string" && !["", "unknown", "неизвестно"].includes(value.trim().toLowerCase()),
-  ) || "—";
-  return <>
-    <div className="section-heading"><div><h2>{t("common.diagnostics")}</h2><p>{t("settings.nativeDiagnosticsHint")}</p></div><div className="diag-header-meta"><Badge variant="neutral" label={`${version} · ${diag?.ma2 || "—"}`} /></div></div>
-    <ErrorDetails error={state.error} />{loadError && <div role="alert">{loadError}</div>}
-    {isArtNetDriver(state.status) && <DeskSniffCard />}
-    <DiagnosticsUploadCard isMock={state.status?.mock === true} isLocal={isLocal} />
-    <Card variant="default" padding={4} className="prep-card"><div className="prep-card-head"><h3>{t("settings.recentEvents")}</h3><Button size="sm" variant="secondary" label={t("settings.diagRefresh")} isLoading={loading} onClick={refresh} /></div>
-      <ul className="diag-log-list">{entries.map(({ entry, error }, idx) => <li key={idx} className={`diag-log-item ${error ? "err" : "ok"}`}><time>{entry?.t || "—"}</time><span>{typeof entry === "string" ? entry : [entry.a, entry.msg || entry.err || (typeof entry.what === "string" ? entry.what : entry.what ? JSON.stringify(entry.what) : "")].filter(Boolean).join(" · ")}</span></li>)}</ul>
-    </Card>
-    <div className="settings-tools"><Collapsible trigger={t("settings.emergencyTools")} defaultIsOpen={false}><Button size="sm" variant="secondary" label={t("settings.testLink")} isLoading={linkTesting} isDisabled={!isLocal} onClick={runLinkTest} />{linkTestResult && <pre>{JSON.stringify(linkTestResult, null, 2)}</pre>}<ClassicFallbackTools /></Collapsible></div>
-  </>;
-}
 
 export default function Settings({
   state,
@@ -1148,20 +1091,25 @@ export default function Settings({
   onResetUiPrefs,
   onShortcuts,
   onOpenWizard,
+  onNavigate,
   section: controlledSection,
   onSectionChange,
 }) {
   const { t, language, changeLanguage } = useLanguage();
   const isLocal = LOCAL_HOSTNAMES.has(window.location.hostname);
-  const [internalSection, setInternalSection] = useState("interface");
+  const [internalSection, setInternalSection] = useState("system");
   const section = controlledSection ?? internalSection;
   const setSection = onSectionChange ?? setInternalSection;
   const [settingsData, setSettingsData] = useState(null);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [settingsError, setSettingsError] = useState("");
   const [bridgeVersion, setBridgeVersion] = useState("");
   const { mock, live_luma: liveLuma, hall_trial: hallTrial } = state.status || {};
   const [lastMode, setLastMode] = useState(null);
   const mode = state.status ? (mock ? "mock" : (liveLuma || hallTrial) ? "hall" : "legacy") : lastMode;
+  const lastArtNet = useRef(false);
+  if (state.status) lastArtNet.current = isArtNetDriver(state.status);
+  const artNetMode = lastArtNet.current;
   // Keep the restart and update status polling mounted while the socket reconnects.
   useEffect(() => {
     if (mode !== null) setLastMode(mode);
@@ -1213,20 +1161,8 @@ export default function Settings({
       </div>
     );
   return (
-    <div className="settings-layout">
-      <nav className="settings-nav" aria-label={t("settings.categories")}>
-        {sections.map(([id, label, icon]) => (
-          <button
-            key={id}
-            className={section === id ? "active" : ""}
-            onClick={() => setSection(id)}
-          >
-            <Icon name={icon} />
-            {t(label)}
-          </button>
-        ))}
-      </nav>
-      <div className="settings-content">
+    <SettingsShell section={section} onSectionChange={setSection} hasUnsavedChanges={hasUnsavedChanges}>
+        {section === "interface" && <p>{t("settings.localScope")}</p>}
         {section === "interface" ? (
           <InterfaceSettings
             languagePicker={languagePicker}
@@ -1245,41 +1181,26 @@ export default function Settings({
             mode={mode}
             bridgeVersion={bridgeVersion}
           />
-        ) : section === "system" ? (
-          isArtNetDriver(state.status) ? (
-            <ArtNetSettings state={state} section="connection" isLocal={isLocal} bridgeVersion={bridgeVersion} />
-          ) : mode === "mock" ? (
-            <>
-              <ModeSwitcherCard onOpen={onOpenWizard} />
-              <Banner status="info" title={t("connection.demo")} description={t("connection.demoHelp")} />
-              <TabletAccessCard settingsData={settingsData} isMock />
-              <ProgramUpdateCard isMock bridgeVersion={bridgeVersion} isLocal={isLocal} />
-            </>
-          ) : (
-            <ConnectionSafetySection
-              state={state}
-              isMock={mode === "mock"}
-              settingsData={settingsData}
-              settingsError={settingsError}
-              bridgeVersion={bridgeVersion}
-              isLocal={isLocal}
-              onSaved={loadSettings}
-              onOpenWizard={onOpenWizard}
-            />
-          )
+        ) : section === "tablet" ? (
+          <TabletAccess settingsData={settingsData} />
+        ) : section === "updates" ? (
+          <ProgramUpdateCard isMock={mode === "mock"} bridgeVersion={bridgeVersion} isLocal={isLocal} />
         ) : section === "diagnostics" ? (
-          <DiagnosticsSection state={state} isLocal={isLocal} />
-        ) : isArtNetDriver(state.status) ? (
-          <ArtNetSettings state={state} section="shows" />
-        ) : (
-          <ShowsSettings state={state} isMock={mode === "mock"} isLocal={isLocal} />
-        )}
+          <DiagnosticsPanel state={state} isLocal={isLocal} DiagnosticsUploadCard={DiagnosticsUploadCard} ClassicFallbackTools={ClassicFallbackTools} />
+        ) : section === "preparation" ? (
+          <><Card padding={4} className="prep-card"><h3>{t("settings.showsCurrent")}</h3><p>{t("settings.showsDesk")}: {state.status?.readiness?.show?.name || "—"} · {t("settings.showsPlan")}: {state.config?.show || "—"} · {t("settings.showsFixtures")}: {(state.config?.fixtures || []).length}</p><div className="shows-actions-row"><Button size="sm" variant="secondary" label={t("settings.goFixtures")} onClick={() => onNavigate?.("fixtures")} /><Button size="sm" variant="secondary" label={t("settings.goLayout")} onClick={() => onNavigate?.("layout")} /><Button size="sm" variant="secondary" label={t("settings.goCalibration")} onClick={() => onNavigate?.("layout")} /></div></Card>{artNetMode ? <ArtNetSettings state={state} section="shows" /> : <ShowsSettings state={state} isMock={mode === "mock"} isLocal={isLocal} />}</>
+        ) : section === "permissions" && (mode === "mock" || artNetMode) ? (
+          <Banner status="info" title={mode === "mock" ? t("connection.demoHelp") : `${t(`connection.${connectionStatus(state).link}`)} · ${state.status?.artnet?.protocol || "—"}`} description={mode !== "mock" && connectionStatus(state).writeBlock ? t("connection.recordBlocked") : undefined} />
+        ) : section === "system" && mode === "mock" ? (
+          <><ModeSwitcherCard onOpen={onOpenWizard} /><Banner status="info" title={t("connection.demo")} description={t("connection.demoHelp")} /></>
+        ) : null}
+        {artNetMode && <div hidden={section !== "system"}><ArtNetSettings state={state} section="connection" isLocal={isLocal} bridgeVersion={bridgeVersion} /></div>}
+        {mode !== "mock" && !artNetMode && <div hidden={section !== "system" && section !== "permissions"}><ConnectionSafetySection state={state} settingsData={settingsData} settingsError={settingsError} isLocal={isLocal} onSaved={loadSettings} onOpenWizard={onOpenWizard} section={section} setSection={setSection} onDirtyChange={setHasUnsavedChanges} /></div>}
         {section === "interface" && settings?.port != null && (
           <p className="settings-port-note">
             {t("settings.bridgeFooter", { port: String(settings.port), safety: settings.safety?.mode ?? "—" })}
           </p>
         )}
-      </div>
-    </div>
+    </SettingsShell>
   );
 }

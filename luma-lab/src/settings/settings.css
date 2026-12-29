@@ -1,0 +1,18 @@
+.settings-shell { gap: 24px; }
+.settings-shell .settings-content { max-width: 800px; min-width: 0; }
+.settings-active-title { margin: 0 0 18px; }
+.settings-active-title:focus { outline: none; }
+.settings-mobile-back { display: none; }
+@media (max-width: 700px) {
+  .settings-shell .settings-nav { display: none; }
+  .settings-shell-list .settings-nav { display: flex; flex-direction: column; }
+  .settings-shell-list .settings-content { display: none; }
+  .settings-shell .settings-mobile-back { display: block; margin-bottom: 16px; }
+}
+
+.settings-shell [hidden] { display: none !important; }
+@media (max-width: 700px) {
+  .settings-layout.settings-shell { grid-template-columns: minmax(0, 1fr); }
+  .settings-layout.settings-shell .settings-nav { display: none; }
+  .settings-layout.settings-shell-list .settings-nav { display: flex; flex-direction: column; }
+}

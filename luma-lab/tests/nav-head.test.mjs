@@ -6,8 +6,8 @@ import { parseNavState, formatNavHash, fixtureAngle } from '../src/model.mjs';
 test('navigation validates hashes and falls back to saved state', () => {
   assert.deepEqual(parseNavState('#settings/system', 'hall', 'interface'), { page: 'settings', settingsTab: 'system' });
   assert.deepEqual(parseNavState('#scenes', 'hall', 'diagnostics'), { page: 'scenes', settingsTab: 'diagnostics' });
-  assert.deepEqual(parseNavState('#settings/ma2', 'layout', 'preparation'), { page: 'layout', settingsTab: 'preparation' });
-  assert.deepEqual(parseNavState('#bad', 'bad', 'bad'), { page: 'hall', settingsTab: 'interface' });
+  assert.deepEqual(parseNavState('#settings/ma2', 'layout', 'preparation'), { page: 'settings', settingsTab: 'system' });
+  assert.deepEqual(parseNavState('#bad', 'bad', 'bad'), { page: 'hall', settingsTab: 'system' });
   assert.equal(formatNavHash('settings', 'system'), '#settings/system');
   assert.equal(formatNavHash('scenes', 'system'), '#scenes');
 });

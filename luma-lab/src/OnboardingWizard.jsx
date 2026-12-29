@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
@@ -14,6 +14,8 @@ import { Switch } from "@astryxdesign/core/Switch";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Icon } from "./Icons.jsx";
 import { useLanguage } from "./Language.jsx";
+import { RuntimeContext } from "./connection/useRuntimeMode.jsx";
+import { connectionStatus } from "./connection/status.mjs";
 import { bridge } from "./client.mjs";
 import { errorMessage } from "./errors.mjs";
 import {
@@ -27,7 +29,6 @@ import TabletHelp from "./TabletHelp.jsx";
 
 const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 const UNCONFIGURED_HOST = "ma2-unconfigured.invalid";
-const RESTART_TIMEOUT_MS = 25000;
 
 export function wizardFinishStatus(ma2Ready, fixturesCount) {
   if (!ma2Ready) return "disconnected";
@@ -47,11 +48,15 @@ function MenuPath({ items }) {
   );
 }
 
-export default function OnboardingWizard({ state, onClose, onOpenHall, onOpenLayout }) {
+export default function OnboardingWizard({ state, initialStep = 0, onBack, onClose, onOpenHall, onOpenLayout }) {
   const { t, language } = useLanguage();
   const isLocal = LOCAL_HOSTNAMES.has(window.location.hostname);
 
-  const [step, setStep] = useState(0);
+  const [step, setStep] = useState(initialStep);
+  const runtime = useContext(RuntimeContext);
+  const summary = runtime.summary || connectionStatus(state);
+  const [probing, setProbing] = useState(false);
+  const [probe, setProbe] = useState(null);
   const [setupData, setSetupData] = useState(null);
   const [setupError, setSetupError] = useState("");
   const [setupErrorCode, setSetupErrorCode] = useState("");
@@ -67,12 +72,8 @@ export default function OnboardingWizard({ state, onClose, onOpenHall, onOpenLay
   const [saveError, setSaveError] = useState("");
   const [restartNeeded, setRestartNeeded] = useState(false);
 
-  const [restarting, setRestarting] = useState(false);
-  const [autoConnectPending, setAutoConnectPending] = useState(false);
+  const restarting = !!runtime.busy;
   const [connectBusy, setConnectBusy] = useState(false);
-  const restartBaseRef = useRef(null);
-  const restartTimeoutRef = useRef(null);
-  const restartErrorSetterRef = useRef(null);
   const inFlightRef = useRef(false);
   const initializedRef = useRef(false);
 
@@ -84,25 +85,6 @@ export default function OnboardingWizard({ state, onClose, onOpenHall, onOpenLay
   const [lanBusy, setLanBusy] = useState(false);
   const [lanNotice, setLanNotice] = useState("");
   const [lanError, setLanError] = useState("");
-
-  const clearRestartWatch = useCallback(() => {
-    restartBaseRef.current = null;
-    restartErrorSetterRef.current = null;
-    if (restartTimeoutRef.current) {
-      clearTimeout(restartTimeoutRef.current);
-      restartTimeoutRef.current = null;
-    }
-    setRestarting(false);
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (restartTimeoutRef.current) {
-        clearTimeout(restartTimeoutRef.current);
-        restartTimeoutRef.current = null;
-      }
-    };
-  }, []);
 
   const loadSettings = useCallback(async (forceResetDraft = false) => {
     if (!isLocal) {
@@ -177,21 +159,6 @@ export default function OnboardingWizard({ state, onClose, onOpenHall, onOpenLay
       setSetupData(data);
       setSetupError("");
       setSetupErrorCode("");
-      if (restartBaseRef.current && data.instance && data.instance !== restartBaseRef.current) {
-        clearRestartWatch();
-        setRestartNeeded(false);
-        setSaveNotice(t("wizard.step1.restarted"));
-        setLanNotice("");
-        loadSettings(true);
-        const manualAfterRestart =
-          !data.mock &&
-          (data.ma2?.state === "manual_off" ||
-            bridge.state.status?.manual === true ||
-            bridge.state.status?.ma2 === "manual_off");
-        if (manualAfterRestart) {
-          setAutoConnectPending(true);
-        }
-      }
     } catch (e) {
       if (e.name !== "AbortError") {
         setSetupErrorCode("network");
@@ -200,7 +167,7 @@ export default function OnboardingWizard({ state, onClose, onOpenHall, onOpenLay
     } finally {
       inFlightRef.current = false;
     }
-  }, [clearRestartWatch, isLocal, loadSettings, t]);
+  }, [isLocal, t]);
 
   useEffect(() => {
     loadSettings(false);
@@ -208,42 +175,43 @@ export default function OnboardingWizard({ state, onClose, onOpenHall, onOpenLay
   }, [loadSettings, pollSetup]);
 
   useEffect(() => {
-    if (!isLocal) return undefined;
-    const ms = restarting ? 1000 : 2500;
+    if (!isLocal || restarting) return undefined;
+    const ms = 2500;
     const timer = setInterval(pollSetup, ms);
     return () => clearInterval(timer);
   }, [isLocal, restarting, pollSetup]);
 
   async function requestRestart(setNoticeFn, setErrorFn = setSaveError) {
-    try {
-      const res = await fetch("/api/restart", {
-        method: "POST",
-        headers: { "X-Stop": "1" },
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || data.ok === false) {
-        setRestartNeeded(true);
-        setNoticeFn(data.err || t("wizard.step1.restartManual"));
-        return false;
-      }
-      if (restartTimeoutRef.current) clearTimeout(restartTimeoutRef.current);
-      restartBaseRef.current = data.instance || setupData?.instance || "pending";
-      restartErrorSetterRef.current = setErrorFn;
-      setRestarting(true);
-      setNoticeFn(t("wizard.step1.savedRestarting"));
-      restartTimeoutRef.current = setTimeout(() => {
-        const errSetter = restartErrorSetterRef.current;
-        clearRestartWatch();
-        setRestartNeeded(true);
-        setNoticeFn("");
-        errSetter?.(t("wizard.step1.restartTimeout"));
-      }, RESTART_TIMEOUT_MS);
-      return true;
-    } catch {
+    setNoticeFn(t("wizard.step1.savedRestarting"));
+    const data = await runtime.restart({ setup: true, instance: setupData?.instance });
+    if (!data) {
       setRestartNeeded(true);
-      setNoticeFn(t("wizard.step1.restartManual"));
+      setNoticeFn("");
+      setErrorFn(t("connection.uncertain"));
       return false;
     }
+    setSetupData(data);
+    setRestartNeeded(false);
+    setNoticeFn(t("wizard.step1.restarted"));
+    setProbe(null);
+    loadSettings(true);
+    return true;
+  }
+
+  async function testAddress() {
+    if (!isLocal || probing) return;
+    setProbing(true);
+    setProbe(null);
+    try {
+      const response = await fetch("/api/diag/link_test", { method: "POST" });
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      const result = data.bare_connect;
+      setProbe({ target: data.target || "—", key: typeof result === "string" ? "connection.skipped"
+        : result?.bytes > 0 ? "connection.responded" : "connection.noReply" });
+    } catch {
+      setProbe({ target: "—", key: "connection.connection_error" });
+    } finally { setProbing(false); }
   }
 
   async function handleConnectMa2() {
@@ -441,7 +409,7 @@ export default function OnboardingWizard({ state, onClose, onOpenHall, onOpenLay
 
   const isMock = Boolean(setupData?.mock || state.status?.mock);
   const ma2Info = setupData?.ma2 || null;
-  const ma2Ready = Boolean(ma2Info?.ready && !ma2Info?.halted);
+  const ma2Ready = summary.link === "authenticated" && (!isLocal || (ma2Info?.ready && !ma2Info.halted && !setupError));
   const ma2State = ma2Info?.state || state.status?.ma2 || "down";
   const isManualOff = !isMock && (ma2State === "manual_off" || state.status?.manual === true);
   const deskShow = state.status?.readiness?.show?.name || null;
@@ -450,24 +418,13 @@ export default function OnboardingWizard({ state, onClose, onOpenHall, onOpenLay
   const planSelection = state.status?.plan_selection;
   const planDecision = planSelection?.state === "operator" ? planSelection : null;
   const fixtures = state.config?.fixtures || [];
-  const finishStatus = wizardFinishStatus(ma2Ready, fixtures.length);
+  const finishStatus = ma2Ready && (summary.planPending || summary.block) ? "blocked"
+    : wizardFinishStatus(ma2Ready, fixtures.filter(f => !f.missing).length);
   const finishReady = finishStatus === "ready";
   const scenes = state.config?.scenes || [];
   const ma2Layout = state.config?.ma2_layout || null;
   const connectBlock = bridge.blockReason("link_connect");
   const canConnectMa2 = connectBlock === null;
-
-  useEffect(() => {
-    if (!autoConnectPending) return;
-    if (ma2Ready) {
-      setAutoConnectPending(false);
-      return;
-    }
-    if (isManualOff && canConnectMa2) {
-      setAutoConnectPending(false);
-      bridge.action({ a: "link_connect" }).catch(() => {});
-    }
-  }, [autoConnectPending, canConnectMa2, isManualOff, ma2Ready]);
 
   const identifyBlock = bridge.blockReason("show_identify");
   const bindBlock = bridge.blockReason("show_bind");
@@ -477,7 +434,7 @@ export default function OnboardingWizard({ state, onClose, onOpenHall, onOpenLay
 
   const canCreatePlan = planDecision?.code === "plan_missing" && Boolean(deskShow) && !openPlanBlock;
   const canBindPlan = Boolean(deskShow) && deskShow !== state.config?.show && !bindBlock && !canCreatePlan;
-  const showMatched = Boolean(deskShow && deskShow === state.config?.show);
+  const showMatched = summary.fresh && showState === "matched" && Boolean(deskShow && deskShow === state.config?.show);
 
   const activeSafetyMode =
     draft?.mode ||
@@ -541,7 +498,7 @@ export default function OnboardingWizard({ state, onClose, onOpenHall, onOpenLay
         desc: t("wizard.localOnly"),
       };
     }
-    if (setupError && !setupData) {
+    if (setupError || !summary.fresh) {
       return {
         dot: "error",
         pulsing: false,
@@ -582,7 +539,7 @@ export default function OnboardingWizard({ state, onClose, onOpenHall, onOpenLay
         badgeLabel: t("wizard.step1.liveConnectedBadge"),
         title: t("wizard.step1.liveConnected", { version, user, show: showName }),
         desc: ma2Info?.profile
-          ? `${ma2Info.host}:${ma2Info.port} · ${ma2Info.profile}`
+          ? `${ma2Info.host || "—"}:${ma2Info.port || 30000} · ${ma2Info.profile}`
           : t("wizard.step1.liveConnectedHint"),
       };
     }
@@ -664,6 +621,8 @@ export default function OnboardingWizard({ state, onClose, onOpenHall, onOpenLay
           </div>
 
           <div className="wizard-stepper-bar">
+            {onBack && <Button variant="ghost" size="sm" label={t("connection.summary")} onClick={onBack} />}
+            {runtime.feedback && <Banner status={restarting ? "info" : "warning"} title={t(runtime.feedback)} />}
             <Stepper
               activeStep={step}
               onStepClick={setStep}
@@ -1017,7 +976,13 @@ export default function OnboardingWizard({ state, onClose, onOpenHall, onOpenLay
                   </div>
                   <strong className="wizard-live-main">{live.title}</strong>
                   <p className="wizard-live-desc">{live.desc}</p>
-                  {live.showConnectAction && (
+                  {isLocal && <div>
+                    <p>{t("connection.probeHint", { target: ma2Info?.host ? `${ma2Info.host}:${ma2Info.port || 30000}` : "—" })}</p>
+                    <Button size="sm" variant="secondary" label={t("connection.probe")} isLoading={probing}
+                      isDisabled={probing || restarting || !ma2Info} onClick={testAddress} />
+                    {probe && <p role="status">{probe.target} · {t(probe.key)}</p>}
+                  </div>}
+                  {(live.showConnectAction || (!ma2Ready && canConnectMa2)) && (
                     <div className="wizard-live-actions">
                       <Button
                         type="button"
@@ -1081,6 +1046,10 @@ export default function OnboardingWizard({ state, onClose, onOpenHall, onOpenLay
                       tooltip={errorMessage(identifyBlock, t) || undefined}
                       onClick={() => runPrepAction("show_identify", { a: "show_identify" }, t("settings.prepShowChecked"))}
                     />
+                    {planDecision && deskShow && !canCreatePlan && !openPlanBlock && (
+                      <Button size="sm" variant="secondary" label={t("connection.openPlan")} isDisabled={!!prepBusy}
+                        onClick={() => runPrepAction("show_open_plan", { a: "show_open_plan", name: deskShow }, t("shell.showMatched"))} />
+                    )}
                     {canCreatePlan && (
                       <Button
                         label={t("wizard.step2.createPlanBtn", { show: deskShow })}
@@ -1250,6 +1219,8 @@ export default function OnboardingWizard({ state, onClose, onOpenHall, onOpenLay
                 </div>
                 {!finishReady && <Banner status="warning" title={t(`wizard.step3.${finishStatus}.hint`)} />}
 
+                {summary.block && <Banner status="warning" title={errorMessage(summary.block, t)} />}
+                {summary.writeBlock && <Banner status="warning" title={t("connection.recordBlocked")} description={errorMessage(summary.writeBlock, t)} />}
                 <Card variant="default" padding={4} className="wizard-summary-card">
                   <div className="wizard-summary-grid">
                     <div className="wizard-summary-tile">

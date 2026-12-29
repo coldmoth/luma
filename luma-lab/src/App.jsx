@@ -26,8 +26,10 @@ import ChaserStudio from "./ChaserStudio.jsx";
 import BpmControl from "./BpmControl.jsx";
 import { recordTap } from "./bpm.mjs";
 import Settings, { LegacyFrame } from "./Settings.jsx";
-import OnboardingWizard from "./OnboardingWizard.jsx";
-import ArtNetWizard from "./ArtNetWizard.jsx";
+import ConnectionCenter from "./connection/ConnectionCenter.jsx";
+import ConnectionButton from "./connection/ConnectionButton.jsx";
+import { connectionStatus } from "./connection/status.mjs";
+import { RuntimeContext, useRuntimeMode } from "./connection/useRuntimeMode.jsx";
 import { ArtNetGuideContext } from "./ArtNetSettings.jsx";
 import useHotkeys from "./useHotkeys.jsx";
 import { fixtureLockSet, isFixtureLocked } from "./LockedFixturesBanner.jsx";
@@ -51,7 +53,6 @@ function sameIds(a, b) {
 export default function App() {
   const { t } = useLanguage();
   const inspectorSize = useInspectorSize();
-  const compactArtNetPill = inspectorSize.viewport >= 960 && inspectorSize.viewport <= 1480;
   const state = useSyncExternalStore(bridge.subscribe, bridge.getSnapshot);
   const output = useMemo(() => getActiveOutputSummary(state), [state]);
   const activeCueCount = output.activeScenes.length;
@@ -117,15 +118,11 @@ export default function App() {
   const [tapFlash, setTapFlash] = useState(false);
   const tapTimesRef = useRef([]);
   const tapFlashTimer = useRef(null);
-  const [wizardOpen, setWizardOpen] = useState(() => {
-    try {
-      return new URLSearchParams(window.location.search).get("setup") === "1";
-    } catch {
-      return false;
-    }
-  });
-  const [wizardDismissed, setWizardDismissed] = useState(false);
-  const [guideStep, setGuideStep] = useState(0);
+  const runtime = useRuntimeMode(state);
+  const [guideStep, setGuideStep] = useState(() => liveMode ? null : runtime.resume ? "resume"
+    : new URLSearchParams(window.location.search).get("setup") === "1" ? "choose" : null);
+  const wizardOpen = guideStep !== null;
+  const trigger = useRef(null);
   const artNetMode = isArtNetDriver(state.status);
 
   const selectedGroup = useRef(null);
@@ -170,14 +167,20 @@ export default function App() {
     setPage("settings");
   }
 
-  function openGuide(step = 0) {
-    setGuideStep(step);
-    setWizardOpen(true);
+  function openGuide(step = "summary") {
+    trigger.current = document.activeElement;
+    autoWizardChecked.current = true;
+    setGuideStep(liveMode ? "summary" : step);
   }
 
   function closeWizard() {
-    setWizardOpen(false);
-    setWizardDismissed(true);
+    autoWizardChecked.current = true;
+    setGuideStep(null);
+    requestAnimationFrame(() => {
+      const button = trigger.current;
+      if (button?.isConnected && button !== document.body) button.focus();
+      else document.querySelector(".connection-button")?.focus();
+    });
   }
 
   function navigateFromGuide(target) {
@@ -186,29 +189,23 @@ export default function App() {
     else setPage(target);
   }
 
+  const summary = connectionStatus(state, runtime.info, bridge.blockReason("select_fixtures"), bridge.blockReason("scene_create"));
   useEffect(() => {
-    if (liveMode || wizardOpen || wizardDismissed || autoWizardChecked.current) return;
-    if (!state.status || isArtNetDriver(state.status)) return;
-    if (state.status.mock === true) {
-      autoWizardChecked.current = true;
-      return;
-    }
-    const isLocalHost = ["localhost", "127.0.0.1", "[::1]", "::1"].includes(window.location.hostname);
-    if (!isLocalHost) {
-      autoWizardChecked.current = true;
-      return;
-    }
-    autoWizardChecked.current = true;
-    fetch("/api/settings", { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        const host = String(data?.settings?.ma2?.host ?? "").trim();
-        if (!isArtNetDriver(bridge.state.status) && (!host || host === "ma2-unconfigured.invalid")) {
-          setWizardOpen(true);
-        }
+    if (wizardOpen || liveMode) autoWizardChecked.current = true;
+    if (autoWizardChecked.current || !runtime.isLocal || runtime.loading || !summary.fresh || summary.mode !== "ma2") return;
+    const controller = new AbortController();
+    fetch("/api/settings", { cache: "no-store", signal: controller.signal })
+      .then(res => res.ok ? res.json() : null)
+      .then(data => {
+        if (controller.signal.aborted || autoWizardChecked.current) return;
+        autoWizardChecked.current = true;
+        if (!data?.settings || data.ok === false) return;
+        const host = String(data.settings.ma2?.host ?? "").trim();
+        if (!host || host === "ma2-unconfigured.invalid") setGuideStep("choose");
       })
-      .catch(() => {});
-  }, [state.status, liveMode, wizardOpen, wizardDismissed]);
+      .catch(() => { if (!controller.signal.aborted) autoWizardChecked.current = true; });
+    return () => controller.abort();
+  }, [summary.mode, summary.fresh, runtime.isLocal, runtime.loading, liveMode, wizardOpen]);
 
   const config = state.config;
   const fixtures = config?.fixtures || [];
@@ -233,7 +230,7 @@ export default function App() {
   );
   const invalidSlots = assignments.map((saved, i) => Boolean(saved && !slots[i]));
   const slotIds = slots.map((scene) => scene?.id);
-  const selectionBlock = bridge.blockReason("select_fixtures");
+  const selectionBlock = summary.block;
   const ready = !selectionBlock;
   const hallGroups = selectionGroups(config, t);
   const draft = hallDraft?.context === bridge.context ? hallDraft : null;
@@ -667,7 +664,7 @@ export default function App() {
     deskShow,
     planShow: config?.show || "—",
   });
-  const headerShowText = showMatched ? config.show : showLabel;
+  const headerShowText = summary.mode === "ma2" && !showMatched ? showLabel : config?.show || "—";
   const planDecision = planSelection?.state === "operator" ? planSelection : null;
   const planMessage = errorMessage(planDecision || selectionBlock, t);
   const canCreatePlan = planDecision?.code === "plan_missing" && !protectPlan && !bridge.blockReason("show_open_plan");
@@ -709,6 +706,7 @@ export default function App() {
   }
 
   return (
+    <RuntimeContext.Provider value={{ ...runtime, summary, openCenter: () => openGuide() }}>
     <div
       ref={inspectorSize.shell}
       className={liveMode ? "shell app-shell--live" : "shell"}
@@ -716,7 +714,7 @@ export default function App() {
       data-ui-density={uiPrefs.uiDensity}
     >
       {/* Unified Studio Top Bar (56px, full-width, centered navigation on >= 960px) */}
-      {liveMode ? <LiveTopBar state={state} page={page} onNavigate={setPage}
+      {liveMode ? <LiveTopBar summary={summary} onOpenConnection={() => openGuide()} state={state} page={page} onNavigate={setPage}
         activeOutputCount={output.badgeCount} activeOutputTone={activeOutputTone}
         activeDrawerOpen={activeDrawerOpen} onOpenActiveDrawer={toggleActiveDrawer}
         deskPageId={deskPageId} onDeskPageChange={setDeskPageId}
@@ -737,17 +735,7 @@ export default function App() {
             </div>
             <strong className="top-brand-name">LUMA</strong>
           </div>
-          {(!ready || state.connectionStale) ? (
-            <div className="connection-pill" role="status">
-              <span className="status-led" />
-              <span>{state.connectionStale ? t("connection.stalledAge", { sec: state.staleAgeSec }) : t(bridge.connectionKey())}</span>
-            </div>
-          ) : (
-            <span
-              className="status-led online global-live-dot"
-              title={t(liveLuma ? "shell.liveReady" : "shell.selectionReady")}
-            />
-          )}
+          <ConnectionButton summary={summary} onOpen={() => openGuide()} />
           <span
             className={`show-name ${showMatched ? "matched" : ""}`}
             title={showMatched ? `${showLabel} · ${t("shell.showMatched")}` : showLabel}
@@ -853,7 +841,7 @@ export default function App() {
             <span>{undoing ? t("shell.undoing") : t("shell.undo")}</span>
           </button>
           <span className="clear-manual-wrap" title={programmerClearTitle}>
-            {inspectorSize.viewport <= 1480 ? (
+            {inspectorSize.viewport <= 1680 ? (
               <IconButton
                 data-programmer-clear=""
                 className="clear-manual-btn"
@@ -880,34 +868,6 @@ export default function App() {
           </span>
           <ActiveDrawerTrigger count={output.badgeCount} tone={activeOutputTone}
             isOpen={activeDrawerOpen} onClick={toggleActiveDrawer} />
-          {isArtNetDriver(state.status) && (
-            <button
-              type="button"
-              className={`artnet-topbar-pill ${state.status?.artnet?.error ? "is-error" : !state.connected || state.connectionStale ? "is-disconnected" : state.status?.artnet?.dry_run ? "is-offline" : "is-live"}`}
-              data-artnet-mode-pill=""
-              onClick={() => {
-                setSettingsTab("system");
-                setPage("settings");
-              }}
-              title={[
-                state.status?.artnet?.error || t("artnet.outputModeHint"),
-                state.status?.artnet?.merge_in?.enabled && t(state.status.artnet.merge_in.active
-                  ? "artnet.mergeShortOn" : "artnet.mergeShortWait"),
-              ].filter(Boolean).join(" · ")}
-            >
-              <span className="artnet-pill-dot" aria-hidden="true" />
-              <span>
-                {state.status?.artnet?.error ? t("artnet.outputError") : !state.connected || state.connectionStale ? t("artnet.outputDisconnected") : state.status?.artnet?.dry_run
-                  ? t(compactArtNetPill ? "artnet.badgeOfflineShort" : "artnet.badgeOffline")
-                  : t(compactArtNetPill ? "artnet.badgeLiveShort" : "artnet.badgeLive")}
-              </span>
-              {state.status?.artnet?.merge_in?.enabled && (
-                <span className="artnet-pill-merge">
-                  · {state.status.artnet.merge_in.active ? t("artnet.mergeShortOn") : t("artnet.mergeShortWait")}
-                </span>
-              )}
-            </button>
-          )}
           <BpmControl
             bpm={state.bpm}
             speedMaster={state.speedMaster || "3.1"}
@@ -1173,8 +1133,8 @@ export default function App() {
                 onSelect={toggleHallFixture}
                 onSelectMany={selectManyHall}
                 onOpenFixtures={liveMode ? undefined : () => setPage("fixtures")}
-                onOpenConnection={liveMode ? undefined : () => openSettings("system")}
-                onOpenGuide={() => openGuide()}
+                onOpenConnection={liveMode ? undefined : () => openGuide("network")}
+                onOpenGuide={liveMode ? undefined : () => openGuide("guide")}
                 selectionReady={ready}
                 clearReady={bridge.ready("clear")}
                 draftIds={draftIds}
@@ -1314,7 +1274,7 @@ export default function App() {
           )}
 
           {page === "settings" && (
-            <ArtNetGuideContext.Provider value={artNetMode ? () => openGuide(2) : null}>
+            <ArtNetGuideContext.Provider value={artNetMode ? () => openGuide() : null}>
               <Settings
                 {...{
                   state,
@@ -1582,26 +1542,9 @@ export default function App() {
         </Modal>
       )}
 
-      {!liveMode && artNetMode && (
-        <ArtNetWizard isOpen={wizardOpen} state={state} initialStep={guideStep}
-          onClose={closeWizard} onNavigate={navigateFromGuide} />
-      )}
-      {!liveMode && wizardOpen && state.status && !artNetMode && (
-        <OnboardingWizard
-          state={state}
-          onClose={closeWizard}
-          onOpenHall={() => {
-            setWizardOpen(false);
-            setWizardDismissed(true);
-            setPage("hall");
-          }}
-          onOpenLayout={() => {
-            setWizardOpen(false);
-            setWizardDismissed(true);
-            setPage("layout");
-          }}
-        />
-      )}
+      {wizardOpen && <ConnectionCenter state={state} initial={guideStep} live={liveMode}
+        onClose={closeWizard} onNavigate={navigateFromGuide} />}
     </div>
+    </RuntimeContext.Provider>
   );
 }

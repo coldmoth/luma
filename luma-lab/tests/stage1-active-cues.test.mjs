@@ -78,7 +78,7 @@ test("BPM and active cue controls dispatch operator actions in Chromium", {
   skip: existsSync(chromium.executablePath()) ? false : "Playwright Chromium is not installed",
 }, async () => {
   const vite = await createTestViteServer({
-    server: { host: "127.0.0.1", port: 0, ws: false },
+    server: { host: "127.0.0.1", port: 0, strictPort: false, ws: false },
     plugins: [{
       name: "stage1-test-fixture",
       configureServer(server) {
@@ -127,7 +127,7 @@ test("BPM and active cue controls dispatch operator actions in Chromium", {
                   ...state,
                   config: { ...state.config, show: "Performance with a long show name" },
                   status: {
-                    driver: "artnet", mock: true, artnet: { merge_in: { enabled: true, active: true } },
+                    driver: "artnet", mock: false, live_luma: true, artnet: { protocol: "artnet", dry_run: true, merge_in: { enabled: true, active: true } },
                     highlight: { state: "active", target: 1 },
                   },
                   connected: true,
@@ -273,10 +273,11 @@ test("BPM and active cue controls dispatch operator actions in Chromium", {
 
     for (const language of ["en", "ru"]) {
       await page.evaluate((locale) => window.renderApp(locale), language);
-      await page.locator("[data-artnet-mode-pill]").waitFor();
-      for (const width of [1280, 1366, 1440]) {
+      await page.locator(".connection-button").filter({ hasText: "Art-Net" }).waitFor();
+      for (const width of [1280, 1366, 1440, 1481, 1920]) {
         await page.setViewportSize({ width, height: 900 });
         await page.locator(".main-nav .nav-count-badge").waitFor();
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         const header = await page.locator(".global-bar").evaluate((bar) => ({
           scrollWidth: bar.scrollWidth, clientWidth: bar.clientWidth,
           items: [...bar.querySelectorAll(".global-bar > *, .global-actions > *")].map((el) => {

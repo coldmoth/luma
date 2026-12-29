@@ -1,5 +1,5 @@
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
-import React, { useCallback, useEffect, useId, useRef, useState } from "react";
+import React, { useCallback, useContext, useEffect, useId, useRef, useState } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
@@ -18,7 +18,9 @@ import { bridge, isArtNetDriver } from "./client.mjs";
 import ShowsSettings from "./ShowsSettings.jsx";
 import InterfaceSettings from "./InterfaceSettings.jsx";
 import ArtNetSettings, { DeskSniffCard } from "./ArtNetSettings.jsx";
-import ModeSwitcherCard, { resolveRestartComplete } from "./ModeSwitcherCard.jsx";
+import { RuntimeContext } from "./connection/useRuntimeMode.jsx";
+import { connectionStatus } from "./connection/status.mjs";
+import ModeSwitcherCard from "./ModeSwitcherCard.jsx";
 import { ProgramUpdateCard } from "./ProgramUpdateCard.jsx";
 import TabletHelp from "./TabletHelp.jsx";
 import { qrSvgPath } from "./qr.mjs";
@@ -31,7 +33,6 @@ import {
 } from "./allowlist.mjs";
 
 const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
-const RESTART_TIMEOUT_MS = 25000;
 
 export { ProgramUpdateCard };
 
@@ -228,33 +229,14 @@ function ConnectionSafetySection({ state, isMock, settingsData, settingsError, b
   const [saveNotice, setSaveNotice] = useState("");
   const [saveError, setSaveError] = useState("");
   const [restartNeeded, setRestartNeeded] = useState(false);
-  const [restarting, setRestarting] = useState(false);
+  const runtime = useContext(RuntimeContext);
+  const restarting = !!runtime.busy;
+  const summary = runtime.summary || connectionStatus(state);
   const [restartError, setRestartError] = useState("");
   const [linkTesting, setLinkTesting] = useState(false);
   const [linkTestResult, setLinkTestResult] = useState(null);
   const [linkTestError, setLinkTestError] = useState("");
   const [linkBusy, setLinkBusy] = useState(false);
-
-  const restartBaseRef = useRef(null);
-  const restartIntervalRef = useRef(null);
-  const restartTimeoutRef = useRef(null);
-  const restartInFlightRef = useRef(false);
-
-  const stopRestartWatch = useCallback(() => {
-    restartBaseRef.current = null;
-    restartInFlightRef.current = false;
-    if (restartIntervalRef.current) {
-      clearInterval(restartIntervalRef.current);
-      restartIntervalRef.current = null;
-    }
-    if (restartTimeoutRef.current) {
-      clearTimeout(restartTimeoutRef.current);
-      restartTimeoutRef.current = null;
-    }
-    setRestarting(false);
-  }, []);
-
-  useEffect(() => () => stopRestartWatch(), [stopRestartWatch]);
 
   useEffect(() => {
     if (!settingsData?.settings) return;
@@ -276,7 +258,6 @@ function ConnectionSafetySection({ state, isMock, settingsData, settingsError, b
     setClearPassword(false);
   }, [settingsData]);
 
-  const ma2State = state.status?.ma2 || "down";
   const loginInfo = state.status?.login || null;
   const deskShow = state.status?.readiness?.show?.name || null;
   const showState = state.status?.readiness?.show?.state || "pending";
@@ -332,53 +313,14 @@ function ConnectionSafetySection({ state, isMock, settingsData, settingsError, b
   async function restartBridge() {
     if (!isLocal || restarting) return;
     setRestartError("");
-    try {
-      const res = await fetch("/api/restart", {
-        method: "POST",
-        headers: { "X-Stop": "1" },
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || data.ok === false) {
-        throw new Error(data.err || `HTTP ${res.status}`);
-      }
-      stopRestartWatch();
-      restartBaseRef.current = data.instance;
-      setRestarting(true);
-      setSaveNotice(t("settings.restartingBridge"));
-
-      const pollOnce = async () => {
-        if (restartInFlightRef.current || !restartBaseRef.current) return;
-        restartInFlightRef.current = true;
-        try {
-          const response = await fetch("/api/restart/status", {
-            cache: "no-store",
-            signal: AbortSignal.timeout(4000),
-          });
-          if (!response.ok) return;
-          const status = await response.json();
-          if (restartBaseRef.current === data.instance && resolveRestartComplete(status, data.instance)) {
-            stopRestartWatch();
-            setRestartNeeded(false);
-            setSaveNotice(t("settings.bridgeRestarted"));
-            onSaved?.();
-          }
-        } catch {
-          // Bridge is restarting; keep polling until timeout.
-        } finally {
-          restartInFlightRef.current = false;
-        }
-      };
-
-      restartIntervalRef.current = setInterval(pollOnce, 1000);
-      restartTimeoutRef.current = setTimeout(() => {
-        stopRestartWatch();
-        setRestartNeeded(true);
-        setSaveNotice("");
-        setRestartError(t("wizard.step1.restartTimeout"));
-      }, RESTART_TIMEOUT_MS);
-    } catch (e) {
-      stopRestartWatch();
-      setRestartError(e.message || String(e));
+    setSaveNotice(t("settings.restartingBridge"));
+    if (await runtime.restart()) {
+      setRestartNeeded(false);
+      setSaveNotice(t("settings.bridgeRestarted"));
+      onSaved?.();
+    } else {
+      setSaveNotice("");
+      setRestartError(t("connection.uncertain"));
     }
   }
 
@@ -443,12 +385,7 @@ function ConnectionSafetySection({ state, isMock, settingsData, settingsError, b
     }
   }
 
-  const ma2BadgeClass =
-    ma2State === "logged_in"
-      ? "ok"
-      : ma2State === "tcp" || ma2State === "manual_off"
-        ? "warn"
-        : "bad";
+  const ma2BadgeClass = summary.tone === "success" ? "ok" : summary.tone === "error" ? "bad" : "warn";
   const showBadgeClass = showState === "matched" ? "ok" : showState === "pending" ? "warn" : "bad";
 
   return (
@@ -458,20 +395,8 @@ function ConnectionSafetySection({ state, isMock, settingsData, settingsError, b
           <h2>{t("settings.system")}</h2>
           <p>{t("settings.nativeSystemHint")}</p>
         </div>
-        {onOpenWizard && (
-          <Button
-            label={t("settings.openWizard")}
-            variant="primary"
-            size="sm"
-            isDisabled={!isLocal}
-            tooltip={!isLocal ? t("settings.loopbackOnlyAction") : undefined}
-            onClick={onOpenWizard}
-          />
-        )}
       </div>
-      {state.status?.mock && <div className="inline-notice">{t("settings.mockHint")}</div>}
-
-      <ModeSwitcherCard isLocal={isLocal} state={state} />
+      <ModeSwitcherCard onOpen={onOpenWizard} />
       <TabletAccessCard settingsData={settingsData} isMock={isMock} />
       <section className="settings-section">
         <div className="settings-section-title">
@@ -485,7 +410,7 @@ function ConnectionSafetySection({ state, isMock, settingsData, settingsError, b
           <div className="native-status-card">
             <small>{t("settings.statusTcpLogin")}</small>
             <strong className={`badge-${ma2BadgeClass}`}>
-              {ma2State === "manual_off" ? t("wizard.step1.liveManualOffBadge") : t(bridge.connectionKey())}
+              {t(`connection.${summary.link}`)}
             </strong>
             <span>{draft ? `${draft.host}:${draft.port}` : "—"}</span>
           </div>
@@ -1323,6 +1248,13 @@ export default function Settings({
         ) : section === "system" ? (
           isArtNetDriver(state.status) ? (
             <ArtNetSettings state={state} section="connection" isLocal={isLocal} bridgeVersion={bridgeVersion} />
+          ) : mode === "mock" ? (
+            <>
+              <ModeSwitcherCard onOpen={onOpenWizard} />
+              <Banner status="info" title={t("connection.demo")} description={t("connection.demoHelp")} />
+              <TabletAccessCard settingsData={settingsData} isMock />
+              <ProgramUpdateCard isMock bridgeVersion={bridgeVersion} isLocal={isLocal} />
+            </>
           ) : (
             <ConnectionSafetySection
               state={state}
@@ -1342,7 +1274,7 @@ export default function Settings({
         ) : (
           <ShowsSettings state={state} isMock={mode === "mock"} isLocal={isLocal} />
         )}
-        {section === "interface" && settings && (
+        {section === "interface" && settings?.port != null && (
           <p className="settings-port-note">
             {t("settings.bridgeFooter", { port: String(settings.port), safety: settings.safety?.mode ?? "—" })}
           </p>

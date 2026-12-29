@@ -68,10 +68,10 @@ test("restart completion requires an OK response and a different process instanc
 });
 
 test("runtime modes use the API options and fall back to bridge status in development", () => {
-  const availableModes = ["artnet", "ma2", "mock"];
+  const availableModes = [];
   assert.deepEqual(resolveRuntimeModes(null, { driver: "artnet" }), { activeMode: "artnet", availableModes });
   assert.deepEqual(resolveRuntimeModes(null, { mock: true }), { activeMode: "mock", availableModes });
-  assert.deepEqual(resolveRuntimeModes(null, {}), { activeMode: "ma2", availableModes });
+  assert.deepEqual(resolveRuntimeModes(null, {}), { activeMode: null, availableModes });
   assert.deepEqual(
     resolveRuntimeModes({ mode: "mock", available_modes: ["mock", "artnet", "unknown", "mock"] }, { driver: "artnet" }),
     { activeMode: "mock", availableModes: ["mock", "artnet"] },

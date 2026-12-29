@@ -3331,7 +3331,7 @@ input[type="range"]:disabled {
 @media (min-width: 1500px) {
   .global-bar { padding: 0 24px; }
 }
-@media (min-width: 960px) and (max-width: 1480px) {
+@media (min-width: 960px) and (max-width: 2160px) {
   .global-bar { padding: 0 10px; gap: 6px; }
   .global-left { min-width: 40px; gap: 6px; }
   .global-actions { margin-left: 0; gap: 4px; }

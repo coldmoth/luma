@@ -13,7 +13,10 @@ import { Icon } from "./Icons.jsx";
 import { useLanguage } from "./Language.jsx";
 import ModeSwitcherCard from "./ModeSwitcherCard.jsx";
 import { ProgramUpdateCard } from "./ProgramUpdateCard.jsx";
-import { artNetUniverseMapping } from "./artnetMapping.mjs";
+import { networkDraft } from "./connection/networkDraft.mjs";
+import { connectionStatus, protocolName } from "./connection/status.mjs";
+import { RuntimeContext } from "./connection/useRuntimeMode.jsx";
+import { bridge } from "./client.mjs";
 import { qrSvgPath } from "./qr.mjs";
 import TabletHelp from "./TabletHelp.jsx";
 import { ShowCategories, ShowExportItems } from "./ShowTransferOptions.jsx";
@@ -27,10 +30,26 @@ const DEFAULT_SHOW_FORMATS = [
 
 export const ArtNetGuideContext = createContext(null);
 
-export function isLoopbackArtNetHost(host) {
-  const clean = String(host ?? "").trim().toLowerCase().replace(/\.$/, "");
-  return !clean || clean === "localhost" || clean.endsWith(".localhost")
-    || clean === "::1" || clean === "[::1]" || clean === "0.0.0.0" || clean.startsWith("127.");
+export { isLoopbackArtNetHost } from "./connection/networkDraft.mjs";
+
+export function OutputSwitch({ state, draft, busy, onChange }) {
+  const { t } = useLanguage();
+  const { summary, busy: restarting, networkDirty } = useContext(RuntimeContext);
+  const net = state.status?.artnet || {};
+  const output = summary || connectionStatus(state);
+  const canEnable = networkDraft(state, draft, t).canEnable && !output.mismatch && !restarting && !networkDirty;
+  const enabled = net.dry_run === false;
+  return <>
+    <p>{protocolName(net.protocol) || "—"} · {net.host || "—"}</p>
+    <Switch label={t(enabled ? "artnet.liveActiveLabel" : "artnet.switchToLive")}
+      value={enabled} isDisabled={busy || (!enabled && !canEnable)}
+      onChange={value => {
+        if (value && (!canEnable || !networkDraft(bridge.state, draft, t).canEnable)) return;
+        onChange(value);
+      }} />
+    {typeof net.dry_run !== "boolean" &&
+      <Button variant="secondary" label={t("connection.disable")} isDisabled={busy} onClick={() => onChange(false)} />}
+  </>;
 }
 
 export function selectArtNetQrUrls(networkInfo) {
@@ -310,26 +329,30 @@ export default function ArtNetSettings({
   const exportUnavailable = (selectedExport?.available ?? selectedExport?.export_available) === false
     || currentExportResult?.preview?.available === false;
 
-  const isOffline = artnet.dry_run === true;
-  const savedHost = artnet.host || "127.0.0.1";
-  const savedProtocol = artnet.protocol || "artnet";
-  const savedOffset = Number(artnet.universe_offset || 0);
+  const runtime = useContext(RuntimeContext);
+  const output = runtime.summary || connectionStatus(state);
   const offsetDraft = useUniverseOffsetDraft(universeOffset);
-  const unsavedNetwork = host.trim() !== savedHost
-    || protocol !== savedProtocol
-    || offsetDraft.value !== savedOffset;
-  const mapping = artNetUniverseMapping(state.config?.fixtures ?? [], protocol, offsetDraft.value, t);
-  const invalidMapping = offsetDraft.invalid || mapping.outOfRange;
-  const liveLoopback = isOffline && isLoopbackArtNetHost(savedHost);
-  const liveBlocked = liveLoopback || (isOffline && (unsavedNetwork || invalidMapping));
+  const draft = { host, protocol, offset: offsetDraft.value, invalid: offsetDraft.invalid,
+    mergeChanged: mergeMode !== (merge.mode || "htp") || mergePort !== (merge.listen_port || 6454)
+      || mergeFilter.trim() !== (merge.source_filter || "") };
+  const { unsavedNetwork, mapping, invalidMapping, localHost } = networkDraft(state, draft, t);
   const mergeEnabled = merge.enabled === true;
+  const setNetworkDirty = runtime.setNetworkDirty;
+  useEffect(() => {
+    if (!showNetworkSection || !setNetworkDirty) return;
+    setNetworkDirty(!!(unsavedNetwork || invalidMapping || savingNet));
+    return () => setNetworkDirty(false);
+  }, [showNetworkSection, setNetworkDirty, unsavedNetwork, invalidMapping, savingNet]);
 
   useEffect(() => {
     if (artnet.host) setHost(artnet.host);
     if (artnet.protocol) setProtocol(artnet.protocol);
     if (Number.isInteger(artnet.universe_offset)) setUniverseOffset(artnet.universe_offset);
+  }, [artnet.host, artnet.protocol, artnet.universe_offset]);
+
+  useEffect(() => {
     if (Array.isArray(artnet.nodes) && artnet.nodes.length) setNodes(artnet.nodes);
-  }, [artnet.host, artnet.protocol, artnet.universe_offset, artnet.nodes]);
+  }, [artnet.nodes]);
 
   useEffect(() => {
     if (merge.mode) setMergeMode(merge.mode);
@@ -395,7 +418,6 @@ export default function ArtNetSettings({
   }
 
   async function toggleLiveMode(liveEnabled) {
-    if (liveEnabled && (liveBlocked || isLoopbackArtNetHost(artnet.host))) return;
     await postConfig(
       { dry_run: !liveEnabled },
       liveEnabled ? t("artnet.switchedLive") : t("artnet.switchedOffline"),
@@ -653,33 +675,14 @@ export default function ArtNetSettings({
                   <h3>{t("artnet.outputModeTitle")}</h3>
                   <p className="muted">{t("artnet.outputModeHint")}</p>
                 </div>
-                <Badge
-                  variant={isOffline ? "warning" : "success"}
-                  label={isOffline ? t("artnet.badgeOffline") : t("artnet.badgeLive")}
-                />
+                <Badge variant={output.tone} label={t(`connection.${output.link}`)} />
               </div>
-              <Switch
-                label={isOffline ? t("artnet.switchToLive") : t("artnet.liveActiveLabel")}
-                value={!isOffline}
-                isDisabled={savingNet || liveBlocked}
-                onChange={toggleLiveMode}
-              />
-              {liveLoopback && <Banner status="warning" title={t("artnet.loopbackWarning")} />}
-              {!liveLoopback && isOffline && unsavedNetwork && <Banner status="warning" title={t("artnet.wizardUnsavedNetwork")} />}
-              {openGuide && section === "connection" && (
-                <Button size="sm" variant="secondary" label={t("artnet.openConnectionGuide")} onClick={openGuide} />
-              )}
-              <Banner
-                status={isOffline ? "info" : "warning"}
-                title={
-                  isOffline
-                    ? t("artnet.offlineBanner")
-                    : t("artnet.liveBanner", { host: artnet.host || host, protocol: String(artnet.protocol || protocol).toUpperCase() })
-                }
-              />
+              <OutputSwitch state={state} draft={draft} busy={savingNet} onChange={toggleLiveMode} />
+              {localHost && <Banner status="warning" title={t("artnet.loopbackWarning")} />}
+              {!localHost && unsavedNetwork && <Banner status="warning" title={t("artnet.wizardUnsavedNetwork")} />}
             </Card>
 
-            <ModeSwitcherCard isLocal={isLocal} state={state} />
+            <ModeSwitcherCard onOpen={openGuide} />
 
             <Card variant="default" padding={4} className="prep-card" data-artnet-qr-card="">
               <h3>{t("settings.qrTitle")}</h3>
@@ -747,6 +750,7 @@ export default function ArtNetSettings({
                 />
               </div>
 
+              {artnet.dry_run === false && unsavedNetwork && <Banner status="warning" title={t("connection.redirect")} />}
               {discoveryEmpty && <Banner status="warning" title={t("artnet.nodesNone")} description={t("artnet.nodesNoneHint")} />}
               {nodes.length > 0 && (
                 <div className="artnet-nodes-list" data-artnet-nodes="">
@@ -813,9 +817,9 @@ export default function ArtNetSettings({
                   <p className="muted">{t("artnet.mergeHint")}</p>
                 </div>
                 <Badge
-                  variant={mergeEnabled ? (merge.active ? "success" : "info") : "neutral"}
+                  variant={output.input === "receiving" ? "success" : "neutral"}
                   label={
-                    !mergeEnabled
+                    !output.fresh ? t("connection.bridge_disconnected") : !mergeEnabled
                       ? t("artnet.mergeOff")
                       : merge.active
                         ? t("artnet.mergeReceiving", { count: merge.sources?.length || 1 })

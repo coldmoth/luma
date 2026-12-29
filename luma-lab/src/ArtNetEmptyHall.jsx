@@ -19,6 +19,15 @@ export default function ArtNetEmptyHall({ onOpenFixtures, onOpenConnection, onOp
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  if (!onOpenGuide && !onOpenConnection && !onOpenFixtures) {
+    return <div className="artnet-empty-hall" data-artnet-empty-hall="">
+      <Card variant="default" padding={4} className="artnet-empty-hall-card">
+        <h2>{t("artnet.emptyHallTitle")}</h2>
+        <p>{t("desk.holdToExitLive")}</p>
+      </Card>
+    </div>;
+  }
+
   async function runShowAction(action, failure) {
     if (busy) return;
     setBusy(true);
@@ -45,7 +54,7 @@ export default function ArtNetEmptyHall({ onOpenFixtures, onOpenConnection, onOp
       <Card variant="default" padding={4} className="artnet-empty-hall-card">
         <div className="artnet-empty-hall-heading">
           <h2>{t("artnet.emptyHallTitle")}</h2>
-          <Badge variant="neutral" label="Art-Net" />
+          <Badge variant="neutral" label="Art-Net / sACN" />
         </div>
         <p>{t("artnet.emptyHallIntro")}</p>
         <p>{t("artnet.emptyHallRoute")}</p>

@@ -49,7 +49,10 @@ test("the MA2 finish status and Art-Net empty-hall card follow setup state", asy
     const renderHall = (state, props) => renderToStaticMarkup(
       element(LanguageProvider, { initialLanguage: "ru" }, element(Stage, { state, ...props })),
     );
-    const hall = renderHall(empty);
+    const live = renderHall(empty);
+    assert.ok(live.includes(ru["desk.holdToExitLive"]));
+    assert.doesNotMatch(live, /type="file"|artnet-empty-hall-actions/);
+    const hall = renderHall(empty, { onOpenGuide() {} });
     assert.match(hall, /data-artnet-empty-hall/);
     assert.ok(hall.includes(ru["artnet.emptyHallTitle"]));
     assert.ok(hall.includes(ru["artnet.loadDemoShow"]));

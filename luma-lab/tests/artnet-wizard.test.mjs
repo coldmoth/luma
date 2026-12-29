@@ -27,11 +27,12 @@ test("Art-Net setup guide is bilingual and blocks only entry to LIVE on a local 
     }
 
     const state = {
-      status: { driver: "artnet", artnet: { host: "127.0.0.1", dry_run: true } },
+      connected: true,
+      status: { driver: "artnet", artnet: { protocol: "artnet", host: "127.0.0.1", dry_run: true } },
       config: { show: "Show A", fixtures: [{ id: 1, label: "PAR" }], scenes: [] },
     };
     const network = (host, dry_run, overrides = {}) => ({
-      ...state, status: { ...state.status, artnet: { host, dry_run, ...overrides } },
+      ...state, status: { ...state.status, artnet: { protocol: "artnet", host, dry_run, ...overrides } },
     });
 
     for (const [language, messages] of Object.entries({ en, ru })) {
@@ -92,7 +93,7 @@ test("Art-Net setup guide is bilingual and blocks only entry to LIVE on a local 
 
       hasText(render(ArtNetEmptyHall, { onOpenGuide() {} }), "artnet.wizardTitle");
       const settings = render(ArtNetSettings, { section: "connection", onOpenGuide() {} });
-      hasText(settings, "artnet.openConnectionGuide");
+      hasText(settings, "connection.title");
       hasText(settings, "artnet.loopbackWarning");
       checkSwitch(settings, true);
       const invalidSettings = render(ArtNetSettings, { section: "connection", state: invalid });

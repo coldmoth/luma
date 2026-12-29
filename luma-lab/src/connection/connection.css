@@ -1,0 +1,39 @@
+.connection-center, .connection-details {
+  display: grid;
+  gap: var(--s-3, 12px);
+  overflow-wrap: anywhere;
+}
+.connection-center {
+  padding-block: 12px;
+  max-height: 72dvh;
+  overflow-y: auto;
+}
+.connection-details p { margin: 0; }
+.connection-row, .connection-options { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.connection-row { justify-content: space-between; }
+.connection-options { align-items: stretch; }
+.connection-options > * { flex: 1 1 150px; }
+button.connection-button {
+  flex: none;
+  min-height: 40px;
+  width: 136px;
+  padding-inline: 8px;
+}
+.connection-label { display: grid; text-align: left; line-height: 1.2; font-size: 12px; }
+.connection-label > span { color: var(--color-text-secondary); font-size: 11px; }
+.global-bar .global-left:has(.connection-button) { min-width: 136px; }
+.global-left:has(.connection-button) .show-name { min-width: 0; }
+@media (max-width: 1800px) {
+  .global-left:has(.connection-button) .top-brand { display: none; }
+}
+@media (min-width: 960px) and (max-width: 1535px) {
+  .global-bar:has(.connection-button) .active-drawer-trigger-label { display: none; }
+}
+@media (max-width: 1180px) {
+  .global-left:has(.connection-button) .show-name { display: none; }
+  button.connection-button { padding-inline: 4px; width: 118px; }
+  .global-bar .global-left:has(.connection-button) { min-width: 118px; }
+}
+@media (max-width: 840px) {
+  .live-top-bar__left:has(.connection-button) .live-top-bar__show { display: none; }
+}

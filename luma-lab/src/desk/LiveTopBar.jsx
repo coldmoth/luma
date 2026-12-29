@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ActiveDrawerTrigger } from "../ActiveOutputDrawer.jsx";
 import { Button } from "@astryxdesign/core/Button";
-import { bridge, isArtNetDriver } from "../client.mjs";
+import ConnectionButton from "../connection/ConnectionButton.jsx";
 import { useLanguage } from "../Language.jsx";
 import { LIVE_DESK_ID, PageBar, StopAllScenes } from "./DeskWorkspace.jsx";
 import { deskSlotCount, resolveDeskPages, selectedDeskPage } from "./deskModel.mjs";
@@ -80,7 +80,7 @@ function LiveExitButton({ onExitLive, t }) {
 }
 
 export default function LiveTopBar({
-  state, page, onNavigate, deskPageId, onDeskPageChange, onExitLive,
+  state, summary, onOpenConnection, page, onNavigate, deskPageId, onDeskPageChange, onExitLive,
   onBlackout, onBlackoutClear, navigationLocked = false,
   activeOutputCount, activeOutputTone, activeDrawerOpen, onOpenActiveDrawer,
 }) {
@@ -90,18 +90,11 @@ export default function LiveTopBar({
   const selected = selectedDeskPage(pages, deskPageId);
   const blackoutActive = state.status?.blackout?.phase === "active";
   const toggleBlackout = blackoutActive ? onBlackoutClear : onBlackout;
-  const artNet = isArtNetDriver(state.status);
-  const connection = bridge.connectionKey();
-  const online = state.connected && !state.connectionStale &&
-    (artNet ? !state.status?.artnet?.error : connection === "connection.authenticated");
-  const connectionLabel = state.connectionStale ? t("connection.stalledAge", { sec: state.staleAgeSec })
-    : artNet ? t(online ? "artnet.outputModeHint" : "artnet.outputDisconnected") : t(connection);
   const show = state.config?.show || state.status?.readiness?.show?.name || "—";
 
   return <header className="live-top-bar">
     <div className="live-top-bar__left">
-      <span className="live-top-bar__dot" data-status={online ? (artNet ? "artnet" : "online") : "offline"}
-        role="img" aria-label={connectionLabel} title={connectionLabel} />
+      <ConnectionButton summary={summary} onOpen={onOpenConnection} />
       <span className="live-top-bar__show" title={show}>{show}</span>
       <nav className="live-top-bar__views" aria-label={t("nav.main")}>
         {["scenes", "hall"].map((id) => <Button key={id} size="sm"

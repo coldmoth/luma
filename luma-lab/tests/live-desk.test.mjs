@@ -93,8 +93,8 @@ test("LIVE shares desk pages, fits both tablet orientations and exits only after
     page.setDefaultTimeout(7000);
     await page.goto(`http://127.0.0.1:${http.address().port}/live-desk-test#scenes`, { timeout: 30000 });
     const bar = page.locator(".live-top-bar");
-    const enter = page.locator(".global-bar").getByRole("button", { name: "LIVE", exact: true });
-    const exit = bar.getByRole("button", { name: "LIVE", exact: true });
+    const enter = page.locator(".global-bar").getByRole("button", { name: "Performance", exact: true });
+    const exit = bar.getByRole("button", { name: "Performance", exact: true });
     const desk = page.locator(".desk-workspace");
     const grid = desk.locator(".desk-scene-grid");
 
@@ -164,7 +164,7 @@ test("LIVE shares desk pages, fits both tablet orientations and exits only after
 
     await page.clock.install();
     await exit.click();
-    await bar.getByRole("status").filter({ hasText: "Hold to exit LIVE" }).waitFor();
+    await bar.getByRole("status").filter({ hasText: "Hold Performance to exit" }).waitFor();
     await exit.hover();
     await page.mouse.down();
     await page.clock.runFor(500);

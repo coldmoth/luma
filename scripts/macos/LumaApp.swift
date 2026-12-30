@@ -79,8 +79,33 @@ final class Launcher: NSObject, NSApplicationDelegate {
         add(m, "Выйти из LUMA", #selector(quit), "q"); item.menu = m
     }
     @discardableResult func add(_ menu: NSMenu, _ title: String, _ action: Selector, _ key: String = "") -> NSMenuItem { let i = menu.addItem(withTitle: title, action: action, keyEquivalent: key); i.target = self; return i }
+    func bridgePids() -> Set<pid_t> {
+        let task = Process(); task.executableURL = URL(fileURLWithPath: "/bin/ps"); task.arguments = ["-axo", "pid=,command="]
+        let pipe = Pipe(); task.standardOutput = pipe
+        do { try task.run() } catch { return [] }
+        let output = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""; task.waitUntilExit()
+        let pattern = #"/LUMA\.app/Contents/Resources/program/bridge\.py(\s|$)"#
+        return Set(output.components(separatedBy: .newlines).compactMap { line in
+            guard line.range(of: pattern, options: .regularExpression) != nil,
+                  let first = line.split(whereSeparator: { $0.isWhitespace }).first,
+                  let pid = pid_t(first), pid > 1, pid != getpid() else { return nil }
+            return pid
+        })
+    }
+    func stopOrphanedBridges() {
+        var targets = bridgePids()
+        for pid in targets where bridgePids().contains(pid) { kill(pid, SIGTERM) }
+        let deadline = Date().addingTimeInterval(5)
+        while !targets.isEmpty && Date() < deadline {
+            targets.formIntersection(bridgePids()); if !targets.isEmpty { Thread.sleep(forTimeInterval: 0.1) }
+        }
+        for pid in targets.intersection(bridgePids()) { kill(pid, SIGKILL) }
+        let killDeadline = Date().addingTimeInterval(2)
+        while !targets.intersection(bridgePids()).isEmpty && Date() < killDeadline { Thread.sleep(forTimeInterval: 0.1) }
+    }
     func start() {
         stopping = false; generation += 1; let current = generation; readSettings(); status = "Запуск…"; menu()
+        stopOrphanedBridges()
         if let size = (try? fm.attributesOfItem(atPath: log.path)[.size]) as? NSNumber, size.intValue > 2 * 1024 * 1024 { try? Data().write(to: log) }
         if !fm.fileExists(atPath: log.path) { fm.createFile(atPath: log.path, contents: nil) }
         do {

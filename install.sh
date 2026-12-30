@@ -138,6 +138,26 @@ for (let seconds = 0; runningLuma().count > 0 && seconds < 15; seconds++) {
 if (runningLuma().count > 0) throw new Error('LUMA is still running');
 JXA
 
+# Match only the bundled bridge script, including translocated app paths.
+bridge_pids() {
+    ps -axo pid=,command= | awk '$1 > 1 && $0 ~ /\/LUMA\.app\/Contents\/Resources\/program\/bridge\.py([[:space:]]|$)/ { print $1 }'
+}
+for pid in $(bridge_pids); do
+    case " $(bridge_pids | tr '\n' ' ') " in *" $pid "*) kill -TERM "$pid" 2>/dev/null || true ;; esac
+done
+for seconds in 1 2 3 4 5; do
+    [ -n "$(bridge_pids)" ] || break
+    sleep 1
+done
+for pid in $(bridge_pids); do
+    case " $(bridge_pids | tr '\n' ' ') " in *" $pid "*) kill -KILL "$pid" 2>/dev/null || true ;; esac
+done
+for seconds in 1 2; do
+    [ -n "$(bridge_pids)" ] || break
+    sleep 1
+done
+[ -z "$(bridge_pids)" ] || fail 'Не удалось завершить предыдущий сервер LUMA.'
+
 if [ -e "$target_app" ] || [ -L "$target_app" ]; then
     mv "$target_app" "$staging/previous.app"
 fi

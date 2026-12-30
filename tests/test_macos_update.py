@@ -2,7 +2,9 @@
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
+import signal
 import shutil
 import subprocess
 import sys
@@ -13,6 +15,45 @@ import pytest
 from ma2panel import browser_update as bu
 from ma2panel import macos_update as mu
 from ma2panel import update
+
+
+def test_bridge_detection_filters_processes_and_self(tmp_path, monkeypatch):
+    (tmp_path / 'bridge.pid').write_text('104')
+    rows = '\n'.join([
+        '101 /usr/bin/python3 /Applications/LUMA.app/Contents/Resources/program/bridge.py --settings x',
+        '102 /usr/bin/python3 /private/var/folders/x/AppTranslocation/abc/d/LUMA.app/Contents/Resources/program/bridge.py',
+        '103 /usr/bin/python3 /work/bridge.py',
+        '104 /usr/bin/python3 /old/bridge.py --settings x',
+        '105 /usr/bin/python3 /Applications/LUMA.app/Contents/Resources/program/bridge.py.other',
+        f'{os.getpid()} /usr/bin/python3 /Applications/LUMA.app/Contents/Resources/program/bridge.py',
+    ])
+    monkeypatch.setattr(mu.subprocess, 'run', lambda *a, **k: SimpleNamespace(stdout=rows))
+    assert mu._bridge_pids(tmp_path) == {101, 102, 104}
+    (tmp_path / 'bridge.pid').write_text('103')
+    assert mu._bridge_pids(tmp_path) == {101, 102, 103}
+    (tmp_path / 'bridge.pid').write_text('105')
+    assert mu._bridge_pids(tmp_path) == {101, 102}
+
+
+def test_bridge_termination_rechecks_and_kills_only_remaining(monkeypatch, tmp_path):
+    calls = []
+    snapshots = iter([{101, 102}, {101, 102}, {102}, {102}, {102}])
+    monkeypatch.setattr(mu, '_bridge_pids', lambda root: next(snapshots))
+    monkeypatch.setattr(mu.os, 'kill', lambda pid, sig: calls.append((pid, sig)))
+    clock = iter([0, 0, 0, 3])
+    monkeypatch.setattr(mu.time, 'monotonic', lambda: next(clock))
+    mu._terminate_bridges(tmp_path, 0)
+    assert calls == [(101, signal.SIGTERM), (102, signal.SIGTERM), (102, signal.SIGKILL)]
+
+
+def test_bridge_detection_handles_invalid_pid_file_and_ps_failure(tmp_path, monkeypatch):
+    (tmp_path / 'bridge.pid').write_text('not a pid')
+    monkeypatch.setattr(mu.subprocess, 'run', lambda *a, **k: SimpleNamespace(stdout='42 python /work/bridge.py'))
+    assert mu._bridge_pids(tmp_path) == set()
+    def fail(*args, **kwargs):
+        raise OSError('ps unavailable')
+    monkeypatch.setattr(mu.subprocess, 'run', fail)
+    assert mu._bridge_pids(tmp_path) == set()
 
 
 def make_macos_bundle(tmp_path: Path, version: str = '3.7.0') -> tuple[Path, Path, Path]:
@@ -235,7 +276,7 @@ def test_apply_macos_atomic_swap_and_cleanup(tmp_path, monkeypatch):
 
     events = []
 
-    monkeypatch.setattr(mu, 'terminate_app', lambda bundle_id, parent_pid=None, timeout=5.0: events.append(('terminate', bundle_id)))
+    monkeypatch.setattr(mu, 'terminate_app', lambda bundle_id, parent_pid=None, timeout=5.0, data_root=None: events.append(('terminate', bundle_id)))
 
     def fake_mount(src, mount_dir):
         events.append(('mount', mount_dir))

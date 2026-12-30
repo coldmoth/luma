@@ -9,6 +9,7 @@ import threading
 import urllib.request
 from pathlib import Path
 import platform
+import re
 import shutil
 import signal
 import subprocess
@@ -132,7 +133,59 @@ def _running_bundle_pids(bundle_id: str) -> list[int]:
     return pids
 
 
-def terminate_app(bundle_id: str = APP_BUNDLE_ID, parent_pid: int | None = None, timeout: float = 5.0) -> None:
+def _bridge_pids(data_root: Path | None = None) -> set[int]:
+    try:
+        proc = subprocess.run(['ps', '-axo', 'pid=,command='], capture_output=True, text=True, timeout=5, check=True)
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    recorded = None
+    if data_root is not None:
+        try:
+            recorded = int((data_root / 'bridge.pid').read_text().strip())
+        except (OSError, ValueError):
+            pass
+    result = set()
+    for line in proc.stdout.splitlines():
+        parts = line.strip().split(None, 1)
+        if len(parts) != 2 or not parts[0].isdigit():
+            continue
+        pid, command = int(parts[0]), parts[1]
+        if pid <= 1 or pid == os.getpid():
+            continue
+        bundled = re.search(r'(?:^|/)LUMA\.app/Contents/Resources/program/bridge\.py(?:\s|$)', command)
+        tracked = pid == recorded and re.search(r'(?:^|[\s/])bridge\.py(?:\s|$)', command)
+        if bundled or tracked:
+            result.add(pid)
+    return result
+
+
+def _terminate_bridges(data_root: Path | None, timeout: float) -> None:
+    targets = _bridge_pids(data_root)
+    for pid in targets:
+        if pid not in _bridge_pids(data_root):
+            continue
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+    deadline = time.monotonic() + timeout
+    while targets and time.monotonic() < deadline:
+        targets &= _bridge_pids(data_root)
+        if targets:
+            time.sleep(0.1)
+    for pid in targets & _bridge_pids(data_root):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+    deadline = time.monotonic() + 2.0
+    while targets and time.monotonic() < deadline:
+        targets &= _bridge_pids(data_root)
+        if targets:
+            time.sleep(0.1)
+
+
+def terminate_app(bundle_id: str = APP_BUNDLE_ID, parent_pid: int | None = None, timeout: float = 5.0, data_root: Path | None = None) -> None:
     """Gracefully terminate LUMA.app via AppKit, wait up to timeout, then SIGKILL fallback."""
     script = (
         "ObjC.import('AppKit');"
@@ -155,7 +208,7 @@ def terminate_app(bundle_id: str = APP_BUNDLE_ID, parent_pid: int | None = None,
         bundle_pids = _running_bundle_pids(bundle_id)
         parent_alive = bool(parent_pid and parent_pid != os.getpid() and update.process_alive(parent_pid))
         if not bundle_pids and not parent_alive:
-            return
+            break
         time.sleep(0.15)
 
     # SIGKILL fallback for any stuck LUMA.app or bridge process.
@@ -171,8 +224,9 @@ def terminate_app(bundle_id: str = APP_BUNDLE_ID, parent_pid: int | None = None,
         kill_deadline = time.monotonic() + 2.0
         while time.monotonic() < kill_deadline:
             if not any(update.process_alive(pid) for pid in stuck):
-                return
+                break
             time.sleep(0.1)
+    _terminate_bridges(data_root, timeout)
 
 
 def mount_dmg(dmg_path: Path, mount_dir: Path) -> None:
@@ -270,7 +324,7 @@ def apply_macos(spec: dict, *, progress_fn, health_fn, version_key_fn, relay=Non
     swapped = False
 
     try:
-        terminate_app(APP_BUNDLE_ID, parent_pid=spec.get('parent_pid'))
+        terminate_app(APP_BUNDLE_ID, parent_pid=spec.get('parent_pid'), data_root=sroot)
         if relay:
             relay.start()
         progress_fn(root, ident, 'installing', owner=os.getpid())
@@ -335,7 +389,7 @@ def apply_macos(spec: dict, *, progress_fn, health_fn, version_key_fn, relay=Non
             if relay:
                 relay.start()
             if swapped:
-                terminate_app(APP_BUNDLE_ID)
+                terminate_app(APP_BUNDLE_ID, data_root=sroot)
                 if target_app.exists() or target_app.is_symlink():
                     failed_app = staging / 'failed.app'
                     try:

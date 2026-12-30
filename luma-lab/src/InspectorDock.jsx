@@ -158,7 +158,7 @@ export default function InspectorDock({
             >
               <SegmentedControlItem
                 value="control"
-                label={t("inspector.tabControl")}
+                label={`${t("inspector.tabControl")} (${count})`}
                 icon={<Icon name="sun" size={14} />}
               />
               <SegmentedControlItem
@@ -169,20 +169,7 @@ export default function InspectorDock({
             </SegmentedControl>
             <IconButton className="dock-pin-btn" variant={dockPinned ? "secondary" : "ghost"} size="sm" aria-pressed={dockPinned} label={t(dockPinned ? "inspector.unpinTab" : "inspector.pinTab")} tooltip={t(dockPinned ? "inspector.unpinTab" : "inspector.pinTab")} icon={<Icon name="pin" size={15} />} onClick={() => setDockPinned(!dockPinned)} />
             </div>
-            {sideTab === "scenes" && hasSelection && (
-              <button
-                type="button"
-                className="dock-selection-pill"
-                onClick={() => setSideTab("control")}
-              >
-                <span
-                  className="capsule-dot"
-                  style={{ background: primaryColor, boxShadow: `0 0 8px ${primaryColor}` }}
-                />
-                <span>{t("inspector.backToControl", { count })}</span>
-                <Icon name="arrow" size={13} />
-              </button>
-            )}
+
           </div>
         )}
         <div
@@ -193,7 +180,7 @@ export default function InspectorDock({
           {activeTab === "scenes" ? (
             scenesPanel
           ) : hasSelection ? (
-            renderInspector({ hideHeader: false })
+            <div key={selectionKey}>{renderInspector({ hideHeader: false })}</div>
           ) : (
             <div className="dock-empty-control">
               <div className="dock-empty-icon">
@@ -266,7 +253,7 @@ export default function InspectorDock({
               onClick={() => setSheetOpen(false)}
             />
           </div>
-          <div className="sheet-body">{sheetOpen && renderInspector({ hideHeader: true })}</div>
+          <div className="sheet-body">{sheetOpen && <div key={selectionKey}>{renderInspector({ hideHeader: true })}</div>}</div>
         </BottomSheet>
       </InternationalizationProvider>
     </>

@@ -15,7 +15,7 @@ const labels = {
     groups: "Groups",
     cancel: "Cancel",
     choose: "Choose a fixture",
-    top: "Top view",
+    top: "2D",
     draft: "Draft selection: ",
   },
   ru: {
@@ -25,7 +25,7 @@ const labels = {
     groups: "Группы",
     cancel: "Отмена",
     choose: "Уточните прибор",
-    top: "Вид сверху",
+    top: "2D",
     draft: "В черновике: ",
   },
 };

@@ -905,9 +905,9 @@ export default function Inspector({
           ids={selectedIds} lockedIds={lockedIds} allLocked={allLocked}
           disabled={selectionEditing || state.selecting || !canLock} send={send}
         />}
-        {allLocked && <div className="fixture-lock-notice">
+        {showFixtureLock && isArtNet && <div className="fixture-lock-notice" style={{ visibility: allLocked ? "visible" : "hidden" }} aria-hidden={!allLocked}>
           <Icon name="lock" size={16} />
-          <p role="status">{t("fixtureLock.notice")}</p>
+          <p role={allLocked ? "status" : undefined}>{t("fixtureLock.notice")}</p>
         </div>}
         {tools.color !== false &&
           (common("color") ? (

@@ -7075,3 +7075,17 @@ button.scene-kind-chip:hover:not(:disabled) { border-color: rgba(255, 255, 255, 
   background: var(--preview-color);
   box-shadow: 0 0 0.4rem var(--preview-color);
 }
+
+/* Keep the hall and the editor stable while studio contents change. */
+@media (min-width: 960px) {
+  .page-hall:has(> .chaser-studio) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 3fr) minmax(0, 2fr);
+    row-gap: 4px;
+  }
+  .page-hall > .chaser-studio { margin: 0; min-height: 0; max-height: none; }
+  .page-hall > .chaser-studio .chaser-studio-body { overscroll-behavior: contain; scrollbar-gutter: stable; }
+  .page-hall > .chaser-studio .chaser-studio-body > * { flex-shrink: 0; }
+  .page-hall > .chaser-studio .chaser-studio-alert { flex: 0 1 auto; min-height: 0; max-height: 3em; overflow-y: auto; }
+}

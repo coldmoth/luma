@@ -11,12 +11,12 @@
 .layout-history-btn:hover:not(:disabled) {background:var(--elev);border-color:var(--accent-border);color:var(--text);}
 .layout-history [data-snap-toggle][aria-pressed="true"],
 .layout-history [data-layout-marquee][aria-pressed="true"] {box-shadow:0 0 0 1.5px var(--accent-strong),0 0 12px rgba(180,156,250,0.28);}
-.layout-workspace button {min-height:34px;cursor:pointer;}
-.layout-workspace button:disabled {cursor:default;opacity:.42;}
-.layout-status {font-size:12px;color:var(--sub);}
+.layout-history-btn {min-height:34px;cursor:pointer;}
+.layout-history-btn:disabled {cursor:default;opacity:.42;}
+.layout-status {display:block;width:120px;flex:0 0 120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--sub);}
 .layout-status.error,.layout-error {color:var(--danger);}
 .layout-error {grid-column:1/-1;font-size:12px;}
-.layout-workspace:has(.layout-error) {grid-template-rows:auto auto minmax(0,1fr);}
+
 .layout-canvas {min-width:0;min-height:0;display:flex;}
 .layout-canvas .stage-card {flex:1;display:flex;flex-direction:column;min-width:0;min-height:0;margin:0;}
 .layout-canvas .stage-heading {padding:10px 14px;flex-wrap:wrap;gap:8px;}
@@ -69,14 +69,20 @@
 .layout-fixture-list button span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .layout-workspace :is(button,input,select,summary):focus-visible {outline:2px solid var(--accent);outline-offset:2px;}
 @media (max-width:1100px) {
- .page-layout {padding:12px 14px;}
- .layout-workspace {grid-template-columns:minmax(0,1fr) 260px;gap:10px;}
+ .page-layout {padding:8px 14px;}
+ .page-layout .page-heading {margin-bottom:6px;}
+ .page-layout .page-heading h1 {font-size:18px;}
+ .layout-workspace {grid-template-columns:minmax(0,1fr) 260px;gap:6px 10px;}
  .layout-inspector {padding:12px;}
+ .layout-canvas .stage-heading {padding:6px 10px;}
+ .layout-canvas .stage-footer {padding:5px 10px;}
  .layout-canvas .stage-tools {margin-left:0;}
- .layout-canvas .stage-footer>span {max-width:240px;}
+ .layout-history-btn span {display:none;}
+ .layout-toolbar-right {gap:6px;}
+ .layout-canvas .stage-footer>span {flex:1;min-width:0;}
 }
 @media (pointer:coarse) {
- .layout-workspace button,.layout-inspector input,.layout-inspector select,.layout-inspector summary {min-height:44px;}
+ .layout-history-btn,.layout-inspector input,.layout-inspector select,.layout-inspector summary {min-height:44px;}
 }
 @media (max-width:760px) {
  .page-layout {overflow:auto;}

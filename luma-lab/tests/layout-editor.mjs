@@ -53,7 +53,7 @@ try {
  });
  const workingSelection=(await state()).selected;
  await page.getByRole('button',{name:'Расстановка',exact:true}).click();
- await page.getByRole('button',{name:'Вид сверху',exact:true}).click();
+ await page.getByRole('button',{name:'2D',exact:true}).click();
  await page.waitForTimeout(150);
  await choose(1);
  // Verify visual fixture icon grid has LED bar first and saves cleanly on 1-tap.
@@ -61,8 +61,8 @@ try {
  await page.locator('.layout-icon-grid [data-icon-option="par"]').click();await saved();assert.equal((await fixture(1)).icon,'par');
  await page.locator('.layout-icon-grid [data-icon-option="bar"]').click();await saved();assert.equal((await fixture(1)).icon,'bar');
  results.push('visual icon picker grid (LED bar first) saves and persists');
- await rotate(1,45,{shift:true});assert.equal((await fixture(1)).rot,45);
- results.push('mouse rotation 45° with Shift; persisted');
+ await rotate(1,44);assert.equal((await fixture(1)).rot,45);
+ results.push('mouse rotation 45° snapped without Shift; persisted');
  await page.getByRole('spinbutton',{name:'Поворот, °',exact:true}).fill('90');
  await page.getByRole('button',{name:'Сохранить',exact:true}).click();await saved();assert.equal((await fixture(1)).rot,90);
  await page.getByRole('combobox',{name:'Режим ориентации'}).selectOption('auto');await saved();assert.equal((await fixture(1)).rot,undefined);
@@ -74,8 +74,8 @@ try {
  results.push('Escape restores original rotation');
  // Actual touch pointer rotation, then keyboard access on the same handle.
  await rotate(1,90,{touch:true});assert(Math.abs((await fixture(1)).rot-90)<.3);
- await page.getByRole('slider',{name:'Поворот прибора'}).focus();await page.keyboard.press('ArrowRight');await saved();
- assert(Math.abs((await fixture(1)).rot-90.1)<.3);
+ await page.getByRole('slider',{name:'Поворот прибора'}).focus();await page.keyboard.press('Shift+ArrowRight');await saved();
+ assert(Math.abs((await fixture(1)).rot-90.1)<.01);
  results.push('touch rotation and keyboard 0.1° adjustment');
  // Pin the 5 CSS px threshold, irrespective of editor zoom.
  for(const zoom of [false,true]){
@@ -85,6 +85,8 @@ try {
  }
  await page.getByRole('button',{name:'Сбросить вид'}).click();
  results.push('4 CSS px remains a click before/after zoom');
+ // Exact coordinates require free dragging rather than grid or truss snapping.
+ await page.getByRole('button',{name:'Привязка',exact:true}).click();
  await choose(2);await dragTo(2,.32123,.27123);
  const precise=await fixture(2);
  await page.getByRole('spinbutton',{name:'Поворот, °',exact:true}).fill('45.1');await page.getByRole('button',{name:'Сохранить',exact:true}).click();await saved();
@@ -139,9 +141,9 @@ try {
  // Force a real revision rejection. Preview must roll back, history must not advance.
  await choose(17);
  await page.evaluate(async()=>{const {bridge}=await import('/src/client.mjs');const send=bridge.socket.send.bind(bridge.socket);bridge.socket.send=data=>{const a=JSON.parse(data);if(a.a==='layout_save'){bridge.socket.send=send;a.config_revision='stale-layout-test';}send(JSON.stringify(a));};});
- await page.getByRole('spinbutton',{name:'X, м',exact:true}).fill('3');await page.getByRole('button',{name:'Сохранить',exact:true}).click();await page.getByRole('alert').last().waitFor();
+ await page.getByRole('spinbutton',{name:'X, м',exact:true}).fill('3');await page.getByRole('button',{name:'Сохранить',exact:true}).click();await page.locator('.layout-status.error').waitFor();
  assert.equal((await fixture(17)).x,coordinates.x);
- assert.match(await page.locator('.layout-status').textContent(),/Ошибка/);
+ assert.match(await page.locator('.layout-status').textContent(),/Изменение не подтверждено/);
  // Recover explicitly and clear the rejected draft.
  await page.getByRole('button',{name:'Сбросить',exact:true}).click();
  await page.getByRole('button',{name:'45°',exact:true}).click();await saved();

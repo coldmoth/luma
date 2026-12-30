@@ -125,7 +125,7 @@ test("Studio and LIVE open the active drawer and dispatch targeted output action
     await page.goto(`${url}#fixtures`);
     const trigger = page.locator(".global-actions [data-active-drawer-trigger]");
     const drawer = page.getByRole("dialog", { name: "Active output" });
-    await trigger.getByText("3", { exact: true }).waitFor();
+    await trigger.getByText("Scenes 1 · Manual 2", { exact: true }).waitFor();
     assert.equal(await trigger.locator(".active-drawer-trigger-label").isVisible(), false);
     const header = await page.locator(".global-bar").evaluate((bar) => ({
       scroll: bar.scrollWidth, width: bar.clientWidth,
@@ -183,7 +183,7 @@ test("Studio and LIVE open the active drawer and dispatch targeted output action
     await page.evaluate(() => {
       window.publish({ panel_running: {}, live: {}, values_meta: {}, shown: {} });
     });
-    await trigger.getByText("0", { exact: true }).waitFor();
+    await trigger.getByText("Scenes 0 · Manual 0", { exact: true }).waitFor();
     assert.equal((await trigger.boundingBox()).width, box.width);
 
     await page.evaluate(() => localStorage.setItem("luma.liveMode", "true"));
@@ -199,7 +199,7 @@ test("Studio and LIVE open the active drawer and dispatch targeted output action
     }));
     await row("Front wash").getByRole("button", { name: "Turn off" }).click();
     assert.deepEqual(await actions(), [{ a: "select_fixtures", ids: [1] }, { a: "dim", v: 0 }]);
-    await clickSegment("Manual only (0)");
+    await clickSegment("Manual only (No data)");
     await drawer.getByText("grandMA2 does not report programmer status per fixture.").waitFor();
     await drawer.getByRole("button", { name: "Clear manual control (ClearAll)" }).click();
     assert.deepEqual(await actions(), [{ a: "programmer_clear" }]);
@@ -209,7 +209,7 @@ test("Studio and LIVE open the active drawer and dispatch targeted output action
 
     await page.evaluate(() => localStorage.removeItem("luma.liveMode"));
     await page.goto(`${url}?ru#fixtures`);
-    await trigger.getByText("3", { exact: true }).waitFor();
+    await trigger.getByText("Сцены 1 · Вручную 2", { exact: true }).waitFor();
     for (const width of [960, 1081, 1181]) {
       await page.setViewportSize({ width, height: 900 });
       assert.ok(await page.locator(".global-bar").evaluate((bar) => bar.scrollWidth <= bar.clientWidth),

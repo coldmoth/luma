@@ -21,6 +21,9 @@ import Inspector, { TactileCapsule } from "./Inspector.jsx";
 import InspectorDock, { useInspectorSize } from "./InspectorDock.jsx";
 import Scenes, { HallScenesPanel, RecordSceneModal } from "./Scenes.jsx";
 import LiveTopBar from "./desk/LiveTopBar.jsx";
+import GlobalBar from "./shell/GlobalBar.jsx";
+import StatusArea from "./shell/StatusArea.jsx";
+import { collectAlerts } from "./shell/alerts.mjs";
 import ActiveOutputDrawer, { ActiveDrawerTrigger, getActiveOutputSummary } from "./ActiveOutputDrawer.jsx";
 import ChaserStudio from "./ChaserStudio.jsx";
 import BpmControl from "./BpmControl.jsx";
@@ -105,6 +108,7 @@ export default function App() {
   const calibratingHead = useRef(null);
   const [calibratingMarkerId, setCalibratingMarkerId] = useState(null);
   const [chaserStudioOpen, setChaserStudioOpen] = useState(false);
+  const [chaserFromScenes, setChaserFromScenes] = useState(false);
   const [editingEffectScene, setEditingEffectScene] = useState(null);
   const [chaserOverlay, setChaserOverlay] = useState(null);
   const [followActive, setFollowActive] = useState(false);
@@ -705,6 +709,18 @@ export default function App() {
     setLiveMode(true);
   }
 
+  const shellAlerts = collectAlerts([
+    blackoutUnknown && { cause: "blackout", priority: 100, message: errorMessage(blackoutBlock, t) || t("shell.checkMa2"), action: { label: t("shell.blackoutClearBtn"), disabled: clearingBlackout || !!blackoutClearBlock, title: errorMessage(blackoutClearBlock, t), run: () => setModal("clearBlackout") } },
+    hlState === "stuck" && { cause: "highlight", priority: 90, message: t("shell.highlightStuckBanner", { reason: t("layout.highlightStuckDefault") }), action: { label: t("shell.highlightRelease"), disabled: releasingHighlight || !!highlightOffBlock, run: () => setModal("releaseHighlight") } },
+    hlState === "active" && { cause: "highlight-active", critical: false, priority: 40, message: t("shell.highlightActiveTitle", { target: hlFixture ? `#${hlFixture.id} ${hlFixture.label || ""}` : "" }), action: { label: t("shell.highlightOff"), disabled: releasingHighlight || !!highlightOffBlock, run: turnOffHighlight } },
+    state.skippedOff?.length && { cause: "skipped-off", priority: 80, message: t("scenes.skippedOff", { executors: state.skippedOff.map((item) => item.executor).join(", ") }) },
+    state.error && { cause: "send-error", priority: 70, message: errorMessage({ code: state.error.code }, t), action: { label: t("common.dismiss"), run: () => bridge.publish({ error: null }) } },
+    state.status?.artnet?.error && { cause: "output-error", priority: 75, message: t("artnet.outputError") },
+    blackoutActive && state.status?.artnet?.merge_in?.active && { cause: "blackout-external", priority: 85, message: t("artnet.blackoutMergeWarning") },
+    planMessage && { cause: "plan", critical: false, priority: 50, message: planMessage, action: !liveMode && canCreatePlan ? { label: t("shell.createPlan"), run: () => setModal({ createPlanFor: deskShow }) } : planDecision && !bridge.blockReason("show_identify") ? { label: t("common.checkAgain"), run: () => action({ a: "show_identify" }) } : undefined },
+  ]);
+  const shellNotice = blackoutArmed ? (armed ? t("shell.blackoutArmed") : t("shell.blackoutClickArmed")) : markerNotice || (planNotice && planNotice.name === config?.show ? t("shell.planLoaded", { deskShow: planNotice.name }) : "");
+
   return (
     <RuntimeContext.Provider value={{ ...runtime, summary, openCenter: () => openGuide() }}>
     <div
@@ -715,12 +731,11 @@ export default function App() {
     >
       {/* Unified Studio Top Bar (56px, full-width, centered navigation on >= 960px) */}
       {liveMode ? <LiveTopBar summary={summary} onOpenConnection={() => openGuide()} state={state} page={page} onNavigate={setPage}
-        activeOutputCount={output.badgeCount} activeOutputTone={activeOutputTone}
+        statusArea={<StatusArea alerts={shellAlerts} notice={shellNotice} />} activeOutputCount={output.badgeCount} activeOutputScenes={activeCueCount} activeOutputManual={output.manualAvailable ? output.manualFixtures.length : null} activeOutputTone={activeOutputTone}
         activeDrawerOpen={activeDrawerOpen} onOpenActiveDrawer={toggleActiveDrawer}
         deskPageId={deskPageId} onDeskPageChange={setDeskPageId}
         onBlackout={deskBlackout} onBlackoutClear={deskBlackout} navigationLocked={!!draft}
-        onExitLive={() => { setPage(page); setLiveMode(false); }} /> : <header className="global-bar">
-        <div className="global-left">
+        onExitLive={() => { setPage(page); setLiveMode(false); }} /> : <GlobalBar context={<div className="global-left">
           <div className="top-brand" aria-hidden="true">
             <div className="brand-mark">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
@@ -737,20 +752,21 @@ export default function App() {
           </div>
           <ConnectionButton summary={summary} onOpen={() => openGuide()} />
           <span
+            tabIndex={0}
             className={`show-name ${showMatched ? "matched" : ""}`}
             title={showMatched ? `${showLabel} · ${t("shell.showMatched")}` : showLabel}
           >
             {headerShowText}
           </span>
-          {state.status?.safety?.protect_desk && (
+          <span className="shell-protect-slot">{state.status?.safety?.protect_desk && (
             <span className="show-dirty-pill readonly" title={t("settings.flagDesc.protect_desk")}>
               <span>{t("shell.protectDeskBadge")}</span>
             </span>
           )}
-          {liveLuma && state.status?.manual && (
+          </span>{liveLuma && state.status?.manual && (
             <Action onClick={() => action({ a: "link_connect" })}>{t("shell.connectMa2")}</Action>
           )}
-          {ready && showDirty && (
+          <span className="shell-save-slot">{ready && showDirty && (
             showSaveBlock && !saveProtected ? (
               <span
                 className="show-dirty-pill readonly"
@@ -773,10 +789,8 @@ export default function App() {
               </button>
             )
           )}
-        </div>
-
-        {/* Desktop Centered Navigation Capsule (>= 960px, hidden on < 960px) */}
-        {inspectorSize.viewport >= 960 && <nav className="top-nav main-nav" aria-label={t("nav.main")} inert={!!draft}>
+          </span>
+        </div>} navigation={inspectorSize.viewport >= 960 && <nav className="top-nav main-nav" aria-label={t("nav.main")} inert={!!draft}>
           {NAV.map((id) => {
             const label = t(`nav.${id}`);
             const count = id === "scenes" ? activeCueCount : 0;
@@ -796,37 +810,8 @@ export default function App() {
               </button>
             );
           })}
-        </nav>}
-
-        <div className="global-actions">
-          {hlState !== "idle" && (
-            <div
-              className={`highlight-pill ${hlState}`}
-              role="status"
-              title={
-                hlState === "stuck"
-                  ? hl.reason || t("layout.highlightStuckDefault")
-                  : t("shell.highlightActiveTitle", {
-                      target: hlFixture ? `#${hlFixture.id} ${hlFixture.label}` : `#${hl.target ?? "?"}`,
-                    })
-              }
-            >
-              <Icon name="sun" size={14} />
-              <span>
-                {hlState === "stuck"
-                  ? t("shell.highlightStuckBadge")
-                  : t("shell.highlightActiveBadge", { id: hl.target ?? "?" })}
-              </span>
-              <button
-                type="button"
-                disabled={releasingHighlight || !!highlightOffBlock}
-                title={errorMessage(highlightOffBlock, t)}
-                onClick={() => (hlState === "stuck" ? setModal("releaseHighlight") : turnOffHighlight())}
-              >
-                {hlState === "stuck" ? t("shell.highlightRelease") : t("shell.highlightOff")}
-              </button>
-            </div>
-          )}
+        </nav>} controls={<div className="global-actions">
+          <StatusArea alerts={shellAlerts} notice={shellNotice} />
           <button
             type="button"
             className="undo-btn"
@@ -866,7 +851,7 @@ export default function App() {
               />
             )}
           </span>
-          <ActiveDrawerTrigger count={output.badgeCount} tone={activeOutputTone}
+          <ActiveDrawerTrigger scenes={activeCueCount} manual={output.manualAvailable ? output.manualFixtures.length : null} tone={activeOutputTone}
             isOpen={activeDrawerOpen} onClick={toggleActiveDrawer} />
           <BpmControl
             bpm={state.bpm}
@@ -915,7 +900,7 @@ export default function App() {
           </button>
           <Button className="prep-live-entry" size="sm" variant="primary" label={t("desk.live")}
             title={t("desk.enterLive")} isDisabled={!!draft} onClick={enterLive} />
-          <IconButton
+          <details className="shell-more"><summary>{t("shell.more")}</summary><IconButton
             className="header-help-btn"
             variant="ghost"
             size="sm"
@@ -923,22 +908,15 @@ export default function App() {
             tooltip={t("common.shortcuts")}
             icon={<span className="help-qmark" aria-hidden="true">?</span>}
             onClick={() => setModal("shortcuts")}
-          />
-        </div>
-      </header>}
-      {(state.status?.artnet?.error || (blackoutActive && state.status?.artnet?.merge_in?.active)) && (
-        <div className="artnet-warnings" role="alert">
-          {state.status?.artnet?.error && <div>{t("artnet.outputError")}: {String(state.status.artnet.error)}</div>}
-          {blackoutActive && state.status?.artnet?.merge_in?.active && <div>{t("artnet.blackoutMergeWarning")}</div>}
-        </div>
-      )}
+          /></details>
+        </div>} />}
 
       <div
         className={`workspace ${inspectorWorkspace ? "inspector-workspace" : ""} ${inspectorSize.side ? "has-side-dock" : "is-portrait"}`}
         style={{ "--inspector-width": `${inspectorSize.width}px` }}
       >
         <main className={`main page-${page}`}>
-          {!liveMode && page !== "hall" && (
+          {!liveMode && page !== "hall" && page !== "scenes" && (
             <div className="page-heading">
               <div>
                 <h1>{t(`nav.${page}`)}</h1>
@@ -953,88 +931,6 @@ export default function App() {
             </div>
           )}
 
-          <div className="floating-banners">
-          {planNotice && planNotice.name === config?.show && (
-            <div className="inline-notice" role="status">
-              {t("shell.planLoaded", { deskShow: planNotice.name })}
-            </div>
-          )}
-
-          {markerNotice && (
-            <div className="inline-notice" role="status" data-focus-notice>
-              {markerNotice}
-            </div>
-          )}
-
-          {hlState === "stuck" && (
-            <div className="error-banner highlight-stuck-banner" role="alert">
-              <Icon name="sun" />
-              <span>
-                {t("shell.highlightStuckBanner", {
-                  reason: hl.reason || t("layout.highlightStuckDefault"),
-                })}
-              </span>
-              <button
-                type="button"
-                disabled={releasingHighlight || !!highlightOffBlock}
-                onClick={() => setModal("releaseHighlight")}
-              >
-                {t("shell.highlightRelease")}
-              </button>
-            </div>
-          )}
-
-          {state.skippedOff?.length > 0 && (
-            <div className="error-banner" role="alert">
-              {t("scenes.skippedOff", {
-                executors: state.skippedOff.map((item) => item.executor).join(", "),
-              })}
-            </div>
-          )}
-
-          {(state.error || planMessage || blackoutUnknown) && (
-            <div className="error-banner" role="alert">
-              <Icon name="info" />
-              <span>{errorMessage(state.error, t) || planMessage || errorMessage(blackoutBlock, t)}</span>
-              {blackoutUnknown && (
-                <button
-                  type="button"
-                  disabled={clearingBlackout || !!blackoutClearBlock}
-                  title={errorMessage(blackoutClearBlock, t)}
-                  onClick={() => setModal("clearBlackout")}
-                >
-                  {t("shell.blackoutClearBtn")}
-                </button>
-              )}
-              {!liveMode && !state.error && canCreatePlan && (
-                <button onClick={() => setModal({ createPlanFor: deskShow })}>{t("shell.createPlan")}</button>
-              )}
-              {!state.error && planDecision && !bridge.blockReason("show_identify") && (
-                <button onClick={() => action({ a: "show_identify" })}>{t("common.checkAgain")}</button>
-              )}
-              {!liveMode && (state.status?.mock === true || liveLuma || state.error) && (
-                <button
-                  onClick={() =>
-                    openSettings((planDecision || planIssue) && !state.error ? "preparation" : "diagnostics")
-                  }
-                >
-                  {t((planDecision || planIssue) && !state.error ? "common.preparation" : "common.diagnostics")}
-                </button>
-              )}
-              {state.error && (
-                <button aria-label={t("common.dismiss")} onClick={() => bridge.publish({ error: null })}>
-                  <Icon name="close" size={14} />
-                </button>
-              )}
-            </div>
-          )}
-
-          {blackoutArmed && (
-            <div className="arm-banner" role="status">
-              {armed ? t("shell.blackoutArmed") : t("shell.blackoutClickArmed")}
-            </div>
-          )}
-          </div>
 
           {page === "hall" && (
             <>
@@ -1200,8 +1096,11 @@ export default function App() {
                   key={`${show}:${editingEffectScene?.id || "new"}`}
                   state={state}
                   editScene={editingEffectScene}
+                  fromScenes={chaserFromScenes}
                   onClose={() => {
                     setChaserStudioOpen(false);
+                    if (chaserFromScenes) setPage("scenes");
+                    setChaserFromScenes(false);
                     setEditingEffectScene(null);
                     setChaserOverlay(null);
                   }}
@@ -1236,11 +1135,13 @@ export default function App() {
               onNavigate={setPage}
               onRecord={() => setModal("recordScene")}
               onCreateChaser={() => {
+                setChaserFromScenes(true);
                 setEditingEffectScene(null);
                 setPage("hall");
                 setChaserStudioOpen(true);
               }}
               onEditEffect={(scene) => {
+                setChaserFromScenes(true);
                 setEditingEffectScene(scene);
                 setPage("hall");
                 setChaserStudioOpen(true);
@@ -1319,6 +1220,7 @@ export default function App() {
                 showFadeBadge={uiPrefs.scenesShowFadeBadge}
                 onRecord={liveMode ? undefined : () => setModal("recordScene")}
                 onCreateChaser={liveMode ? undefined : () => {
+                  setChaserFromScenes(false);
                   setPage("hall");
                   setChaserStudioOpen(true);
                 }}

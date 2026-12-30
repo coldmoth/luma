@@ -1,3 +1,4 @@
+import StageTools from "./hall/StageTools.jsx";
 import { visibleHallBeamTarget } from "./beam3d.mjs";
 import { useLanguage } from "./Language.jsx";
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
@@ -1177,7 +1178,6 @@ export default function Stage({
     <section
       className={`stage-card ${editing ? "stage-editing" : "stage-hall"} ${followActive ? "stage-follow-active" : ""} ${marqueeActive ? "stage-marquee-active" : ""} ${orbitActive ? "stage-orbit-active" : ""}`}
       aria-label={t("hall.plan")}
-      data-shortcut-layer={pickingMany ? "hall-draft" : undefined}
     >
       {editing && (
         <div className="stage-heading">
@@ -2365,7 +2365,7 @@ export default function Stage({
 
         {/* Cluster 1 (Top-Right): Orbit 3D + Follow + Marquee + Multi + View Popover (Hall mode only) */}
         {!editing && (
-          <div className="stage-floating-top">
+          <StageTools>
             {is3D && (
               <button
                 type="button"
@@ -2479,6 +2479,7 @@ export default function Stage({
               </span>
             )}
             <Popover
+              key={viewOpen ? "view-open" : "view-closed"}
               isOpen={viewOpen}
               onOpenChange={setViewOpen}
               placement="below"
@@ -2598,7 +2599,7 @@ export default function Stage({
                 </button>
               )}
             </Popover>
-          </div>
+          </StageTools>
         )}
 
         {/* Cluster 2 (Bottom-Right): Compact Zoom Controls (− 100% +) in BOTH Hall & Layout */}
@@ -2735,6 +2736,7 @@ export default function Stage({
                             : [...new Set([...selection, f.id])];
                           if (onSelectMany) onSelectMany(nextIds);
                           else onSelect(f.id, true);
+                          closeDetail();
                         }}
                       >
                         {glyph(f, "catalog")}
@@ -2788,7 +2790,7 @@ export default function Stage({
       </div>
 
       {pickingMany && (
-        <div className="hall-draft" ref={draftControls} tabIndex={-1}>
+        <div className="hall-draft" data-shortcut-layer="hall-draft" ref={draftControls} tabIndex={-1}>
           <output aria-live="polite">{t("hall.draftCount", { count: draftIds.length })}</output>
           <div className="hall-draft-actions">
             <button className="hall-tool" data-shortcut-dismiss disabled={busy} onClick={onCancelDraft}>

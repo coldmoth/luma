@@ -1,3 +1,5 @@
+import ScenesToolbar from "./scenes/ScenesToolbar.jsx";
+import "./scenes/scenes.css";
 import ActiveCuesView from "./ActiveCuesView.jsx";
 import DeskWorkspace from "./desk/DeskWorkspace.jsx";
 import CueFadeControl, { CueFadeBadge } from "./CueFadeControl.jsx";
@@ -583,6 +585,7 @@ export function SceneCards({
                   }
                 }}
               >
+                <div className="scene-title-row"><b>{label}</b></div>
                 <div className="scene-card-top">
                   <span className="scene-kind-chip flash">
                     <Icon name="zap" size={11} /> {t(flashMode === "flash" ? "scenes.flashModeFlash" : "scenes.flashModeTemp")}
@@ -591,9 +594,6 @@ export function SceneCards({
                   <SceneEffectBadge scene={scene} />
                 </div>
                 <div className="scene-info">
-                  <div className="scene-title-row">
-                    <b>{label}</b>
-                  </div>
                   <span>
                     <i className={flashing ? "active-dot flash-dot" : "inactive-dot"} />
                     {t("scenes.flashHold")}
@@ -602,7 +602,7 @@ export function SceneCards({
                 </div>
               </button>
               <div className={`scene-detail ${!full ? "compact" : ""} ${flashing ? "is-live" : ""}`}>
-                <span className="scene-detail-meta" title={t("scenes.executorHint", { executor: scene.exec })}>{scene.exec}</span>
+                <span className="scene-detail-meta" title={local ? t("scenes.localBadgeHint") : t("scenes.executorHint", { executor: scene.exec })}>{local ? t("scenes.localBadge") : `MA2 · ${scene.exec}`}</span>
                 {showFadeBadge && <CueFadeBadge scene={scene} />}
                 <SceneKindSwitcher scene={scene} />
                 {full && <SceneCardSettings scene={scene} disabled={false} isArtNet={isArtNetDriver(state.status)}
@@ -649,12 +649,14 @@ export function SceneCards({
               type="button"
               className="scene-launch"
               disabled={deleteMode ? false : (sceneLaunchAction(scene, active) === "scene_off" ? (Boolean(offBlock) || isStopping) : (Boolean(goBlock) || pending !== null))}
-              aria-label={t("scenes.play", { name: label })}
+              aria-label={deleteMode ? label : t("scenes.play", { name: label })}
+              aria-pressed={deleteMode ? isCheckedForDelete : undefined}
               onClick={() => (deleteMode ? onToggleDeleteSelect?.(scene.id) : run(sceneLaunchAction(scene, active), scene))}
               title={deleteMode ? t("scenes.deleteSelectHint") : (errorMessage(goBlock, t) ?? (local ? t("scenes.localBadgeHint") : t("scenes.executorHint", { executor: scene.exec })))}
             >
+              <div className="scene-title-row"><b>{label}</b></div>
               <div className="scene-card-top">
-                {local && kind === "scene" && sceneEffects(scene).length === 0 && <span className="scene-kind-chip local">{t("scenes.localBadge")}</span>}
+                {kind === "scene" && <span className="scene-kind-chip">{t("scenes.kindScene")}</span>}
                 {kind === "flash" && <span className="scene-kind-chip flash">{t("scenes.kindFlash")}</span>}
                 {kind === "layer" && <span className="scene-kind-chip layer">{t("scenes.kindLayer")}</span>}
                 {kind === "chaser" && <span className="scene-kind-chip chaser">{t("scenes.kindChaser")}</span>}
@@ -662,9 +664,6 @@ export function SceneCards({
                 <SceneEffectBadge scene={scene} />
               </div>
               <div className="scene-info">
-                <div className="scene-title-row">
-                  <b>{label}</b>
-                </div>
                 <span>
                   <i className={flashing ? "active-dot flash-dot" : active === true ? "active-dot" : active === false ? "inactive-dot" : "unknown-dot"} />
                   {flashing
@@ -682,7 +681,7 @@ export function SceneCards({
               </div>
             </button>
             {!deleteMode && <div className={`scene-detail ${!full ? "compact" : ""} ${active === true || isStopping || flashing ? "is-live" : ""}`}>
-              {!local && <span className="scene-detail-meta" title={t("scenes.executorHint", { executor: scene.exec })}>{scene.exec}</span>}
+              <span className="scene-detail-meta" title={local ? t("scenes.localBadgeHint") : t("scenes.executorHint", { executor: scene.exec })}>{local ? t("scenes.localBadge") : `MA2 · ${scene.exec}`}</span>
               {showFadeBadge && <CueFadeBadge scene={scene} />}
               <SceneKindSwitcher scene={scene} />
               <div className="scene-detail-actions">
@@ -1463,12 +1462,13 @@ export default function Scenes({
   groupByKind = true,
 }) {
   const { t } = useLanguage();
-  const [filter, setFilter] = useState("all");
+  const [filter, setFilter] = useStored("scenesFilter", "all");
   const [storedViewMode, setStoredViewMode] = useStored("scenesViewMode", "cards");
   const viewMode = controlledViewMode ?? storedViewMode;
   const setViewMode = onViewModeChange ?? setStoredViewMode;
   const activeCueCount = activeCues(state).length;
   const activeLabel = t("nav.active");
+  const [createOpen, setCreateOpen] = useState(false);
   const [deleteMode, setDeleteMode] = useState(false);
   const [selectedDeleteIds, setSelectedDeleteIds] = useState(() => new Set());
   const [batchDeleting, setBatchDeleting] = useState(false);
@@ -1486,8 +1486,11 @@ export default function Scenes({
       const next = new Set([...prev].filter((id) => valid.has(id)));
       return next.size === prev.size ? prev : next;
     });
-    if (allScenes.length === 0 && deleteMode) setDeleteMode(false);
-  }, [allScenes, deleteMode]);
+    if (deleteMode && (!allScenes.length || viewMode !== "cards")) {
+      setDeleteMode(false);
+      setSelectedDeleteIds(new Set());
+    }
+  }, [allScenes, deleteMode, viewMode]);
 
   const desk = <DeskWorkspace state={state} scenes={liveMode ? allScenes : filteredScenes}
     liveMode={liveMode} hidePageBar={liveMode} pageId={deskPageId} onPageChange={onDeskPageChange}
@@ -1543,12 +1546,11 @@ export default function Scenes({
 
   return (
     <>
-      <div className="section-heading">
+      <div className="section-heading scenes-heading">
         <div>
-          <h2>
+          <h1 title={t("scenes.readback")}>
             {t("scenes.library")} <span>{allScenes.length}</span>
-          </h2>
-          <p>{t("scenes.readback")}</p>
+          </h1>
         </div>
         <div className="button-row">
           {allScenes.length > 0 && (
@@ -1571,15 +1573,6 @@ export default function Scenes({
             <Icon name="keyboard" />
             {t("scenes.assignKeys")}
           </Action>
-          {onCreateChaser && (!protectDesk || artNet) && (
-            <Action
-              title={errorMessage(chaserBlock, t)}
-              onClick={onCreateChaser}
-            >
-              <Icon name="repeat" />
-              {t("scenes.createChaser")}
-            </Action>
-          )}
           <Action
             variant="primary"
             title={errorMessage(recordBlock, t)}
@@ -1588,30 +1581,27 @@ export default function Scenes({
             <Icon name="plus" />
             {t(protectDesk ? "scenes.recordLocalScene" : "scenes.recordScene")}
           </Action>
-          {onClassicEditor && (
-            <button type="button" className="text-button classic-fallback-btn" onClick={onClassicEditor}>
-              {t("scenes.classicEditor")}
-              <Icon name="arrow" size={13} />
+          <Popover isOpen={createOpen} onOpenChange={setCreateOpen} placement="below"
+            label={t("scenes.createMenu")} padding={2} content={
+              <div className="scenes-create-menu" onClick={() => setCreateOpen(false)}>
+                <Action onClick={onRecord} title={errorMessage(recordBlock, t)}>
+                  {t(protectDesk ? "scenes.recordLocalScene" : "scenes.recordScene")}
+                </Action>
+                {onCreateChaser && (!protectDesk || artNet) && (
+                  <Action title={errorMessage(chaserBlock, t)} onClick={onCreateChaser}>
+                    <Icon name="repeat" /> {t("scenes.createChaser")}
+                  </Action>
+                )}
+                {onClassicEditor && <Action onClick={onClassicEditor}>{t("scenes.classicEditor")}</Action>}
+              </div>
+            }>
+            <button type="button" className="scenes-create-trigger" aria-expanded={createOpen}>
+              {t("scenes.createMenu")} ▾
             </button>
-          )}
+          </Popover>
         </div>
       </div>
-      <div className="scenes-toolbar-row">
-        <SegmentedControl value={viewMode} onChange={setViewMode} label={t("scenes.viewLabel")} size="sm">
-          <SegmentedControlItem value="cards" label={t("scenes.viewCards")} />
-          <SegmentedControlItem value="desk" label={t("scenes.viewDesk")} />
-          <SegmentedControlItem value="active" label={activeCueCount > 0 ? `${activeLabel} (${activeCueCount})` : activeLabel} />
-        </SegmentedControl>
-        {viewMode !== "active" && (
-          <SegmentedControl value={filter} onChange={setFilter} label={t("scenes.library")} size="sm">
-            <SegmentedControlItem value="all" label={t("scenes.filterAll")} />
-            <SegmentedControlItem value="scene" label={t("scenes.filterScenes")} />
-            <SegmentedControlItem value="layer" label={t("scenes.filterLayers")} />
-            <SegmentedControlItem value="chaser" label={t("scenes.filterChasers")} />
-            <SegmentedControlItem value="flash" label={t("scenes.filterFlash")} />
-          </SegmentedControl>
-        )}
-      </div>
+      <ScenesToolbar {...{ t, viewMode, setViewMode, activeCueCount, activeLabel, filter, setFilter }} />
       {deleteMode && viewMode === "cards" && (
         <div className="scenes-delete-bar" role="region" aria-label={t("scenes.deleteMode")}>
           <span className="scenes-delete-bar-hint">{t("scenes.deleteModeHint")}</span>

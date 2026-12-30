@@ -102,7 +102,7 @@ function useSlotOffer(state, pageInt, validPage, t, enabled = true) {
   return { slot, searching, readyOffer, findBlock, slotError, findSlot, cancelOffer, resetOffer, consumeOffer };
 }
 
-export default function ChaserStudio({ state, editScene = null, onClose, onOverlayChange }) {
+export default function ChaserStudio({ state, editScene = null, fromScenes = false, onClose, onOverlayChange }) {
   const { t, language } = useLanguage();
   const isArtNet = isArtNetDriver(state.status);
   const nameId = useId();
@@ -741,7 +741,7 @@ export default function ChaserStudio({ state, editScene = null, onClose, onOverl
         <div className="chaser-studio-head">
           <div className="chaser-studio-title">
             <Icon name="repeat" size={16} />
-            <strong>{t("chaser.studioTitle")}</strong>
+            <strong>{fromScenes ? t("chaser.scenesEditor") : t("chaser.studioTitle")}</strong>
             {activeDraft && (
               <Badge
                 variant="accent"
@@ -778,8 +778,8 @@ export default function ChaserStudio({ state, editScene = null, onClose, onOverl
             type="button"
             className="chaser-studio-close"
             onClick={handleClose}
-            aria-label={t("common.close")}
-            title={t("common.close")}
+            aria-label={t(fromScenes ? "chaser.returnScenes" : "common.close")}
+            title={t(fromScenes ? "chaser.returnScenes" : "common.close")}
           >
             <Icon name="close" size={15} />
           </button>
@@ -1089,6 +1089,7 @@ export default function ChaserStudio({ state, editScene = null, onClose, onOverl
                         key={val}
                         type="button"
                         className={`chaser-pat-pill ${dimPattern === val ? "active" : ""}`}
+                        aria-pressed={dimPattern === val}
                         onClick={() => setDimPattern(val)}
                       >
                         {t(key)}

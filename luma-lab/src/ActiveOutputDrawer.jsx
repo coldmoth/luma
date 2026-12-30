@@ -34,18 +34,21 @@ export function getActiveOutputSummary(state) {
     if (isLit) litFixtures.push(entry);
     if (isManual) manualFixtures.push(entry);
   }
-  return { activeScenes, litFixtures, manualFixtures, badgeCount: activeScenes.length + manualFixtures.length };
+  const manualAvailable = state.status?.driver === "artnet" || Object.values(state.live || {}).some((value) =>
+    value && (typeof value.manual === "boolean" || typeof value.muted === "boolean"));
+  return { activeScenes, litFixtures, manualFixtures, manualAvailable, badgeCount: activeScenes.length + manualFixtures.length };
 }
 
-export function ActiveDrawerTrigger({ count, tone, isOpen, onClick }) {
+export function ActiveDrawerTrigger({ count, scenes, manual, tone, isOpen, onClick }) {
   const { t } = useLanguage();
   const label = t("activeDrawer.button");
+  const counts = scenes == null ? String(count ?? 0) : t("activeDrawer.counts", { scenes, manual: manual ?? t("activeDrawer.noData") });
   return (
     <button type="button" className="active-drawer-trigger" data-active-drawer-trigger=""
-      aria-label={label} title={label} aria-haspopup="dialog" aria-expanded={isOpen} onClick={onClick}>
+      aria-label={`${label}: ${counts}`} title={`${label}: ${counts}`} aria-haspopup="dialog" aria-expanded={isOpen} onClick={onClick}>
       <Icon name="layers" size={16} />
       <span className="active-drawer-trigger-label">{label}</span>
-      <Badge variant={tone} label={String(count)} />
+      <Badge variant={tone} label={counts} />
     </button>
   );
 }
@@ -59,12 +62,12 @@ export default function ActiveOutputDrawer({
   const [filter, setFilter] = useState("lit");
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
-  const { activeScenes, litFixtures, manualFixtures } = summary;
+  const { activeScenes, litFixtures, manualFixtures, manualAvailable } = summary;
   const fixtures = filter === "lit" ? litFixtures : manualFixtures;
   const selectBlock = bridge.blockReason("select_fixtures");
   const dimBlock = bridge.blockReason("dim");
   const clearBlock = bridge.blockReason("programmer_clear");
-  const noManualReadback = filter === "manual" && !isArtNet && !manualFixtures.length;
+  const noManualReadback = filter === "manual" && !manualAvailable;
 
   async function run(operation, actions) {
     if (pending.current || actions.some((a) => bridge.blockReason(a))) return;
@@ -99,7 +102,7 @@ export default function ActiveOutputDrawer({
   return (
     <Drawer isOpen={isOpen} onOpenChange={onOpenChange} side="end" width={460} label={t("activeDrawer.title")}>
       <DrawerHeader title={t("activeDrawer.title")}
-        subtitle={t("activeDrawer.subtitle", { scenes: activeScenes.length, fixtures: litFixtures.length })}
+        subtitle={t("activeDrawer.summary", { scenes: activeScenes.length, manual: manualAvailable ? manualFixtures.length : t("activeDrawer.noData"), lit: litFixtures.length })}
         onOpenChange={onOpenChange} />
       {isOpen && <div className="active-drawer-content" data-shortcut-layer="active-drawer">
         <SegmentedControl size="sm" layout="fill" label={t("activeDrawer.title")} value={section} onChange={setSection}>
@@ -115,7 +118,7 @@ export default function ActiveOutputDrawer({
           <h2>{t("activeDrawer.fixtureHeading")}</h2>
           <SegmentedControl size="sm" layout="fill" label={t("activeDrawer.fixtureHeading")} value={filter} onChange={setFilter}>
             <SegmentedControlItem value="lit" label={t("activeDrawer.lit", { count: litFixtures.length })} />
-            <SegmentedControlItem value="manual" label={t("activeDrawer.manualFilter", { count: manualFixtures.length })} />
+            <SegmentedControlItem value="manual" label={t("activeDrawer.manualFilter", { count: manualAvailable ? manualFixtures.length : t("activeDrawer.noData") })} />
           </SegmentedControl>
           {noManualReadback && <p className="active-drawer-note">{t("activeDrawer.ma2Hint")}</p>}
           {(manualFixtures.length > 0 || (!isArtNet && (!clearBlock || noManualReadback))) && (

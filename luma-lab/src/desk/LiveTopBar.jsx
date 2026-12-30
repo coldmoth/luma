@@ -80,9 +80,9 @@ function LiveExitButton({ onExitLive, t }) {
 }
 
 export default function LiveTopBar({
-  state, summary, onOpenConnection, page, onNavigate, deskPageId, onDeskPageChange, onExitLive,
+  state, summary, statusArea, onOpenConnection, page, onNavigate, deskPageId, onDeskPageChange, onExitLive,
   onBlackout, onBlackoutClear, navigationLocked = false,
-  activeOutputCount, activeOutputTone, activeDrawerOpen, onOpenActiveDrawer,
+  activeOutputCount, activeOutputScenes, activeOutputManual, activeOutputTone, activeDrawerOpen, onOpenActiveDrawer,
 }) {
   const { t } = useLanguage();
   const deskPages = state.deskPages ?? [];
@@ -96,6 +96,7 @@ export default function LiveTopBar({
     <div className="live-top-bar__left">
       <ConnectionButton summary={summary} onOpen={onOpenConnection} />
       <span className="live-top-bar__show" title={show}>{show}</span>
+      {statusArea}
       <nav className="live-top-bar__views" aria-label={t("nav.main")}>
         {["scenes", "hall"].map((id) => <Button key={id} size="sm"
           variant={page === id ? "primary" : "secondary"}
@@ -112,7 +113,7 @@ export default function LiveTopBar({
         variant={blackoutActive ? "primary" : "destructive"}
         label={blackoutActive ? t("desk.clearBlackout") : "BLACKOUT"}
         isDisabled={!toggleBlackout} onClick={toggleBlackout} />}
-      <ActiveDrawerTrigger count={activeOutputCount} tone={activeOutputTone}
+      <ActiveDrawerTrigger count={activeOutputCount} scenes={activeOutputScenes} manual={activeOutputManual} tone={activeOutputTone}
         isOpen={activeDrawerOpen} onClick={onOpenActiveDrawer} />
       <LiveExitButton onExitLive={onExitLive} t={t} />
     </div>

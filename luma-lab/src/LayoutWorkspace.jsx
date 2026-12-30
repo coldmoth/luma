@@ -466,7 +466,7 @@ export default function LayoutWorkspace({state,visuals,onVisualSaved}) {
         </span>
       </div>
       <div className="layout-toolbar-right">
-        <span className={`layout-status ${error?'error':''}`} role="status" aria-live="polite">{message}</span>
+        <span className={`layout-status ${error?'error':''}`} role="status" aria-live="polite">{error ? t("layout.saveFailedHint", { error: errorMessage(error, t) }) : message}</span>
         <Button
           data-add-truss=""
           label={`+ ${t("truss.add")}`}
@@ -494,7 +494,6 @@ export default function LayoutWorkspace({state,visuals,onVisualSaved}) {
         />
       </div>
     </div>
-    {error && <div className="layout-error" role="alert">{t("layout.saveFailedHint", { error: errorMessage(error, t) })}</div>}
     <div className="layout-canvas">
       <Stage
         {...{top,setTop,ids,setIds,beams,setBeams,snapEnabled,marqueeActive,setMarqueeActive}}

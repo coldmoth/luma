@@ -16,7 +16,7 @@ try {
   page.on("pageerror", (error) => errors.push(error.message));
   await page.routeWebSocket("**/ws", (client) => {
     socket = client;
-    liveOverride = null;
+    liveOverride = { live: {}, values_meta: { live: { source: "ma2", freshness: "unknown" } } };
     const server = client.connectToServer();
     client.onMessage((frame) => {
       actions.push(JSON.parse(frame));
@@ -28,7 +28,13 @@ try {
       if (message.request_id && "ok" in message) replies.set(message.request_id, message);
       if (liveOverride && message.values_meta) {
         message.values_meta.live = liveOverride.values_meta.live;
-        if ("live" in message) message.live = liveOverride.live;
+        delete message.values_meta.live_at;
+        delete message.values_meta.live_age;
+      }
+      if ("live" in message) message.live = liveOverride.live;
+      if (message.status) {
+        message.status.dmx_ttl = 6;
+        message.status.dmx_cycle_seconds = 1;
       }
       if (statusOverride && message.status) Object.assign(message.status, statusOverride);
       client.send(JSON.stringify(message));
@@ -63,7 +69,7 @@ try {
     assert(reply.command_evidence?.length);
     assert(reply.command_evidence.every((evidence) => evidence === "sent"));
   };
-  // The standard mock has no dimmer readback. Inject only inbound evidence;
+  // Mask simulated readback until the first injected sample. Only inbound evidence changes;
   // selections, light commands and acknowledgements still use the real mock bridge.
   let stamp = Date.now() / 1000;
   const sample = (live) => ({ live, values_meta: {
@@ -115,6 +121,8 @@ try {
   await noArrowCommands(slider, "ArrowUp");
   results.push("explicit preset sends one request; panel echo cannot authorize a relative step");
 
+  // A conflicting sample during the post-ACK grace period is intentionally discarded.
+  await page.waitForFunction(() => Date.now() - window.testBridge.state.history[9].dim.ackAt > 3500);
   const readback40 = sample({ 9: { dim: 40 } });
   deliver(readback40);
   await evidence("confirmed").waitFor();
@@ -185,7 +193,7 @@ try {
   await noArrowCommands(slider, "ArrowUp");
   results.push("clear and reselect cannot reuse readback");
 
-  const readback10 = sample({ 10: { dim: 40 } });
+  const readback10 = sample({ 10: { dim: 75 } });
   deliver(readback10);
   await evidence("confirmed").waitFor();
   await page.evaluate(() => window.testBridge.socket.close());
@@ -196,7 +204,7 @@ try {
   await noArrowCommands(slider, "ArrowUp");
   results.push("WebSocket reconnect preserves selection and invalidates cached readback");
 
-  const newSample = sample({ 10: { dim: 40 } });
+  const newSample = sample({ 10: { dim: 75 } });
   deliver(newSample);
   await evidence("confirmed").waitFor();
   statusOverride = { show: { name: "Different mock show", source: "ma2" } };

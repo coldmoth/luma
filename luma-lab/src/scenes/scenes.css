@@ -1,0 +1,13 @@
+.scenes-toolbar-row { min-width: 0; }
+.scenes-heading h1 { margin: 0; font-size: 22px; white-space: nowrap; }
+.scenes-heading h1 span { color: var(--sub); font-variant-numeric: tabular-nums; }
+.scenes-create-trigger { min-height: 36px; border: 1px solid var(--line); border-radius: 8px; padding: 0 12px; background: var(--panel); color: var(--text); cursor: pointer; }
+.scenes-create-menu { display: grid; gap: 6px; }
+.scene-card .scene-launch > .scene-title-row { padding: 0 8px 4px; width: 100%; }
+.scene-card .scene-launch > .scene-title-row b { font-size: 15px; }
+.scene-card.is-delete-mode .scene-title-row { padding-right: 65px; }
+.scene-grid.full .scene-card { min-height: 180px; }
+@media (max-width: 760px) {
+  .scenes-heading.section-heading { flex-wrap: wrap; }
+  .scenes-heading .button-row { flex-wrap: wrap; }
+}

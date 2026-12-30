@@ -232,7 +232,7 @@ test("Stage 2 Interface Settings customize Hall, Inspector, Scenes, Console and 
     const blackoutBtn = page.locator("button.blackout");
     await blackoutBtn.click();
     assert.deepEqual(await takeActions(), [], "1st Blackout click should arm, not trigger");
-    assert.equal(await page.locator(".arm-banner").count(), 1);
+    assert.ok(await page.locator(".shell-status").getByText(/blackout/i).count());
     await blackoutBtn.click();
     assert.deepEqual(await takeActions(), [{ a: "blackout", target: "blackout", release: true }]);
     await page.waitForFunction(() => document.querySelector("button.blackout")?.classList.contains("active"));

@@ -144,7 +144,7 @@ async function check(locale, { width, height, touch, scale = 1 }) {
         await click(sideDock.locator(".dock-switcher-bar").getByRole("radio", { name: t.scenes, exact: true }));
         await sideDock.locator(".hall-scenes-panel.side").waitFor();
         await settled([9]);
-        await click(sideDock.locator(".dock-switcher-bar").getByRole("radio", { name: t.control, exact: true }));
+        await click(sideDock.locator(".dock-switcher-bar").getByRole("radio", { name: `${t.control} (1)`, exact: true }));
         await sideDock.locator(".inspector").waitFor();
       });
       const handle = page.getByRole("separator");

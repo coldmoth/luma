@@ -13,6 +13,7 @@ try {
   page.setDefaultTimeout(8000);
   const replies = new Map(), errors = [];
   let socket, lastStatus, liveOverride, statusOverride;
+  let maskPreviousShowOutput = false;
   page.on("pageerror", (error) => errors.push(error.message));
   await page.routeWebSocket("**/ws", (client) => {
     socket = client;
@@ -32,6 +33,13 @@ try {
         delete message.values_meta.live_age;
       }
       if ("live" in message) message.live = liveOverride.live;
+      if (maskPreviousShowOutput) {
+        // The real mock desk has not switched shows; its sent values still belong to the old show.
+        if ("shown" in message) message.shown = {};
+        for (const key of Object.keys(message.values_meta ?? {})) {
+          if (key.startsWith("sent:")) delete message.values_meta[key];
+        }
+      }
       if (message.status) {
         message.status.dmx_ttl = 6;
         message.status.dmx_cycle_seconds = 1;
@@ -207,12 +215,20 @@ try {
   const newSample = sample({ 10: { dim: 75 } });
   deliver(newSample);
   await evidence("confirmed").waitFor();
+  maskPreviousShowOutput = true;
   statusOverride = { show: { name: "Different mock show", source: "ma2" } };
-  deliver({ ...newSample, status: { ...lastStatus, ...statusOverride } });
+  deliver({
+    live: {},
+    values_meta: { live: { source: "ma2", freshness: "unknown" } },
+    status: { ...lastStatus, ...statusOverride },
+  });
   await settled([]);
   await select(10);
   await settled([10]);
+  await evidence("unknown").waitFor();
   deliver(newSample);
+  await page.waitForFunction((stamp) => window.testBridge.state.values_meta.live?.updated_at === stamp,
+    newSample.values_meta.live.updated_at);
   await evidence("unknown").waitFor();
   await noArrowCommands(slider, "ArrowUp");
   assert.deepEqual(dimActions().map(({ v }) => v), [50, 41, 75]);

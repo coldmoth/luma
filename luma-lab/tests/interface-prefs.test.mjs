@@ -363,11 +363,11 @@ test("Stage 2 Interface Settings customize Hall, Inspector, Scenes, Console and 
     assert.equal(await page.locator('[data-interface-preset-badge]').getAttribute("data-interface-preset-badge"), "custom");
     assert.equal(await page.evaluate(() => localStorage.getItem("luma.topView")), "true");
 
-    // Verify Scenes restored to cards, 8 cols, grouped, active bar & fade badge visible
+    // The reset restores grouped cards and fade badges. On Air appears when playback starts.
     await page.locator("header nav button", { hasText: "Scenes" }).click();
     assert.equal(await page.locator(".scenes-group").count(), 2);
     assert.equal(await page.locator(".scene-grid").first().evaluate((el) => el.style.getPropertyValue("--scene-cols")), "8");
-    assert.equal(await page.locator(".live-scenes-bar").count(), 1);
+    assert.equal(await page.locator(".live-scenes-bar").count(), 0);
     assert.ok((await page.locator("[data-cue-fade-badge]").count()) >= 1);
 
     // 5. Desk view: tall faders, visible playback controls and stable positioning when On Air appears.
@@ -394,7 +394,7 @@ test("Stage 2 Interface Settings customize Hall, Inspector, Scenes, Console and 
 
     // Idle (0 active) -> Live (1 active): fader Y coordinate must not jump
     await page.evaluate(() => window.__bridge.publish({ running: { sc1: false, ly1: false }, panel_running: {} }));
-    await page.locator(".live-scenes-bar.idle").waitFor();
+    await page.locator(".live-scenes-bar").waitFor({ state: "detached" });
     const idleFaderBox = await fader.boundingBox();
     await page.evaluate(() => window.__bridge.publish({ running: { sc1: true, ly1: false }, panel_running: { sc1: true } }));
     await page.locator(".live-scenes-bar.live").waitFor();

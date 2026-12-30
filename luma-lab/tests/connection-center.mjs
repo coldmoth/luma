@@ -22,6 +22,8 @@ test("connection center, performance mode, network guards and restart recovery",
           import { lumaTheme } from "/src/theme/luma.js";
           import "/src/theme/luma.css";
           import "/src/styles.css";
+          import "/src/settings/settings.css";
+          import "/src/studio-modals.css";
           import "/src/artnet.css";
           import "/src/desk/desk.css";
           import { LanguageProvider } from "/src/Language.jsx";

@@ -303,9 +303,7 @@ function DeskChannel({
         ) : <strong className="desk-ch-title" title={label}>{label}</strong>}
         <small className="desk-ch-meta">
           <span title={meta}>{meta}</span>
-          {(flashing || on || kind === "flash") && (
-            <span className="desk-live-tag">{flashing || kind === "flash" ? t("scenes.flashActionUpper") : "ON AIR"}</span>
-          )}
+          {on && !flashing && <span className="desk-live-tag">ON AIR</span>}
         </small>
 
         {showFadeBadge && <CueFadeBadge scene={scene} />}
@@ -400,7 +398,6 @@ export default function ScenesDesk({ state, filter, onEditEffect = null, showAct
 
   return (
     <div className="scenes-desk" data-scenes-desk="" data-scenes-reordering={reordering}>
-      {showActiveBar && <LiveSceneBar state={state} persistent />}
       <div className="desk-banks">
         <div className="desk-banks-group">
           <Button size="sm" variant="secondary" className="desk-reorder-toggle" label={t(reordering ? "common.done" : "scenes.reorder")} isDisabled={!reordering && (!!reorderBlock || all.length < 2)} onClick={() => setReordering(!reordering)} />
@@ -489,6 +486,7 @@ export default function ScenesDesk({ state, filter, onEditEffect = null, showAct
           );
         })}
       </div>
+      {showActiveBar && <LiveSceneBar state={state} />}
     </div>
   );
 }

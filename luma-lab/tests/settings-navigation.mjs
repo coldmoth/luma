@@ -10,7 +10,8 @@ test("settings navigation preserves MA2 draft and password and never emits comma
       res.end(await server.transformIndexHtml("/settings-test", `<div id="root"></div><script type="module">
         import React, {useState} from 'react'; import {createRoot} from 'react-dom/client';
         import '@astryxdesign/core/reset.css'; import '@astryxdesign/core/astryx.css'; import '@astryxdesign/theme-neutral/theme.css';
-        import {Theme} from '@astryxdesign/core/theme'; import {lumaTheme} from '/src/theme/luma.js'; import '/src/styles.css'; import '/src/artnet.css';
+        import {Theme} from '@astryxdesign/core/theme'; import {lumaTheme} from '/src/theme/luma.js';
+        import '/src/theme/luma.css'; import '/src/styles.css'; import '/src/settings/settings.css'; import '/src/artnet.css';
         import {LanguageProvider} from '/src/Language.jsx'; import Settings from '/src/Settings.jsx'; import {bridge} from '/src/client.mjs';
         bridge.blockReason=()=>null; window.actions=[]; bridge.action=async a=>window.actions.push(a);
         const state={connected:true,status:{driver:'ma2',live_luma:true,readiness:{show:{state:'matched',name:'A'}}},config:{show:'A',fixtures:[],scenes:[]}};
@@ -54,7 +55,7 @@ test("settings navigation preserves MA2 draft and password and never emits comma
     await page.getByRole("button", { name: "Tablet", exact: true }).click();
     assert.equal(await page.locator(".qr-plate").count(), 0);
     await page.getByRole("button", { name: "Shows and fixtures", exact: true }).click();
-    await page.getByRole("button", { name: "Set up focus" }).click();
+    await page.getByRole("button", { name: "Open layout" }).click();
     assert.equal(await page.evaluate(() => window.page), "layout");
     assert.deepEqual(await page.evaluate(() => window.actions.filter(a => /fixture|dimmer|move|dmx|focus/i.test(a.a))), []);
     await page.setViewportSize({ width: 390, height: 844 });

@@ -15,7 +15,7 @@
 .connection-options > * { flex: 1 1 150px; }
 button.connection-button {
   flex: none;
-  min-height: 40px;
+  min-height: 32px;
   width: 136px;
   padding-inline: 8px;
 }
@@ -33,4 +33,51 @@ button.connection-button {
 }
 @media (max-width: 840px) {
   .live-top-bar__left:has(.connection-button) .live-top-bar__show { display: none; }
+}
+
+.connection-dialog {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-container);
+  background: var(--color-background-popover);
+  box-shadow: none;
+}
+
+.connection-center {
+  font-variant-numeric: tabular-nums;
+}
+
+.connection-dialog .connection-details,
+.connection-dialog [data-runtime-mode-card] {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-container);
+  background: var(--color-background-surface);
+}
+
+.connection-options .astryx-selectable-card {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-element);
+  background: var(--color-background-muted);
+  box-shadow: none;
+}
+
+.connection-options .astryx-selectable-card[data-selected="true"] {
+  border-color: var(--color-accent);
+  background: var(--color-accent-muted);
+}
+
+button.connection-button {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-element);
+  background: var(--color-background-muted);
+}
+
+button.connection-button:hover {
+  background: var(--color-background-popover);
+}
+
+@media (pointer: coarse) {
+  .connection-dialog .astryx-button,
+  button.connection-button {
+    min-height: 44px;
+  }
 }

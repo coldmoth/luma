@@ -248,7 +248,7 @@ function WizardSession({ open, state, initialStep = 0, onClose, onBack, onNaviga
 
   return (
     <InternationalizationProvider locale={language}>
-      <Dialog isOpen={open} onOpenChange={handleOpenChange} width={720} purpose="form">
+      <Dialog className="artnet-wizard-dialog" isOpen={open} onOpenChange={handleOpenChange} width={720} purpose="form">
         <DialogHeader title={t("artnet.wizardTitle")} onOpenChange={handleOpenChange} hasDivider />
         <div className="artnet-wizard">
           {onBack && <Button size="sm" variant="ghost" label={t("connection.summary")} isDisabled={!!busy} onClick={() => leaveStep(onBack)} />}

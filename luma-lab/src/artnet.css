@@ -4,24 +4,24 @@
   gap: 6px;
   height: 32px;
   padding: 0 11px;
-  border-radius: 999px;
+  border-radius: var(--radius-element);
   font-size: 12px;
   font-weight: 600;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.06);
-  color: #f4f4f8;
+  border: 1px solid var(--color-border);
+  background: var(--color-background-muted);
+  color: var(--color-text-primary);
   cursor: pointer;
   white-space: nowrap;
 }
 .artnet-topbar-pill.is-offline {
-  border-color: rgba(250, 204, 21, 0.45);
-  background: rgba(250, 204, 21, 0.14);
-  color: #fde68a;
+  border-color: var(--color-warning);
+  background: var(--color-warning-muted);
+  color: var(--color-text-warning);
 }
 .artnet-topbar-pill.is-live {
-  border-color: rgba(52, 211, 153, 0.55);
-  background: rgba(16, 185, 129, 0.18);
-  color: #a7f3d0;
+  border-color: var(--color-success);
+  background: var(--color-success-muted);
+  color: var(--color-text-success);
 }
 @media (min-width: 960px) and (max-width: 1480px) {
   .artnet-topbar-pill {
@@ -42,6 +42,7 @@
 
 .artnet-settings,
 .artnet-effect-studio {
+  font-variant-numeric: tabular-nums;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -59,7 +60,7 @@
 .artnet-form-grid,
 .artnet-effect-row {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
   gap: 12px;
   align-items: end;
 }
@@ -75,16 +76,16 @@
   align-items: flex-start;
   gap: 2px;
   padding: 8px 10px;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.04);
+  border-radius: var(--radius-element);
+  border: 1px solid var(--color-border);
+  background: var(--color-background-muted);
   color: inherit;
   cursor: pointer;
   text-align: left;
 }
 .artnet-node-item.active {
-  border-color: #a78bfa;
-  background: rgba(167, 139, 250, 0.16);
+  border-color: var(--color-accent);
+  background: var(--color-accent-muted);
 }
 
 .artnet-upload-row {
@@ -98,12 +99,12 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 36px;
+  min-height: 32px;
   padding: 0 12px;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  background: rgba(255, 255, 255, 0.06);
-  color: #f4f4f8;
+  border-radius: var(--radius-element);
+  border: 1px solid var(--color-border-emphasized);
+  background: var(--color-background-muted);
+  color: var(--color-text-primary);
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
@@ -162,22 +163,25 @@
   align-items: center;
 }
 .artnet-effect-chip {
-  min-height: 34px;
+  min-height: 32px;
   padding: 0 12px;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(255, 255, 255, 0.05);
-  color: #e4e4ec;
+  border-radius: var(--radius-element);
+  border: 1px solid var(--color-border);
+  background: var(--color-background-muted);
+  color: var(--color-text-secondary);
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
 }
 .artnet-effect-chip.active {
-  border-color: #a78bfa;
-  background: rgba(167, 139, 250, 0.24);
-  color: #ffffff;
+  border-color: var(--color-accent);
+  background: var(--color-accent-muted);
+  color: var(--color-on-dark);
 }
 .artnet-effect-card {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-container);
+  background: var(--color-background-surface);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -185,9 +189,9 @@
 .artnet-swatch-pill {
   width: 30px;
   height: 30px;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.35);
-  color: #0b0b0f;
+  border-radius: var(--radius-element);
+  border: 1px solid var(--color-border-emphasized);
+  color: var(--color-on-light);
   font-weight: 700;
   font-size: 12px;
   cursor: pointer;
@@ -195,13 +199,13 @@
 .artnet-swatch-dot {
   width: 24px;
   height: 24px;
-  border-radius: 999px;
-  border: 2px solid rgba(255, 255, 255, 0.25);
+  border-radius: 50%;
+  border: 1px solid var(--color-border-emphasized);
   cursor: pointer;
 }
 .artnet-swatch-dot.active {
-  border-color: #ffffff;
-  box-shadow: 0 0 0 2px #a78bfa;
+  border-color: var(--color-on-dark);
+  outline: 1px solid var(--color-accent);
 }
 .artnet-effect-footer {
   display: flex;
@@ -213,7 +217,7 @@
   flex-direction: column;
   gap: 8px;
   padding-top: 8px;
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  border-top: 1px solid var(--color-border);
 }
 
 .bpm-menu .bpm-downbeat-btn {
@@ -332,13 +336,13 @@
 }
 .active-cue-control input[type="range"]::-webkit-slider-runnable-track {
   height: 6px;
-  border-radius: 999px;
-  background: linear-gradient(to right, #38d6c4 var(--progress, 0%), #25293a var(--progress, 0%));
+  border-radius: 4px;
+  background: linear-gradient(to right, var(--color-accent) var(--progress, 0%), var(--color-background-popover) var(--progress, 0%));
 }
 .active-cue-control input[type="range"]::-moz-range-track {
   height: 6px;
-  border-radius: 999px;
-  background: linear-gradient(to right, #38d6c4 var(--progress, 0%), #25293a var(--progress, 0%));
+  border-radius: 4px;
+  background: linear-gradient(to right, var(--color-accent) var(--progress, 0%), var(--color-background-popover) var(--progress, 0%));
 }
 .active-cue-control input[type="range"]::-webkit-slider-thumb {
   margin-top: -5px;
@@ -348,8 +352,8 @@
   font-size: 12px;
 }
 .active-cue-presets button[aria-pressed="true"] {
-  background: #194841;
-  color: #a7fff0;
+  background: var(--color-accent-muted);
+  color: var(--color-text-primary);
 }
 
 .rgbw-sliders {
@@ -376,8 +380,8 @@
   min-width: 0;
   margin: 0;
   background: linear-gradient(to right,
-    var(--rgbw-accent, #c4b0ff) var(--progress, 0%),
-    #25293a var(--progress, 0%)
+    var(--rgbw-accent, var(--color-accent)) var(--progress, 0%),
+    var(--color-background-popover) var(--progress, 0%)
   );
 }
 
@@ -483,4 +487,18 @@
 .artnet-wizard-checklist {
   margin: 0;
   padding-inline-start: 1.4em;
+}
+
+@media (pointer: coarse) {
+  .artnet-settings .astryx-button,
+  .artnet-effect-studio button,
+  .artnet-effect-studio input[type="range"],
+  .artnet-file-btn,
+  .artnet-export-link {
+    min-height: 40px;
+  }
+
+  .artnet-effect-studio :is(.artnet-swatch-pill, .artnet-swatch-dot) {
+    min-width: 40px;
+  }
 }

@@ -21,14 +21,6 @@ import { activeCues, isLocalScene, sceneRunning, sceneRunningSource } from "./mo
 import { ChaserBuilderModal, useFlashHold } from "./ChaserBuilderModal.jsx";
 import { effectTypeLabel } from "./ArtNetEffectStudio.jsx";
 export { ChaserBuilderModal };
-const colors = [
-  ["#f6b76c", "#ac5779"],
-  ["#4c83ff", "#7966ed"],
-  ["#a77bff", "#ff6aa5"],
-  ["#f1dbb1", "#9a798c"],
-  ["#ff5e77", "#a8558e"],
-  ["#31a3a6", "#707ac4"],
-];
 const stoppingIds = new Set();
 const stoppingTimers = new Map();
 const stoppingListeners = new Set();
@@ -107,7 +99,7 @@ function useSceneTransitions(state) {
   return { stopping: stoppingIds, launching: launchingId };
 }
 
-export function LiveSceneBar({ state, slots = [], persistent = false, inert = false }) {
+export function LiveSceneBar({ state, slots = [], inert = false }) {
   const { t } = useLanguage();
   const { stopping, launching } = useSceneTransitions(state);
   const offBlock = bridge.blockReason("scene_off");
@@ -119,7 +111,7 @@ export function LiveSceneBar({ state, slots = [], persistent = false, inert = fa
     const nextScene = scenes.find((scene) => scene.id === launching);
     if (nextScene) activeScenes = [nextScene];
   }
-  if (!activeScenes.length && !persistent) return null;
+  if (!activeScenes.length) return null;
   async function stopScene(scene) {
     if (stopping.has(scene.id)) return;
     markSceneStopping(scene.id, scene.fade_out_s ?? state.config?.scene_fade);
@@ -135,51 +127,46 @@ export function LiveSceneBar({ state, slots = [], persistent = false, inert = fa
       bridge.report(e);
     }
   }
-  const isLive = activeScenes.length > 0;
   return (
     <div
-      className={`live-scenes-bar ${persistent ? "persistent" : ""} ${isLive ? "live" : "idle"}`.trim()}
+      className="live-scenes-bar live"
       role="region"
       aria-label={t("scenes.onAir")}
       inert={inert}
     >
       <span className="live-scenes-badge">
         <i className="live-pulse" aria-hidden="true" />
-        <span>{isLive ? t("scenes.onAir") : t("scenes.standby")}</span>
+        <span>{t("scenes.onAir")}</span>
       </span>
-      {isLive ? (
-        <div className="live-scenes-list">
-          {activeScenes.map((scene) => {
-            const index = scenes.indexOf(scene);
-            const label = scene.label || t("scenes.unnamed", { index: index + 1 });
-            const slot = slots.indexOf(scene.id) + 1;
-            const isStopping = stopping.has(scene.id);
-            const isSwitching = launching === scene.id && sceneRunning(state, scene.id) !== true;
-            return (
-              <div className="live-scene-pill" key={scene.id}>
-                {slot > 0 && <kbd title={t("shortcuts.sceneSlot", { slot })}>{slot}</kbd>}
-                <span className="live-scene-name" title={`Executor ${scene.exec}`}>
-                  <b>{label}</b>
-                  <small>{scene.exec}</small>
-                </span>
-                <button
-                  type="button"
-                  className="live-stop-btn"
-                  disabled={!!offBlock || isStopping || isSwitching}
-                  title={errorMessage(offBlock, t) ?? t("scenes.stopName", { name: label })}
-                  aria-label={t("scenes.stopName", { name: label })}
-                  onClick={() => stopScene(scene)}
-                >
-                  <Icon name="stop" size={9} />
-                  <span>{isStopping ? t("scenes.stopping") : t("scenes.stop")}</span>
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      ) : (
-        <span className="live-scenes-idle-text">{t("scenes.idleAir")}</span>
-      )}
+      <div className="live-scenes-list">
+        {activeScenes.map((scene) => {
+          const index = scenes.indexOf(scene);
+          const label = scene.label || t("scenes.unnamed", { index: index + 1 });
+          const slot = slots.indexOf(scene.id) + 1;
+          const isStopping = stopping.has(scene.id);
+          const isSwitching = launching === scene.id && sceneRunning(state, scene.id) !== true;
+          return (
+            <div className="live-scene-pill" key={scene.id}>
+              {slot > 0 && <kbd title={t("shortcuts.sceneSlot", { slot })}>{slot}</kbd>}
+              <span className="live-scene-name" title={`Executor ${scene.exec}`}>
+                <b>{label}</b>
+                <small>{scene.exec}</small>
+              </span>
+              <button
+                type="button"
+                className="live-stop-btn"
+                disabled={!!offBlock || isStopping || isSwitching}
+                title={errorMessage(offBlock, t) ?? t("scenes.stopName", { name: label })}
+                aria-label={t("scenes.stopName", { name: label })}
+                onClick={() => stopScene(scene)}
+              >
+                <Icon name="stop" size={9} />
+                <span>{isStopping ? t("scenes.stopping") : t("scenes.stop")}</span>
+              </button>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -527,12 +514,6 @@ export function SceneCards({
         const active = sceneRunning(state, scene.id),
           activeSource = sceneRunningSource(state, scene.id),
           flashing = isFlashing(scene.id),
-          palette =
-            kind === "flash"
-              ? ["#ffb84d", "#ff6b35"]
-              : kind === "chaser"
-                ? ["#38d6c4", "#7b61ff"]
-                : colors[i % colors.length],
           slot = slots.indexOf(scene.id) + 1,
           label = scene.label || t("scenes.unnamed", { index: i + 1 }),
           isStopping = stopping.has(scene.id);
@@ -545,9 +526,8 @@ export function SceneCards({
               data-scene-kind="flash"
               data-scene-id={scene.id}
               className={`scene-card is-flash ${flashing ? "active is-flashing" : ""}`}
-              style={{ "--scene-a": palette[0], "--scene-b": palette[1], ...(scene.color ? { "--scene-accent": scene.color } : {}) }}
+              style={scene.color ? { "--scene-accent": scene.color } : undefined}
             >
-              <div className="scene-art" aria-hidden="true" />
               <button
                 type="button"
                 className="scene-launch scene-flash-pad"
@@ -619,9 +599,8 @@ export function SceneCards({
             data-scene-kind={kind}
             data-scene-id={scene.id}
             className={`scene-card ${kind === "chaser" ? "is-chaser" : kind === "layer" ? "is-layer" : ""} ${active === true ? "active" : ""} ${flashing ? "is-flashing" : ""} ${deleteMode ? "is-delete-mode" : ""} ${isCheckedForDelete ? "is-delete-selected" : ""}`}
-            style={{ "--scene-a": palette[0], "--scene-b": palette[1], ...(scene.color ? { "--scene-accent": scene.color } : {}) }}
+            style={scene.color ? { "--scene-accent": scene.color } : undefined}
           >
-            <div className="scene-art" aria-hidden="true" />
             {deleteMode && (
               <div className="scene-delete-overlay" onClick={(e) => e.stopPropagation()}>
                 <CheckboxInput
@@ -656,7 +635,6 @@ export function SceneCards({
             >
               <div className="scene-title-row"><b>{label}</b></div>
               <div className="scene-card-top">
-                {kind === "scene" && <span className="scene-kind-chip">{t("scenes.kindScene")}</span>}
                 {kind === "flash" && <span className="scene-kind-chip flash">{t("scenes.kindFlash")}</span>}
                 {kind === "layer" && <span className="scene-kind-chip layer">{t("scenes.kindLayer")}</span>}
                 {kind === "chaser" && <span className="scene-kind-chip chaser">{t("scenes.kindChaser")}</span>}
@@ -664,8 +642,8 @@ export function SceneCards({
                 <SceneEffectBadge scene={scene} />
               </div>
               <div className="scene-info">
-                <span>
-                  <i className={flashing ? "active-dot flash-dot" : active === true ? "active-dot" : active === false ? "inactive-dot" : "unknown-dot"} />
+                {(flashing || isStopping || pending === scene.id || active !== false) && <span>
+                  <i className={flashing ? "active-dot flash-dot" : active === true ? "active-dot" : "unknown-dot"} />
                   {flashing
                     ? t("scenes.flashHolding")
                     : isStopping
@@ -674,10 +652,8 @@ export function SceneCards({
                         ? t("scenes.pending")
                         : active === true
                           ? t(activeSource === "panel" ? "scenes.activePanel" : "scenes.active")
-                          : active === false
-                            ? t("scenes.inactive")
-                            : t("scenes.unknown")}
-                </span>
+                          : t("scenes.unknown")}
+                </span>}
               </div>
             </button>
             {!deleteMode && <div className={`scene-detail ${!full ? "compact" : ""} ${active === true || isStopping || flashing ? "is-live" : ""}`}>
@@ -923,18 +899,11 @@ export function HallScenesPanel({
             const flashing = isFlashing(scene.id);
             const isStopping = stopping.has(scene.id);
             const isPending = pending === scene.id;
-            const palette =
-              kind === "flash"
-                ? ["#ffb84d", "#ff6b35"]
-                : kind === "chaser"
-                  ? ["#38d6c4", "#7b61ff"]
-                  : kind === "layer"
-                    ? ["#4cc9f0", "#4361ee"]
-                    : colors[i % colors.length];
             const slot = slots.indexOf(scene.id) + 1;
             const label = scene.label || t("scenes.unnamed", { index: i + 1 });
 
-            if (kind === "flash" && (!isLocalScene(scene) || supportsLocalFlash(state.status))) {
+            const canFlash = !isLocalScene(scene) || supportsLocalFlash(state.status);
+            if (kind === "flash" && canFlash) {
               return (
                 <button
                   key={scene.id}
@@ -942,7 +911,7 @@ export function HallScenesPanel({
                   data-hall-scene={scene.id}
                   data-scene-kind="flash"
                   className={`hall-scene-tile is-flash ${flashing ? "active is-flashing" : ""}`}
-                  style={{ "--scene-a": palette[0], "--scene-b": palette[1], ...(scene.color ? { "--scene-accent": scene.color } : {}) }}
+                  style={scene.color ? { "--scene-accent": scene.color } : undefined}
                   disabled={Boolean(flashBlock)}
                   aria-describedby={flashReasonId}
                   aria-pressed={flashing}
@@ -1009,8 +978,9 @@ export function HallScenesPanel({
             return (
               <div
                 key={scene.id}
+                data-can-flash={canFlash ? "" : undefined}
                 className={`hall-scene-tile-wrap ${kind === "chaser" ? "is-chaser" : kind === "layer" ? "is-layer" : ""} ${flashing ? "is-flashing" : ""}`}
-                style={{ "--scene-a": palette[0], "--scene-b": palette[1], ...(scene.color ? { "--scene-accent": scene.color } : {}) }}
+                style={scene.color ? { "--scene-accent": scene.color } : undefined}
               >
                 <button
                   type="button"
@@ -1042,7 +1012,7 @@ export function HallScenesPanel({
                     )}
                   </div>
                   {showFadeBadge && <CueFadeBadge scene={scene} />}
-                  {(flashing || isLive || isStopping || isPending || (kind === "chaser" && stepCount > 0)) && <div className="hall-scene-tile-bottom">
+                  <div className="hall-scene-tile-bottom">
                     {flashing ? (
                       <span className="hall-scene-state is-live">⚡ {t("scenes.flashHolding")}</span>
                     ) : isLive || isStopping ? (
@@ -1066,9 +1036,9 @@ export function HallScenesPanel({
                             : null}
                       </span>
                     )}
-                  </div>}
+                  </div>
                 </button>
-                {(!isLocalScene(scene) || supportsLocalFlash(state.status)) && <button
+                {canFlash && <button
                   type="button"
                   className={`hall-scene-flash-btn ${flashing ? "active" : ""}`}
                   data-hall-flash={scene.id}
@@ -1626,7 +1596,6 @@ export default function Scenes({
           </div>
         </div>
       )}
-      {showActiveBar && viewMode === "cards" && !deleteMode && <LiveSceneBar state={state} slots={slots} persistent />}
       {viewMode === "active" ? (
         <ActiveCuesView state={state} bridge={bridge} isArtNet={isArtNetDriver(state.status)}
           onNavigate={(target) => {
@@ -1634,10 +1603,7 @@ export default function Scenes({
             else onNavigate?.(target);
           }}
         />
-      ) : viewMode === "desk" ? <>
-        {showActiveBar && <LiveSceneBar state={state} slots={slots} persistent />}
-        {desk}
-      </> : <>
+      ) : viewMode === "desk" ? desk : <>
       <div className="scene-fade">
         <Range
           label={t("scenes.fade")}
@@ -1656,6 +1622,7 @@ export default function Scenes({
       </div>
       {groupByKind && filter === "all" && groupPlaybackScenes(allScenes).length > 1 ? groupPlaybackScenes(allScenes).map(group => <section className="scenes-group" key={group.key}><div className="scenes-group-head"><h3>{t({ scene: "scenes.filterScenes", layer: "scenes.filterLayers", flash: "scenes.filterFlash", chaser: "scenes.filterChasers" }[group.kind])}</h3><Badge variant="neutral" label={String(group.scenes.length)} /></div><SceneCards state={state} slots={slots} filter={group.kind} full deleteMode={deleteMode} selectedDeleteIds={selectedDeleteIds} onToggleDeleteSelect={toggleDeleteSelect} onQuickDelete={quickDeleteScene} onEditEffect={onEditEffect} tileCols={tileCols} showFadeBadge={showFadeBadge} /></section>) : <SceneCards state={state} slots={slots} filter={filter} full deleteMode={deleteMode} selectedDeleteIds={selectedDeleteIds} onToggleDeleteSelect={toggleDeleteSelect} onQuickDelete={quickDeleteScene} onEditEffect={onEditEffect} tileCols={tileCols} showFadeBadge={showFadeBadge} />}
       </>}
+      {showActiveBar && (viewMode === "desk" || (viewMode === "cards" && !deleteMode)) && <LiveSceneBar state={state} slots={slots} />}
     </>
   );
 }

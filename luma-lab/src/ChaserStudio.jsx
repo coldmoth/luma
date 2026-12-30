@@ -750,6 +750,7 @@ export default function ChaserStudio({ state, editScene = null, fromScenes = fal
             )}
           </div>
           <SegmentedControl
+            className="chaser-studio-modes"
             value={mode}
             onChange={(next) => {
               setLocalError("");

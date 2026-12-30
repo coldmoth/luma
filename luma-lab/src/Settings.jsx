@@ -57,7 +57,49 @@ export function formatRawReply(row) {
   return [timePart, dirPart, textPart].filter(Boolean).join(" ");
 }
 
-const FRAME_CSS = `:root{color-scheme:dark;--bg:#10121b;--panel:#171a26;--line:#303044;--text:#ece9f5;--muted:#a09aaf;--accent:#b29bee}body{background:#10121b!important;color:#ece9f5!important;font-family:Inter,system-ui,sans-serif!important}.sx{max-width:1100px!important;padding:20px!important}h1{font-size:22px!important}fieldset,.importbox{border:1px solid #343043!important;border-radius:14px!important;background:#151721!important;padding:18px!important}input,select,textarea{background:#1c1c2a!important;color:#f0eafc!important;border-color:#484155!important;border-radius:7px!important}.btn,button{border-radius:8px!important;background:#2a253d!important;color:#d6c9fa!important;border-color:#4e426c!important}.muted,.t,.lbl,legend{color:#b9b0c7!important}a{color:#c2a9ff!important}.toplinks{display:none!important}details{border-color:#393145!important}table{background:#151721!important}th,td{border-color:#393145!important}`;
+const FRAME_TOKENS = [
+  "--color-background-body",
+  "--color-background-surface",
+  "--color-background-muted",
+  "--color-border",
+  "--color-border-emphasized",
+  "--color-text-primary",
+  "--color-text-secondary",
+  "--color-accent",
+  "--radius-container",
+  "--radius-element",
+];
+const FRAME_CSS = `
+  body {
+    background: var(--color-background-body) !important;
+    color: var(--color-text-primary) !important;
+    font-family: Inter, system-ui, sans-serif !important;
+  }
+  .sx { max-width: 1100px !important; padding: 20px !important; }
+  h1 { font-size: 22px !important; }
+  fieldset, .importbox {
+    border: 1px solid var(--color-border) !important;
+    border-radius: var(--radius-container) !important;
+    background: var(--color-background-surface) !important;
+    padding: 18px !important;
+  }
+  input, select, textarea, .btn, button {
+    min-height: 32px;
+    border-radius: var(--radius-element) !important;
+    border-color: var(--color-border-emphasized) !important;
+    background: var(--color-background-muted) !important;
+    color: var(--color-text-primary) !important;
+    font-variant-numeric: tabular-nums;
+  }
+  .muted, .t, .lbl, legend { color: var(--color-text-secondary) !important; }
+  a { color: var(--color-accent) !important; }
+  .toplinks { display: none !important; }
+  table { background: var(--color-background-surface) !important; }
+  details, th, td { border-color: var(--color-border) !important; }
+  @media (pointer: coarse) {
+    input, select, textarea, .btn, button { min-height: 40px; }
+  }
+`;
 
 const LEGACY_BASE = __LUMA_HALL_VERSION__ ? "" : "/legacy";
 
@@ -76,9 +118,11 @@ export function LegacyFrame({
         try {
           const doc = e.currentTarget.contentDocument;
           if (!doc.getElementById("luma-frame-style")) {
+            const theme = getComputedStyle(e.currentTarget);
             const s = doc.createElement("style");
             s.id = "luma-frame-style";
-            s.textContent = FRAME_CSS;
+            const tokens = FRAME_TOKENS.map((name) => `${name}: ${theme.getPropertyValue(name)};`).join("\n");
+            s.textContent = `:root { color-scheme: dark; ${tokens} }\n${FRAME_CSS}`;
             doc.head.appendChild(s);
           }
         } catch {}

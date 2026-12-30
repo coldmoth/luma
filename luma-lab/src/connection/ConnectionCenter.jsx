@@ -44,7 +44,7 @@ export default function ConnectionCenter({ state, initial, live, onClose, onNavi
   }
   const choosing = canChoose && page === "choose";
   return <InternationalizationProvider locale={language} overrides={{ "@astryx.dialog.close": t("common.close") }}>
-    <Dialog isOpen onOpenChange={change} maxHeight="90dvh" width={680} purpose="form">
+    <Dialog className="connection-dialog" isOpen onOpenChange={change} maxHeight="90dvh" width={680} purpose="form">
       <DialogHeader title={t("connection.title")} onOpenChange={change} hasDivider />
       <div className="connection-center" data-connection-center="">
         <div className="connection-row">

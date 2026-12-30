@@ -3,7 +3,6 @@ import { Button } from "@astryxdesign/core/Button";
 import { Icon } from "../Icons.jsx";
 import { useLanguage } from "../Language.jsx";
 import { SETTINGS_SECTIONS, settingsSection } from "./sections.mjs";
-import "./settings.css";
 
 export default function SettingsShell({ section, onSectionChange, children, hasUnsavedChanges = false }) {
   const { t } = useLanguage();

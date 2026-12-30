@@ -247,6 +247,9 @@ def parse_fixture_type(xml_text: str) -> dict:
                 has.add(name)
         if attr.upper().startswith(("SHUTTER", "STROBE")):
             strobe = {"attr": attr}
+            candidates = []
+            special_modes = ("random", "rnd", "pulse", "ramp", "open", "close", "blackout",
+                             "sound", "audio", "thunder", "lightning")
             for child in e.iter():
                 if local(child.tag) not in ("ChannelFunction", "ChannelSet"):
                     continue
@@ -256,15 +259,18 @@ def parse_fixture_type(xml_text: str) -> dict:
                     try:
                         dmx = float(raw)
                         if 0 <= dmx <= 255:
-                            bounds[bound] = round(dmx * 100 / 255, 1)
+                            bounds[bound] = dmx
                     except (TypeError, ValueError):
                         pass
                 name = (child.get("name") or "").lower()
-                if "strob" in name and "from" in bounds and "to" in bounds:
-                    strobe.update(bounds)
+                if "strob" in name and "from" in bounds and "to" in bounds and bounds["to"] > bounds["from"]:
+                    regular = not any(mode in name for mode in special_modes)
+                    candidates.append((regular, bounds["to"] - bounds["from"], bounds))
                 if "open" in name and "from" in bounds:
-                    strobe["open"] = bounds["from"]
-            if all(k in strobe for k in ("open", "from", "to")):
+                    strobe["open"] = round(bounds["from"] * 100 / 255, 1)
+            if candidates and "open" in strobe:
+                _, _, bounds = max(candidates, key=lambda candidate: candidate[:2])
+                strobe.update({bound: round(dmx * 100 / 255, 1) for bound, dmx in bounds.items()})
                 spec["strobe"] = strobe
                 has.add("strobe")
     if axes == {"PAN", "TILT"}:

@@ -264,6 +264,22 @@ def test_parse_fixture_type_real_ma2_3963_five_hall_profiles_and_live_dmx():
     assert 3 not in live_from_dmx([fixtures[2]], {**dmx, 47: 80}, dmx_map)
 
 
+@pytest.mark.parametrize("random_from, random_to", [(160, 220), (1, 255)])
+def test_strobe_prefers_widest_regular_range(random_from, random_to):
+    xml = f"""<MA><Module>
+      <ChannelType attribute="DIM" coarse="1"/>
+      <ChannelType attribute="SHUTTER" coarse="2">
+        <ChannelFunction>
+          <ChannelSet name="Open" from_dmx="0" to_dmx="7"/>
+          <ChannelSet name="Strobe" from_dmx="8" to_dmx="150"/>
+          <ChannelSet name="Strobe fast" from_dmx="145" to_dmx="150"/>
+          <ChannelSet name="Random Strobe" from_dmx="{random_from}" to_dmx="{random_to}"/>
+        </ChannelFunction>
+      </ChannelType>
+    </Module></MA>"""
+    assert parse_fixture_type(xml)["strobe"] == {"attr": "SHUTTER", "open": 0.0, "from": 3.1, "to": 58.8}
+
+
 @pytest.mark.parametrize("fn_xml", [
     '<ChannelFunction from="0" to="100" physfrom="1" physto="0"/>',
     '<ChannelFunction from="0" to="100" physfrom="0" physto="1"/>',

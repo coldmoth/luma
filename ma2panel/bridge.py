@@ -2028,6 +2028,14 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 elif re.fullmatch(r"Fixture \d+(?: \+ \d+)*", line):
                     selected_ids = [int(fid) for fid in line[8:].split(" + ")]
                 elif a in HISTORY_LIGHT or a == "restore_pos":
+                    if a == "strobe" and mock and app.state.mock.simulation is not None:
+                        # The mock renders slider percentages, while the console receives mapped shutter values.
+                        desk = app.state.mock
+                        order = desk._next_sim_seq()
+                        for fid in selected_ids:
+                            if fid in desk.simulation:
+                                desk.sim_programmer.setdefault(fid, {})["strobe"] = values[fid]["strobe"]
+                                desk.sim_prog_order[(fid, "strobe")] = order
                     # A successful prefix must never leave the previous complete value
                     # available to replay if a later line fails. RGB is indivisible.
                     attrs = (["rgb"] if a == "color" else [a] if a in ("dim", "zoom", "focus", "strobe") else

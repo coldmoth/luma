@@ -1305,13 +1305,17 @@ def test_strobe_uses_the_range_of_each_type(bridge_cfg):
         def slide(v):  # a slider gets no "ok" on success: wait for the shown echo or the error
             n = len(mock.received)
             ws.send_json({"a": "strobe", "v": v})
-            m = until(ws, lambda m: "shown" in m or m.get("ok") is False)
+            m = until(ws, lambda m: m.get("ok") is False
+                      or m.get("shown", {}).get(str(spots[0]), {}).get("strobe") == v)
             return m, mock.received[n:]
 
-        m, sent = slide(100)
-        assert sent == [f"Fixture {spots[0]} + {spots[1]}", 'Attribute "SHUTTER" At 100']  # the Par has no strobe: skipped
-        assert slide(1)[1][-1] == 'Attribute "SHUTTER" At 25.1'
-        assert slide(0)[1][-1] == 'Attribute "SHUTTER" At 12.5'  # 0 = open, never closed
+        for percent, command_value in ((100, "100"), (1, "25.1"), (50, "62.2"), (0, "12.5")):
+            msg, sent = slide(percent)
+            assert sent == [f"Fixture {spots[0]} + {spots[1]}", f'Attribute "SHUTTER" At {command_value}']
+            for fid in spots[:2]:
+                assert msg["shown"][str(fid)]["strobe"] == percent
+                assert msg["simulation"][str(fid)]["strobe"] == percent
+            assert msg["simulation"][str(par)]["strobe"] == 0
         assert ask(ws, {"a": "select_fixtures", "ids": [par]})["ok"]
         m, sent = slide(50)
         assert "строб" in m["err"] and sent == []

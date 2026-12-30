@@ -260,7 +260,12 @@ test("Stage 2 Interface Settings customize Hall, Inspector, Scenes, Console and 
     assert.equal(await page.locator('[data-interface-section="presets"]').count(), 1);
     assert.equal(await page.locator('[data-interface-section="console"]').count(), 1);
     assert.equal(await page.locator('[data-interface-section="hall"]').count(), 0);
-    assert.equal(await page.locator('[data-interface-preset-badge]').getAttribute("data-interface-preset-badge"), "full");
+    assert.equal(await page.locator('[data-interface-preset-badge]').getAttribute("data-interface-preset-badge"), "custom");
+
+    const perspective = page.locator('[data-interface-setting="hall-perspective"] input[type="checkbox"]');
+    await page.locator('[data-interface-subtabs]').getByText("View", { exact: true }).click();
+    assert.equal(await perspective.isChecked(), false);
+    await page.locator('[data-interface-subtabs]').getByText("General", { exact: true }).click();
 
     // Apply "Live" preset, then "Standard", then "Full"
     await page.locator('[data-ui-preset="live"]').click();
@@ -341,6 +346,7 @@ test("Stage 2 Interface Settings customize Hall, Inspector, Scenes, Console and 
     // 4. Default view switch (Desk) and Reset to defaults (Zero Layout Shift on Reset button)
     await page.locator("header nav button", { hasText: "Settings" }).click();
     await page.locator('[data-interface-subtabs]').getByText("View", { exact: true }).click();
+    assert.equal(await perspective.isChecked(), true);
     await page.locator('[data-interface-setting="scenes-default-view"]').getByText("Desk", { exact: true }).click();
     await page.locator("header nav button", { hasText: "Scenes" }).click();
     assert.equal(await page.locator(".desk-workspace").count(), 1);
@@ -354,7 +360,8 @@ test("Stage 2 Interface Settings customize Hall, Inspector, Scenes, Console and 
     assert.ok(beforeBox && afterBox);
     assert.ok(Math.abs(afterBox.y - beforeBox.y) <= 1, `Reset button shifted vertically: ${beforeBox.y} -> ${afterBox.y}`);
     assert.equal(await page.locator(".shell").getAttribute("data-ui-density"), "desktop");
-    assert.equal(await page.locator('[data-interface-preset-badge]').getAttribute("data-interface-preset-badge"), "full");
+    assert.equal(await page.locator('[data-interface-preset-badge]').getAttribute("data-interface-preset-badge"), "custom");
+    assert.equal(await page.evaluate(() => localStorage.getItem("luma.topView")), "true");
 
     // Verify Scenes restored to cards, 8 cols, grouped, active bar & fade badge visible
     await page.locator("header nav button", { hasText: "Scenes" }).click();

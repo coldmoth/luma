@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { after, before, test } from "node:test";
 import { chromium } from "playwright";
 import { createTranslator } from "../src/i18n.mjs";
-import { en, ru } from "../src/messages.mjs";
+import { ru } from "../src/messages.mjs";
 import { createTestViteServer } from "./vite-test-server.mjs";
 
 let vite;
@@ -36,68 +36,11 @@ test("import sends the raw file to the universal endpoint in automatic and expli
   await assert.rejects(importArtNetShow("auto", file, "Import failed"), /Invalid show/);
 });
 
-test("formats use server capabilities and fall back when offline or unsupported", async (t) => {
-  const { fetchArtNetShowFormats } = helpers;
-  const formats = [{ id: "anzhee", can_export: true, export_available: true }];
-  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ show: "Test", formats }));
-  assert.deepEqual(await fetchArtNetShowFormats("Formats unavailable"), formats);
-  assert.deepEqual(fetch.mock.calls[0].arguments, ["/api/artnet/shows/formats"]);
-
-  fetch.mock.mockImplementationOnce(async () => Response.json({}, { status: 404 }));
-  const fallback = await fetchArtNetShowFormats("Formats unavailable");
-  assert.deepEqual(fallback.map(({ id, export_available }) => [id, export_available]), [["luma", true], ["anzhee", true]]);
-  assert.equal(fallback[1].export_reason, null);
-  fetch.mock.mockImplementationOnce(async () => { throw new TypeError("Offline"); });
-  assert.deepEqual(await fetchArtNetShowFormats("Formats unavailable"), fallback);
-  fetch.mock.mockImplementationOnce(async () => new Response("<html>Mock</html>"));
-  assert.deepEqual(await fetchArtNetShowFormats("Formats unavailable"), fallback);
-});
-
-test("preview returns the export report or availability reason and surfaces failures", async (t) => {
-  const { previewArtNetShowExport } = helpers;
-  const preview = { ok: true, format: "anzhee", available: true, filename: "show.pro", report: { target_page: 13 } };
-  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json(preview));
-  assert.deepEqual(await previewArtNetShowExport("anzhee", "Preview failed"), preview);
-  assert.deepEqual(fetch.mock.calls[0].arguments, [
-    "/api/artnet/shows/export/preview?format=anzhee",
-    { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" },
-  ]);
-  for (const ok of [true, false]) {
-    const unavailable = { ok, available: false, reason: "empty_patch" };
-    fetch.mock.mockImplementationOnce(async () => Response.json(unavailable));
-    assert.deepEqual(await previewArtNetShowExport("anzhee", "Preview failed"), unavailable);
-  }
-  fetch.mock.mockImplementationOnce(async () => Response.json({ ok: false, available: true, reason: "Invalid source" }));
-  await assert.rejects(previewArtNetShowExport("anzhee", "Preview failed"), /Invalid source/);
-  fetch.mock.mockImplementationOnce(async () => Response.json({ detail: "Preview error" }, { status: 500 }));
-  await assert.rejects(previewArtNetShowExport("luma", "Preview failed"), /Preview error/);
-  fetch.mock.mockImplementationOnce(async () => new Response("<html>Mock</html>"));
-  await assert.rejects(previewArtNetShowExport("luma", "Preview failed"), /Preview failed/);
-});
-
-test("export slot labels and import/export keys are localized in Russian and English", () => {
-  const { formatExportSlot } = helpers;
-  const keys = (messages) => Object.keys(messages)
-    .filter((key) => key.startsWith("artnet.showExport.") || key === "artnet.showImportUniversal")
-    .sort();
-  assert.deepEqual(keys(en), keys(ru));
-  assert.ok(keys(ru).length > 0);
-  for (const key of keys(ru)) {
-    assert.doesNotMatch(ru[key], /\bcues?\b/i);
-    const placeholders = (value) => value.match(/\{\w+\}/g)?.sort() ?? [];
-    assert.deepEqual(placeholders(ru[key]), placeholders(en[key]));
-  }
-  assert.equal(formatExportSlot({ page: 13, fader: 1 }, createTranslator("ru")), "П13 Ф1");
-  assert.equal(formatExportSlot({ page: 13, fader: 1 }, createTranslator("en")), "P13 F1");
-  assert.equal(formatExportSlot({ page: 13 }, createTranslator("en")), "");
-  assert.equal(formatExportSlot({ page: null, fader: 1 }, createTranslator("ru")), "");
-});
-
-test("export refreshes availability and renders the report below stationary controls", async () => {
+test("settings open the import and export panels with preview and selection", async () => {
   const html = await vite.transformIndexHtml("/shows-test", `
     <div id="root"></div>
     <script type="module">
-      import React from "react";
+      import React, { useState } from "react";
       import { createRoot } from "react-dom/client";
       import { Theme } from "@astryxdesign/core/theme";
       import "@astryxdesign/core/reset.css";
@@ -107,33 +50,30 @@ test("export refreshes availability and renders the report below stationary cont
       import "/src/theme/luma.css";
       import "/src/styles.css";
       import "/src/artnet.css";
-      import { LanguageProvider } from "/src/Language.jsx";
-      import ArtNetSettings from "/src/ArtNetSettings.jsx";
+      import { LanguageProvider, useLanguage } from "/src/Language.jsx";
+      import ArtNetSettings, { OpenShowHubContext } from "/src/ArtNetSettings.jsx";
+      import ShowHubDialog from "/src/shows/ShowHubDialog.jsx";
       const e = React.createElement;
       const state = { config: { show: "Test show", scenes: [
         { id: "keep", label: "Оставить", kind: "scene" },
         { id: "drop", label: "Исключить", kind: "chaser" },
       ] } };
+      function SettingsWithHub() {
+        const [hub, setHub] = useState(null);
+        const { t } = useLanguage();
+        return e(OpenShowHubContext.Provider, { value: (tab, onClose) => setHub({ tab, onClose }) },
+          e(ArtNetSettings, { state, section: "shows" }),
+          e(ShowHubDialog, { open: Boolean(hub), initialTab: hub?.tab, state, t,
+            onClose: () => { setHub(null); hub.onClose(); } }));
+      }
       createRoot(document.querySelector("#root")).render(e(Theme, { theme: lumaTheme, mode: "dark" },
-        e(LanguageProvider, { initialLanguage: "ru" }, e(ArtNetSettings, { state, section: "shows" }))));
+        e(LanguageProvider, { initialLanguage: "ru" }, e(SettingsWithHub))));
     </script>`);
-  const requests = [];
-  const http = createServer((request, response) => {
-    if (request.url === "/api/artnet/shows/export?format=anzhee") {
-      const chunks = [];
-      request.on("data", (chunk) => chunks.push(chunk));
-      request.on("end", () => {
-        requests.push({ method: request.method, payload: JSON.parse(Buffer.concat(chunks).toString()) });
-        response.writeHead(200, {
-          "Content-Type": "application/octet-stream",
-          "Content-Disposition": 'attachment; filename="test.pro"',
-        });
-        response.end("test export");
-      });
-      return;
-    }
-    vite.middlewares(request, response);
-  });
+  const importRequests = [];
+  const exportPreviews = [];
+  const downloads = [];
+  const http = createServer(vite.middlewares);
+  const api = "/api/artnet/shows";
   let browser;
   try {
     http.listen(0, "127.0.0.1");
@@ -141,52 +81,91 @@ test("export refreshes availability and renders the report below stationary cont
     browser = await chromium.launch();
     const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
     page.setDefaultTimeout(10000);
+    let imported = false;
     let anzheeAvailable = false;
     await page.route("**/shows-test", (route) => route.fulfill({ contentType: "text/html", body: html }));
     await page.route("**/api/artnet/network", (route) => route.fulfill({ json: {} }));
-    await page.route("**/api/artnet/shows", (route) => route.fulfill({ json: { shows: [] } }));
-    await page.route("**/api/artnet/shows/formats", (route) => route.fulfill({ json: { show: "Test show", formats: [
-      { id: "luma", label: "LUMA (.luma.json)", can_export: true, export_available: true },
-      { id: "anzhee", label: "Anzhee Eventure (.pro)", can_export: true, export_available: anzheeAvailable, export_reason: "empty_patch" },
-    ] } }));
-    await page.route("**/api/artnet/shows/export/preview?format=anzhee", (route) => {
-      requests.push({ method: route.request().method(), payload: route.request().postDataJSON() });
-      return route.fulfill({ json: { ok: true, available: true, filename: "test.pro", report: {
-        updated: [], added: [{ id: "new", label: "Чейзер", page: 13, fader: 1 }], target_page: 13,
-        skipped: [{ id: "skip", label: "Эффект", reason: "Ошибка" }], warnings: ["Проверить шаги"],
-      } } });
+    await page.route(`**${api}`, (route) => route.fulfill({ json: {
+      shows: imported ? [{ name: "Новое шоу", fixtures: 4, scenes: 0 }] : [],
+    } }));
+    await page.route(`**${api}/import**`, (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      importRequests.push([url.pathname, Object.fromEntries(url.searchParams), request.method(), request.postData()]);
+      if (url.pathname.endsWith("/preview")) {
+        return route.fulfill({ json: { ok: true, format: "anzhee", format_label: "Anzhee Eventure",
+          show_name: "Новое шоу", counts: { fixtures: 4, groups: 2 } } });
+      }
+      imported = true;
+      return route.fulfill({ json: { ok: true, current: "Новое шоу" } });
     });
+    await page.route(`**${api}/formats`, (route) => route.fulfill({ json: { formats: [
+      { id: "luma", label: "LUMA (.luma.json)", extensions: [".luma.json"], can_export: true },
+      { id: "anzhee", label: "Anzhee Eventure (.pro)", extensions: [".pro"], can_export: true },
+    ] } }));
+    await page.route(`**${api}/export/preview?format=anzhee`, (route) => {
+      const request = route.request();
+      const payload = request.postDataJSON();
+      exportPreviews.push({ method: request.method(), payload });
+      return route.fulfill({ json: anzheeAvailable
+        ? { ok: true, available: true, report: { warnings: payload.scene_ids ? ["Проверить шаги"] : [] } }
+        : { ok: false, available: false, reason: "empty_patch" } });
+    });
+    await page.route(`**${api}/export?format=anzhee`, (route) => {
+      const request = route.request();
+      downloads.push({ method: request.method(), payload: request.postDataJSON() });
+      return route.fulfill({
+        contentType: "application/octet-stream",
+        headers: { "Content-Disposition": 'attachment; filename="test.pro"' },
+        body: "test export",
+      });
+    });
+
     await page.goto(`http://127.0.0.1:${http.address().port}/shows-test`);
-    const exportButton = page.getByRole("button", { name: ru["artnet.showExport.action"] });
-    await exportButton.waitFor();
-    const initialPosition = await exportButton.boundingBox();
-    await page.getByText("Anzhee Eventure (.pro)", { exact: true }).click();
-    const hint = page.getByText(ru["artnet.showExport.emptyPatch"], { exact: true });
-    await hint.waitFor();
-    assert.ok(await exportButton.isDisabled());
-    assert.deepEqual(await exportButton.boundingBox(), initialPosition);
+    const button = (key) => page.getByRole("button", { name: ru[key], exact: true });
+    const dialog = page.getByRole("dialog");
+    await button("showHub.importBtn").click();
+    await button("showHub.import.choose").waitFor();
+    const file = { name: "Моё шоу & свет.pro", mimeType: "application/octet-stream", buffer: Buffer.from("show contents") };
+    await dialog.locator('input[type="file"]').setInputFiles(file);
+    await dialog.getByText(file.name, { exact: true }).waitFor();
+    await dialog.getByText("4 прибора · 2 группы", { exact: true }).waitFor();
+    await dialog.getByRole("checkbox", { name: ru["artnet.showTransfer.groups"], exact: true }).uncheck();
+    await button("showHub.import.apply").click();
+    await dialog.getByText(createTranslator("ru")("showHub.import.done", { name: "Новое шоу" }), { exact: true }).waitFor();
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await dialog.waitFor({ state: "hidden" });
+    await page.getByText("Новое шоу", { exact: true }).waitFor();
+    assert.deepEqual(importRequests, [
+      [`${api}/import/preview`, { format: "auto", name: file.name }, "POST", "show contents"],
+      [`${api}/import`, { format: "anzhee", name: "Новое шоу", mode: "replace", include: "patch,layout" }, "POST", "show contents"],
+    ]);
+
+    await button("showHub.exportBtn").click();
+    const downloadButton = button("showHub.export.downloadPro");
+    await downloadButton.waitFor();
+    assert.equal(await button("showHub.import.choose").isVisible(), false);
+    await dialog.getByText(ru["artnet.showExport.emptyPatch"], { exact: true }).waitFor();
+    assert.ok(await downloadButton.isDisabled());
+    assert.deepEqual(downloads, []);
 
     anzheeAvailable = true;
-    await page.getByRole("button", { name: ru["settings.showsRefresh"] }).click();
-    await hint.waitFor({ state: "hidden" });
-    const picker = page.getByText(ru["artnet.showExport.pickItems"], { exact: true });
-    await picker.click();
-    await page.getByRole("checkbox", { name: "Исключить" }).uncheck();
-    await picker.click();
+    await button("showHub.retry").click();
+    await dialog.getByText(ru["showHub.export.preview"], { exact: true }).waitFor();
+    assert.ok(await downloadButton.isEnabled());
+    await dialog.getByRole("radio", { name: ru["showHub.export.custom"], exact: true }).click();
+    await button("artnet.showExport.pickItems").click();
+    await dialog.getByRole("checkbox", { name: "Исключить" }).uncheck();
+    await dialog.getByText("Проверить шаги", { exact: true }).waitFor();
 
     const downloadPromise = page.waitForEvent("download");
-    await exportButton.click();
+    await downloadButton.click();
     const download = await downloadPromise;
     assert.equal(download.suggestedFilename(), "test.pro");
     assert.equal(await download.failure(), null);
     const payload = { include: ["patch", "layout", "groups", "scenes", "chasers"], scene_ids: ["keep"] };
-    assert.deepEqual(requests, [{ method: "POST", payload }, { method: "POST", payload }]);
-    const report = page.locator(".artnet-export-report");
-    const reportText = (await report.innerText()).replace(/\s+/g, " ");
-    for (const text of ["Обновлено: 0", "Добавлено: 1 · П13", "П13 Ф1 · Чейзер", "Пропущено: 1", "Проверить шаги"]) {
-      assert.ok(reportText.includes(text), reportText);
-    }
-    assert.deepEqual(await exportButton.boundingBox(), initialPosition);
+    assert.deepEqual(exportPreviews.at(-1), { method: "POST", payload });
+    assert.deepEqual(downloads, [{ method: "POST", payload }]);
   } finally {
     await browser?.close();
     http.close();

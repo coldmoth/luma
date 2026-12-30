@@ -10,7 +10,7 @@ test("Art-Net setup controls render only in the relevant modes and settings sect
   const previousWindow = globalThis.window;
   try {
     const { LanguageProvider } = await vite.ssrLoadModule("/src/Language.jsx");
-    const { default: ArtNetSettings } = await vite.ssrLoadModule("/src/ArtNetSettings.jsx");
+    const { default: ArtNetSettings, OpenShowHubContext } = await vite.ssrLoadModule("/src/ArtNetSettings.jsx");
     const { default: Settings } = await vite.ssrLoadModule("/src/Settings.jsx");
     const { default: FixturesWorkspace } = await vite.ssrLoadModule("/src/FixturesWorkspace.jsx");
     const state = {
@@ -20,19 +20,23 @@ test("Art-Net setup controls render only in the relevant modes and settings sect
     };
 
     for (const [language, messages] of Object.entries({ en, ru })) {
-      const render = (component, props) => renderToStaticMarkup(
-        element(LanguageProvider, { initialLanguage: language }, element(component, { state, visuals: {}, ...props })),
+      const render = (component, props, openShowHub = null) => renderToStaticMarkup(
+        element(LanguageProvider, { initialLanguage: language },
+          element(OpenShowHubContext.Provider, { value: openShowHub }, element(component, { state, visuals: {}, ...props }))),
       );
       const shows = render(ArtNetSettings, { section: "shows" });
       assert.ok(shows.includes(messages["artnet.newShowName"]));
       assert.ok(shows.includes(messages["artnet.createShow"]));
-      assert.ok(shows.includes(messages["artnet.showImportUniversal"]));
-      assert.ok(shows.includes(messages["artnet.showExport.format"]));
-      assert.ok(shows.includes(messages["artnet.showExport.action"]));
-      assert.equal([...shows.matchAll(/type="file"/g)].length, 1);
-      assert.match(shows, /accept="\.luma\.json,\.json,\.pro,\.tar,\.gz"/);
-      assert.doesNotMatch(shows, /artnet-file-btn|<select\b/);
-      assert.doesNotMatch(shows, /data-artnet-diagnostics-card/);
+      const showsWithHub = render(ArtNetSettings, { section: "shows" }, () => {});
+      for (const key of ["showHub.importBtn", "showHub.exportBtn"]) {
+        assert.ok(showsWithHub.includes(messages[key]));
+        assert.ok(!shows.includes(messages[key]));
+      }
+      for (const key of ["artnet.showImportUniversal", "artnet.showExport.format"]) {
+        assert.ok(!showsWithHub.includes(messages[key]));
+      }
+      assert.doesNotMatch(showsWithHub, /type="file"|show-transfer-picker|show-transfer-categories|artnet-export-controls|artnet-export-report/);
+      assert.doesNotMatch(showsWithHub, /data-artnet-diagnostics-card/);
 
       const connection = render(ArtNetSettings, { section: "connection" });
       assert.doesNotMatch(connection, /data-artnet-diagnostics-card/);
@@ -41,6 +45,11 @@ test("Art-Net setup controls render only in the relevant modes and settings sect
       assert.doesNotMatch(connection, /data-artnet-shows-card/);
 
       globalThis.window = { location: { hostname: "localhost" } };
+      const preparation = render(Settings, { section: "preparation" });
+      assert.ok(preparation.includes(messages["settings.goFixtures"]));
+      assert.ok(preparation.includes(messages["settings.goLayout"]));
+      assert.ok(!preparation.includes(messages["settings.goCalibration"]));
+
       const diagnostics = render(Settings, { section: "diagnostics", tools: {} });
       assert.match(diagnostics, /data-artnet-diagnostics-card/);
       assert.ok(diagnostics.includes(messages["artnet.sniffButton"]));

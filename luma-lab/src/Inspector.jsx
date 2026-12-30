@@ -2,6 +2,7 @@ import { ColorPalettePicker, ColorWheel, useShowColors } from "./ColorPalettePic
 import { Collapsible } from "@astryxdesign/core/Collapsible";
 import { useLanguage } from "./Language.jsx";
 import { errorMessage } from "./errors.mjs";
+import { formatStrobeHz, STROBE_MAX_HZ, strobeHzToPercent, strobePercentToHz } from "./strobe.mjs";
 import React, { useEffect, useRef, useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import { ButtonGroup } from "@astryxdesign/core/ButtonGroup";
@@ -51,7 +52,7 @@ export function FatDimmerFader({
   label,
   value,
   evidence = "unknown",
-  accentColor = "#b49cfa",
+  accentColor,
   disabled = false,
   onCommit,
   keyboardBasis,
@@ -98,7 +99,7 @@ export function FatDimmerFader({
   return (
     <div
       className={`fat-fader-track ${disabled ? "disabled" : ""} ${!known && draft === null ? "unknown" : ""}`}
-      style={{ "--fader-color": accentColor || "#b49cfa" }}
+      style={{ "--fader-color": accentColor || "var(--accent)" }}
     >
       <div className="fat-fader-fill" style={{ width: `${fillPct}%` }} />
       <div className="fat-fader-content">
@@ -275,6 +276,7 @@ function DimmerControl({ state, values, selectionSerial, send, accentColor, fixt
           <Button
             key={preset}
             label={`${preset}%`}
+            className={preset === 0 ? "dimmer-preset-zero" : undefined}
             variant={dim.shownDim === preset ? "primary" : "secondary"}
             size="sm"
             isDisabled={dim.disabled}
@@ -325,7 +327,7 @@ export function TactileCapsule({
   const allowed = (key, action = key) => !allLocked && !state.selecting && common(key) && bridge.ready(action);
   const rgb = commonValue(values, "rgb");
   const hex = Array.isArray(rgb) ? rgbToHex(rgb) : null;
-  const primaryColor = hex || "#b49cfa";
+  const primaryColor = hex || "var(--accent)";
   const hasPos = tools.pos !== false && common("pos");
   const dim = useDimmerState(state, values, bridge.selectionSerial, send, allLocked);
   const title =
@@ -345,7 +347,7 @@ export function TactileCapsule({
         <div className="capsule-identity">
           <span
             className="capsule-dot"
-            style={{ background: primaryColor, boxShadow: `0 0 10px ${primaryColor}` }}
+            style={{ background: primaryColor }}
           />
           <strong className="capsule-title" title={title}>
             {title}
@@ -566,7 +568,7 @@ function ColorControl({
           <Collapsible
             className="color-advanced"
             data-rgbw-collapsible=""
-            trigger={<>{t(hasWhite ? "inspector.rgbw.channelsRgbw" : "inspector.rgbw.channelsRgb")} <span>{hasWhite ? "RGBW %" : "RGB %"}</span></>}
+            trigger={t(hasWhite ? "inspector.rgbw.channelsRgbw" : "inspector.rgbw.channelsRgb")}
             defaultIsOpen={false}
           >
             <RgbwSliders
@@ -729,25 +731,26 @@ export function Joystick({ disabled, step, send, identity }) {
   );
 }
 
-function FixtureLockControls({ ids, lockedIds, allLocked, disabled, send }) {
+function FixtureLockButton({ ids, allLocked, disabled, send }) {
   const { t } = useLanguage();
-  const tooltip = errorMessage(bridge.blockReason("fixture_lock"), t);
-  return (
-    <div className="fixture-override-controls">
-      <Button size="sm" variant="secondary" className={allLocked ? "is-locked" : undefined}
-        label={t(allLocked ? "fixtureLock.unlock" : "fixtureLock.lock")}
-        icon={<Icon name={allLocked ? "unlock" : "lock"} size={14} />}
-        isDisabled={disabled} tooltip={tooltip} data-fixture-lock-btn=""
-        onClick={() => send({ a: "fixture_lock", ids, locked: !allLocked })} />
-      {lockedIds.length > 0 && !allLocked && <>
-        <Button size="sm" variant="secondary" className="is-locked"
-          label={t("fixtureLock.unlockSome", { count: lockedIds.length })}
-          icon={<Icon name="unlock" size={14} />} isDisabled={disabled} tooltip={tooltip}
-          onClick={() => send({ a: "fixture_lock", ids: lockedIds, locked: false })} />
-        <small className="fixture-lock-mixed">{t("fixtureLock.mixed")}</small>
-      </>}
-    </div>
-  );
+  const label = t(allLocked ? "fixtureLock.unlock" : "fixtureLock.lock");
+  return <button type="button" className={`fixture-lock-button ${allLocked ? "is-locked" : ""}`}
+    data-fixture-lock-btn="" aria-label={label} title={errorMessage(bridge.blockReason("fixture_lock"), t) || label}
+    disabled={disabled} onClick={() => send({ a: "fixture_lock", ids, locked: !allLocked })}>
+    <Icon name={allLocked ? "unlock" : "lock"} size={14} /><span className="sr-only">{label}</span>
+  </button>;
+}
+
+function FixtureLockMixed({ lockedIds, disabled, send }) {
+  const { t } = useLanguage();
+  return <div className="fixture-override-controls">
+    <Button size="sm" variant="secondary" className="is-locked"
+      label={t("fixtureLock.unlockSome", { count: lockedIds.length })}
+      icon={<Icon name="unlock" size={14} />} isDisabled={disabled}
+      tooltip={errorMessage(bridge.blockReason("fixture_lock"), t)}
+      onClick={() => send({ a: "fixture_lock", ids: lockedIds, locked: false })} />
+    <small className="fixture-lock-mixed">{t("fixtureLock.mixed")}</small>
+  </div>;
 }
 
 export default function Inspector({
@@ -841,11 +844,8 @@ export default function Inspector({
     <aside className="inspector">
       {!hideHeader && (
         <div className="inspect-title">
-          <div
-            className="inspect-symbol"
-            style={{ "--symbol-glow": hex || "#b49cfa" }}
-          >
-            <FixtureGlyph kind={kind} size={26} color={hex || "#c4b0ff"} />
+          <div className="inspect-symbol">
+            <FixtureGlyph kind={kind} size={26} color={hex || "var(--accent-strong)"} />
           </div>
           <div className="inspect-title-text">
             <h2>
@@ -861,6 +861,10 @@ export default function Inspector({
           </div>
           <div className="inspect-header-actions">
             <EvidenceDot evidence={headerEvidence} label={source} className="inspect-status-dot" />
+            {showFixtureLock && isArtNet && selectedIds.length > 0 && <>
+              <span className="fixture-lock-slot"><FixtureLockButton ids={selectedIds} allLocked={allLocked} disabled={selectionEditing || state.selecting || !canLock} send={send} /></span>
+              {allLocked && <div className="fixture-lock-notice"><Icon name="lock" size={16} /><p role="status">{t("fixtureLock.notice")}</p></div>}
+            </>}
             {!isMatchedGroup && onCreateGroup && (
               <button
                 type="button"
@@ -899,16 +903,14 @@ export default function Inspector({
           values={values}
           send={send}
           fixtureEditingBlocked={fixtureEditingBlocked}
-          accentColor={hex || "#b49cfa"}
+          accentColor={hex || "var(--accent)"}
         />
-        {showFixtureLock && isArtNet && selectedIds.length > 0 && <FixtureLockControls
-          ids={selectedIds} lockedIds={lockedIds} allLocked={allLocked}
-          disabled={selectionEditing || state.selecting || !canLock} send={send}
-        />}
-        {showFixtureLock && isArtNet && <div className="fixture-lock-notice" style={{ visibility: allLocked ? "visible" : "hidden" }} aria-hidden={!allLocked}>
-          <Icon name="lock" size={16} />
-          <p role={allLocked ? "status" : undefined}>{t("fixtureLock.notice")}</p>
-        </div>}
+        {hideHeader && showFixtureLock && isArtNet && selectedIds.length > 0 && <>
+          <span className="fixture-lock-slot"><FixtureLockButton ids={selectedIds} allLocked={allLocked} disabled={selectionEditing || state.selecting || !canLock} send={send} /></span>
+          {allLocked && <div className="fixture-lock-notice"><Icon name="lock" size={16} /><p role="status">{t("fixtureLock.notice")}</p></div>}
+        </>}
+        {showFixtureLock && isArtNet && lockedIds.length > 0 && !allLocked && <FixtureLockMixed
+          lockedIds={lockedIds} disabled={selectionEditing || state.selecting || !canLock} send={send} />}
         {tools.color !== false &&
           (common("color") ? (
             <ColorControl
@@ -1046,27 +1048,35 @@ export default function Inspector({
         )}
         {["zoom", "focus", "strobe"]
           .filter((key) => tools[key] !== false && common(key) && (key === "strobe" || common("pos")))
-          .map((key) => (
-            <Range
-              key={key}
-              label={t(`tool.${key}`)}
-              value={val(key)}
-              evidence={
-                values.every((v) => v.quality[key] === "confirmed")
-                  ? "confirmed"
-                  : values.some((v) => v.quality[key] === "pending")
-                    ? "pending"
-                    : values.some((v) => v.quality[key] === "unconfirmed")
-                      ? "unconfirmed"
-                      : val(key) === null
-                        ? "unknown"
-                        : "last"
-              }
-              disabled={!allowed(key)}
-              title={errorMessage(bridge.blockReason(key), t)}
-              onCommit={(v) => send({ a: key, v })}
-            />
-          ))}
+          .map((key) => {
+            const value = val(key);
+            const isStrobe = key === "strobe";
+            return (
+              <Range
+                key={key}
+                label={t(`tool.${key}`)}
+                value={isStrobe && typeof value === "number" ? strobePercentToHz(value) : value}
+                min={0}
+                max={isStrobe ? STROBE_MAX_HZ : 100}
+                step={1}
+                formatValue={isStrobe ? (v) => formatStrobeHz(v, t("common.off"), t("common.hzUnit")) : undefined}
+                evidence={
+                  values.every((v) => v.quality[key] === "confirmed")
+                    ? "confirmed"
+                    : values.some((v) => v.quality[key] === "pending")
+                      ? "pending"
+                      : values.some((v) => v.quality[key] === "unconfirmed")
+                        ? "unconfirmed"
+                        : value === null
+                          ? "unknown"
+                          : "last"
+                }
+                disabled={!allowed(key)}
+                title={errorMessage(bridge.blockReason(key), t)}
+                onCommit={(v) => send({ a: key, v: isStrobe ? strobeHzToPercent(v) : v })}
+              />
+            );
+          })}
         <Collapsible className="color-advanced" trigger={t("inspector.colorFade")} defaultIsOpen={false}>
           <Range
             label={t("inspector.colorTransition")}

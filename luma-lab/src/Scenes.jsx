@@ -1,4 +1,3 @@
-import { OpenShowHubContext } from "./ArtNetSettings.jsx";
 import ScenesToolbar from "./scenes/ScenesToolbar.jsx";
 import "./scenes/scenes.css";
 import ActiveCuesView from "./ActiveCuesView.jsx";
@@ -6,7 +5,7 @@ import DeskWorkspace from "./desk/DeskWorkspace.jsx";
 import CueFadeControl, { CueFadeBadge } from "./CueFadeControl.jsx";
 import { useLanguage } from "./Language.jsx";
 import { errorMessage } from "./errors.mjs";
-import React, { useContext, useEffect, useId, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
@@ -825,7 +824,8 @@ export function HallScenesPanel({
       {onRecord && (
         <Button
           label={t("scenes.recordScene")}
-          variant="primary"
+          className="hall-record-scene"
+          variant="secondary"
           size="sm"
           icon={<Icon name="plus" size={14} />}
           onClick={onRecord}
@@ -881,7 +881,8 @@ export function HallScenesPanel({
               {onRecord && (
                 <Button
                   label={t("scenes.recordScene")}
-                  variant="primary"
+                  className="hall-record-scene"
+                  variant="secondary"
                   size="sm"
                   icon={<Icon name="plus" size={13} />}
                   onClick={onRecord}
@@ -1041,7 +1042,7 @@ export function HallScenesPanel({
                     )}
                   </div>
                   {showFadeBadge && <CueFadeBadge scene={scene} />}
-                  <div className="hall-scene-tile-bottom">
+                  {(flashing || isLive || isStopping || isPending || (kind === "chaser" && stepCount > 0)) && <div className="hall-scene-tile-bottom">
                     {flashing ? (
                       <span className="hall-scene-state is-live">⚡ {t("scenes.flashHolding")}</span>
                     ) : isLive || isStopping ? (
@@ -1062,10 +1063,10 @@ export function HallScenesPanel({
                           ? t("scenes.pending")
                           : kind === "chaser" && stepCount > 0
                             ? t("scenes.chaserBadge", { count: stepCount })
-                            : t("hall.sceneTapPlay")}
+                            : null}
                       </span>
                     )}
-                  </div>
+                  </div>}
                 </button>
                 {(!isLocalScene(scene) || supportsLocalFlash(state.status)) && <button
                   type="button"
@@ -1463,7 +1464,6 @@ export default function Scenes({
   groupByKind = true,
 }) {
   const { t } = useLanguage();
-  const openShowHub = useContext(OpenShowHubContext);
   const [filter, setFilter] = useStored("scenesFilter", "all");
   const [storedViewMode, setStoredViewMode] = useStored("scenesViewMode", "cards");
   const viewMode = controlledViewMode ?? storedViewMode;
@@ -1555,7 +1555,6 @@ export default function Scenes({
           </h1>
         </div>
         <div className="button-row">
-          {openShowHub && <Button size="sm" variant="secondary" label={t("showHub.title")} onClick={() => openShowHub("shows")} />}
           {allScenes.length > 0 && (
             <Action
               className="scenes-delete-toggle"

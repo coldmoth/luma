@@ -104,7 +104,7 @@ export default function InspectorDock({
   selected,
   show,
   groupLabel,
-  primaryColor = "#b49cfa",
+  primaryColor = "var(--accent)",
   selectionEditing,
   scenesPanel,
   compactScenesPanel,
@@ -180,7 +180,7 @@ export default function InspectorDock({
           {activeTab === "scenes" ? (
             scenesPanel
           ) : hasSelection ? (
-            <div key={selectionKey}>{renderInspector({ hideHeader: false })}</div>
+            <div className="inspector-selection" key={selectionKey}>{renderInspector({ hideHeader: false })}</div>
           ) : (
             <div className="dock-empty-control">
               <div className="dock-empty-icon">
@@ -239,7 +239,7 @@ export default function InspectorDock({
             <div className="sheet-header-info">
               <span
                 className="capsule-dot"
-                style={{ background: primaryColor, boxShadow: `0 0 10px ${primaryColor}` }}
+                style={{ background: primaryColor }}
               />
               <div>
                 <strong>{sheetTitle}</strong>
@@ -253,7 +253,7 @@ export default function InspectorDock({
               onClick={() => setSheetOpen(false)}
             />
           </div>
-          <div className="sheet-body">{sheetOpen && <div key={selectionKey}>{renderInspector({ hideHeader: true })}</div>}</div>
+          <div className="sheet-body">{sheetOpen && <div className="inspector-selection" key={selectionKey}>{renderInspector({ hideHeader: true })}</div>}</div>
         </BottomSheet>
       </InternationalizationProvider>
     </>

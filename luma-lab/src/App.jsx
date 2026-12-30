@@ -83,7 +83,7 @@ export default function App() {
     window.addEventListener("hashchange", sync);
     return () => window.removeEventListener("hashchange", sync);
   }, [page, settingsTab]);
-  const [top, setTop] = useStored("topView", false);
+  const [top, setTop] = useStored("topView", true);
   const [ids, setIds] = useStored("showIds", true);
   const [beams, setBeams] = useStored("showBeams", true);
   const [showMarkers, setShowMarkers] = useStored("showMarkers", true);
@@ -156,7 +156,7 @@ export default function App() {
 
   function resetUiPrefs() {
     setRawUiPrefs({ ...DEFAULT_UI_PREFS });
-    setTop(false);
+    setTop(true);
     setBeams(true);
     setIds(true);
     setTools({});
@@ -694,7 +694,7 @@ export default function App() {
 
   const inspectedValues = inspected.map((f) => displayValues(state, f.id));
   const commonRgb = commonValue(inspectedValues, "rgb");
-  const primaryColor = Array.isArray(commonRgb) ? rgbToHex(commonRgb) : "#b49cfa";
+  const primaryColor = Array.isArray(commonRgb) ? rgbToHex(commonRgb) : "var(--accent)";
 
   const openCreateGroupFromSelection = () => {
     setGroupEditor({ mode: "create", ids: [...state.selected] });
@@ -805,7 +805,7 @@ export default function App() {
               </button>
             );
           })}
-        </nav>} entry={<Button className="prep-live-entry" size="sm" variant="primary" label={t("desk.live")}
+        </nav>} entry={<Button className="prep-live-entry" size="sm" variant="secondary" label={t("desk.live")}
           title={t("desk.enterLive")} isDisabled={!!draft} onClick={enterLive} />} controls={<div className="global-actions">
           <StatusArea alerts={shellAlerts} notice={shellNotice} />
           <button
@@ -919,81 +919,81 @@ export default function App() {
 
           {page === "hall" && (
             <>
-              {/* Custom User Groups Strip directly above Stage */}
-              <div
-                className="hall-groups-strip no-scrollbar"
-                role="region"
-                aria-label={t("hall.groups")}
-                inert={!!draft}
-              >
-                <button
-                  type="button"
-                  data-hall-group="all"
-                  className={`group-chip ${allSelected ? "active" : ""}`}
-                  aria-pressed={allSelected}
-                  disabled={!availableFixtureIds.length || state.selecting}
-                  onClick={() => {
-                    if (allSelected) {
-                      clearSelection();
-                    } else {
-                      selectedGroup.current = null;
-                      setGroupLabel(null);
-                      bridge.select(availableFixtureIds).catch((e) => bridge.report(e));
-                    }
-                  }}
-                >
-                  {t("hall.allCount", { count: availableFixtureIds.length })}
-                </button>
-
-                {hallGroups.map((group) => {
-                  const gIds = availableGroupIds(group, fixtures);
-                  const active = gIds.length > 0 && sameIds(gIds, state.selected);
-                  const total = group.fixtures?.length || 0;
-                  return (
-                    <button
-                      key={group.id}
-                      type="button"
-                      data-hall-group={group.id}
-                      className={`group-chip ${active ? "active" : ""}`}
-                      aria-pressed={active}
-                      disabled={!gIds.length || state.selecting}
-                      title={`${group.label || group.name || group.id} · ${t(isLocal(group) ? "fixtures.localGroup" : "fixtures.consoleGroup")} · ${t("shell.fixtureCount", { count: total })}`}
-                      onClick={() => {
-                        if (active) {
-                          clearSelection();
-                        } else {
-                          selectGroup(group);
-                        }
-                      }}
-                    >
-                      {group.icon ? (
-                        <span className="group-chip-icon" style={{ color: active ? "currentColor" : groupColor(group) }}>
-                          <Icon name={groupIcon(group)} size={13} />
-                        </span>
-                      ) : (
-                        <span
-                          className="group-chip-dot"
-                          style={{ background: active ? "currentColor" : groupColor(group) }}
-                        />
-                      )}
-                      <span>{group.label || group.name || group.id}</span>
-                    </button>
-                  );
-                })}
-
-                {!liveMode && <button
-                  type="button"
-                  className="group-chip group-chip-add"
-                  disabled={!bridge.ready("group_save") || state.selecting}
-                  onClick={openCreateGroupFromSelection}
-                >
-                  {t("hall.newGroupChip")}
-                </button>}
-              </div>
-
               <Stage
                 key={show}
                 liveMode={liveMode}
+                groupsStrip={
+                  <div
+                    className="hall-groups-strip no-scrollbar"
+                    role="region"
+                    aria-label={t("hall.groups")}
+                    inert={!!draft}
+                  >
+                    <button
+                      type="button"
+                      data-hall-group="all"
+                      className={`group-chip ${allSelected ? "active" : ""}`}
+                      aria-pressed={allSelected}
+                      disabled={!availableFixtureIds.length || state.selecting}
+                      onClick={() => {
+                        if (allSelected) {
+                          clearSelection();
+                        } else {
+                          selectedGroup.current = null;
+                          setGroupLabel(null);
+                          bridge.select(availableFixtureIds).catch((e) => bridge.report(e));
+                        }
+                      }}
+                    >
+                      {t("hall.allCount", { count: availableFixtureIds.length })}
+                    </button>
+
+                    {hallGroups.map((group) => {
+                      const gIds = availableGroupIds(group, fixtures);
+                      const active = gIds.length > 0 && sameIds(gIds, state.selected);
+                      const total = group.fixtures?.length || 0;
+                      return (
+                        <button
+                          key={group.id}
+                          type="button"
+                          data-hall-group={group.id}
+                          className={`group-chip ${active ? "active" : ""}`}
+                          aria-pressed={active}
+                          disabled={!gIds.length || state.selecting}
+                          title={`${group.label || group.name || group.id} · ${t(isLocal(group) ? "fixtures.localGroup" : "fixtures.consoleGroup")} · ${t("shell.fixtureCount", { count: total })}`}
+                          onClick={() => {
+                            if (active) {
+                              clearSelection();
+                            } else {
+                              selectGroup(group);
+                            }
+                          }}
+                        >
+                          {group.icon ? (
+                            <span className="group-chip-icon" style={{ color: active ? "currentColor" : groupColor(group) }}>
+                              <Icon name={groupIcon(group)} size={13} />
+                            </span>
+                          ) : (
+                            <span
+                              className="group-chip-dot"
+                              style={{ background: active ? "currentColor" : groupColor(group) }}
+                            />
+                          )}
+                          <span>{group.label || group.name || group.id}</span>
+                        </button>
+                      );
+                    })}
+
+                    {!liveMode && <button
+                      type="button"
+                      className="group-chip group-chip-add"
+                      disabled={!bridge.ready("group_save") || state.selecting}
+                      onClick={openCreateGroupFromSelection}
+                    >
+                      {t("hall.newGroupChip")}
+                    </button>}
+                  </div>
+                }
                 {...{
                   state,
                   top,

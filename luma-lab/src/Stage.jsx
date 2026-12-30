@@ -1,6 +1,7 @@
 import StageTools from "./hall/StageTools.jsx";
 import { fitHallViewBox, hallViewportBounds } from "./hall/viewport.mjs";
 import { visibleHallBeamTarget } from "./beam3d.mjs";
+import { strobeFlashFactor, strobePercentToHz } from "./strobe.mjs";
 import { useLanguage } from "./Language.jsx";
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
@@ -74,6 +75,7 @@ export default function Stage({
   locked = false,
   visuals = {},
   groupOptions,
+  groupsStrip,
   onSelectGroup,
   selectionReady,
   clearReady,
@@ -137,6 +139,7 @@ export default function Stage({
   const [viewOpen, setViewOpen] = useState(false);
   const [candidate, setCandidate] = useState(null);
   const [viewportSize, setViewportSize] = useState([0, 0]);
+  const [strobeNowMs, setStrobeNowMs] = useState(0);
 
   const groupPopupId = useId();
   const groupToggle = useRef(null);
@@ -336,6 +339,7 @@ export default function Stage({
             source: "simulation",
           }
         : displayValues(state, f.id);
+    base.dim ??= state.live?.[f.id]?.dim ?? state.shown?.[f.id]?.dim;
     const preview = !editing ? chaserOverlay?.previewFrame?.[f.id] : null;
     if (preview) {
       return {
@@ -347,6 +351,30 @@ export default function Stage({
     }
     return base;
   }
+
+  const strobeFactors = new Map();
+  if (!blackoutActive) {
+    for (const f of positioned) {
+      const live = state.live?.[f.id];
+      const shown = state.shown?.[f.id];
+      if (f.missing || (live?.muted ?? shown?.muted)) continue;
+      const v = values(f);
+      if (!(v.dim > 0)) continue;
+      const hz = strobePercentToHz(live?.strobe ?? shown?.strobe ?? v.strobe);
+      if (hz > 0) strobeFactors.set(f.id, strobeFlashFactor(hz, strobeNowMs));
+    }
+  }
+  const hasActiveStrobe = strobeFactors.size > 0;
+  useEffect(() => {
+    if (!hasActiveStrobe) return;
+    let frame;
+    const tick = (nowMs) => {
+      setStrobeNowMs(nowMs);
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [hasActiveStrobe]);
 
   function cancelGesture() {
     const d = drag.current;
@@ -989,14 +1017,14 @@ export default function Stage({
     const isLit = editing ? !f.missing : !f.missing && !blackoutActive && rawDim !== null && rawDim > 0;
     const activeColor = visibleLitColor(v.rgb);
     const strokeColor = f.missing
-      ? "#5f5d70"
+      ? "var(--muted)"
       : editing
         ? v.rgb
           ? rgbToHex(v.rgb)
-          : "#b49cfa"
+          : "var(--accent)"
         : isLit
           ? activeColor
-          : "#6c728c";
+          : "var(--muted)";
     return (
       <DesignGlyph
         kind={kind}
@@ -1008,8 +1036,8 @@ export default function Stage({
         height={context === "plan" ? h : kind === "bar" ? 11 : kind === "par" ? 28 : 36}
         style={{
           color: strokeColor,
-          "--dl-solid": "#171a26",
-          "--dl-surface": "#121520",
+          "--dl-solid": "var(--elev)",
+          "--dl-surface": "var(--panel)",
         }}
       />
     );
@@ -1028,7 +1056,7 @@ export default function Stage({
             const [floorX, floorY] = p(shownF.x, shownF.y, 0);
             const [sx, sy] = is3D ? p(shownF.x, shownF.y, fz) : [floorX, floorY];
             const color = visibleLitColor(v.rgb);
-            const level = clamp(v.dim / 100, 0, 1);
+            const level = clamp(v.dim / 100, 0, 1) * (strobeFactors.get(f.id) ?? 1);
             const staleFactor = v.source === "last" ? 0.34 : 1;
 
             if (kind === "bar") {
@@ -1212,258 +1240,261 @@ export default function Stage({
       )}
       {!editing && (
         <StageTools>
-          {is3D && (
-            <button
-              type="button"
-              data-orbit-toggle=""
-              className={`stage-pill ${orbitActive ? "active" : ""}`}
-              aria-pressed={orbitActive}
-              title={t("hall.orbit3dTitle", { key: orbitKeyLabel })}
-              onClick={() => {
-                closeDetail(false);
-                setGroupsOpen(false);
-                setViewOpen(false);
-                setOpenMarkerId(null);
-                if (followActive) setFollowActive?.(false);
-                if (marqueeActive) setMarqueeActive?.(false);
-                setOrbitActive((v) => !v);
-              }}
-            >
-              <Icon name="orbit" size={13} />
-              <span>{t("hall.orbit3d")}</span>
-            </button>
-          )}
-          {showFollowButton && setFollowActive && (
-            <button
-              type="button"
-              data-follow-toggle
-              className={`stage-pill stage-pill-follow ${followActive ? "active" : ""}`}
-              aria-pressed={followActive}
-              disabled={editing || pickingMany}
-              title={
-                followReadyCount === 0
-                  ? t("focus.followNeed3")
-                  : followDisabledTitle || t("focus.followBtn")
-              }
-              onClick={() => {
-                closeDetail(false);
-                setGroupsOpen(false);
-                setViewOpen(false);
-                setOpenMarkerId(null);
-                if (!followActive && (followReadyCount === 0 || followDisabled)) {
-                  setShowFollowHelp(true);
-                  return;
-                }
-                setShowFollowHelp(false);
-                setFollowActive((v) => !v);
-              }}
-            >
-              <Icon name="target" size={13} />
-              <span>{t("focus.followBtn")}</span>
-            </button>
-          )}
-          {setMarqueeActive && (
-            <button
-              type="button"
-              data-marquee-toggle
-              className={`stage-pill ${marqueeActive ? "active" : ""}`}
-              aria-pressed={marqueeActive}
-              title={t("layout.marqueeTitle")}
-              disabled={busy || !selectable}
-              onClick={() => {
-                closeDetail(false);
-                setGroupsOpen(false);
-                setViewOpen(false);
-                setOpenMarkerId(null);
-                setMarqueeActive((v) => !v);
-              }}
-            >
-              <Icon name="marquee" size={13} />
-              <span>{t("layout.marquee")}</span>
-            </button>
-          )}
-          {showMultiSelect && onStartDraft && (
-            <button
-              ref={multiToggle}
-              type="button"
-              className={`stage-pill ${pickingMany ? "active" : ""}`}
-              aria-pressed={pickingMany}
-              title={t("hall.multiSelect")}
-              disabled={pickingMany || busy || !selectable || followActive}
-              onClick={() => {
-                closeDetail(false);
-                setGroupsOpen(false);
-                setViewOpen(false);
-                setOpenMarkerId(null);
-                onStartDraft();
-              }}
-            >
-              {t("hall.multiShort")}
-            </button>
-          )}
-          {viewOpen && (
-            <span
-              data-shortcut-layer="hall-view"
-              style={{
-                position: "fixed",
-                width: 0,
-                height: 0,
-                overflow: "hidden",
-                pointerEvents: "none",
-              }}
-            >
+          {groupsStrip}
+          <div className="stage-tool-actions stage-tools">
+            {is3D && (
               <button
                 type="button"
-                data-shortcut-dismiss
-                tabIndex={-1}
-                aria-label={t("common.close")}
+                data-orbit-toggle=""
+                className={`stage-pill ${orbitActive ? "active" : ""}`}
+                aria-pressed={orbitActive}
+                title={t("hall.orbit3dTitle", { key: orbitKeyLabel })}
                 onClick={() => {
+                  closeDetail(false);
+                  setGroupsOpen(false);
                   setViewOpen(false);
-                  viewToggle.current?.focus();
+                  setOpenMarkerId(null);
+                  if (followActive) setFollowActive?.(false);
+                  if (marqueeActive) setMarqueeActive?.(false);
+                  setOrbitActive((v) => !v);
                 }}
-              />
-            </span>
-          )}
-          <Popover
-            key={viewOpen ? "view-open" : "view-closed"}
-            isOpen={viewOpen}
-            onOpenChange={setViewOpen}
-            placement="below"
-            alignment="end"
-            presentation="popover"
-            padding={3}
-            width={272}
-            label={t("hall.viewOptions")}
-            className="stage-view-popover"
-            content={
-              viewOpen ? (
-                <div className="stage-view-menu">
-                  <div className="stage-view-section">
-                    <span className="stage-view-label">{t("hall.projection")}</span>
-                    <ButtonGroup label={t("hall.projection")} size="sm" className="stage-view-segments">
-                      <Button
-                        label={t("hall.view3d")}
-                        variant={!top ? "primary" : "secondary"}
-                        size="sm"
-                        aria-pressed={!top}
-                        onClick={() => setTop(false)}
-                      />
-                      <Button
-                        label={t("hall.view2d")}
-                        variant={top ? "primary" : "secondary"}
-                        size="sm"
-                        aria-pressed={top}
-                        onClick={() => setTop(true)}
-                      />
-                    </ButtonGroup>
-                  </div>
-                  {setCompactIcons && (
+              >
+                <Icon name="orbit" size={13} />
+                <span>{t("hall.orbit3d")}</span>
+              </button>
+            )}
+            {showFollowButton && setFollowActive && (
+              <button
+                type="button"
+                data-follow-toggle
+                className={`stage-pill stage-pill-follow ${followActive ? "active" : ""}`}
+                aria-pressed={followActive}
+                disabled={editing || pickingMany}
+                title={
+                  followReadyCount === 0
+                    ? t("focus.followNeed3")
+                    : followDisabledTitle || t("focus.followBtn")
+                }
+                onClick={() => {
+                  closeDetail(false);
+                  setGroupsOpen(false);
+                  setViewOpen(false);
+                  setOpenMarkerId(null);
+                  if (!followActive && (followReadyCount === 0 || followDisabled)) {
+                    setShowFollowHelp(true);
+                    return;
+                  }
+                  setShowFollowHelp(false);
+                  setFollowActive((v) => !v);
+                }}
+              >
+                <Icon name="target" size={13} />
+                <span>{t("focus.followBtn")}</span>
+              </button>
+            )}
+            {setMarqueeActive && (
+              <button
+                type="button"
+                data-marquee-toggle
+                className={`stage-pill ${marqueeActive ? "active" : ""}`}
+                aria-pressed={marqueeActive}
+                title={t("layout.marqueeTitle")}
+                disabled={busy || !selectable}
+                onClick={() => {
+                  closeDetail(false);
+                  setGroupsOpen(false);
+                  setViewOpen(false);
+                  setOpenMarkerId(null);
+                  setMarqueeActive((v) => !v);
+                }}
+              >
+                <Icon name="marquee" size={13} />
+                <span>{t("layout.marquee")}</span>
+              </button>
+            )}
+            {showMultiSelect && onStartDraft && (
+              <button
+                ref={multiToggle}
+                type="button"
+                className={`stage-pill ${pickingMany ? "active" : ""}`}
+                aria-pressed={pickingMany}
+                title={t("hall.multiSelect")}
+                disabled={pickingMany || busy || !selectable || followActive}
+                onClick={() => {
+                  closeDetail(false);
+                  setGroupsOpen(false);
+                  setViewOpen(false);
+                  setOpenMarkerId(null);
+                  onStartDraft();
+                }}
+              >
+                {t("hall.multiShort")}
+              </button>
+            )}
+            {viewOpen && (
+              <span
+                data-shortcut-layer="hall-view"
+                style={{
+                  position: "fixed",
+                  width: 0,
+                  height: 0,
+                  overflow: "hidden",
+                  pointerEvents: "none",
+                }}
+              >
+                <button
+                  type="button"
+                  data-shortcut-dismiss
+                  tabIndex={-1}
+                  aria-label={t("common.close")}
+                  onClick={() => {
+                    setViewOpen(false);
+                    viewToggle.current?.focus();
+                  }}
+                />
+              </span>
+            )}
+            <Popover
+              key={viewOpen ? "view-open" : "view-closed"}
+              isOpen={viewOpen}
+              onOpenChange={setViewOpen}
+              placement="below"
+              alignment="end"
+              presentation="popover"
+              padding={3}
+              width={272}
+              label={t("hall.viewOptions")}
+              className="stage-view-popover"
+              content={
+                viewOpen ? (
+                  <div className="stage-view-menu">
                     <div className="stage-view-section">
-                      <span className="stage-view-label">{t("hall.iconSize")}</span>
-                      <ButtonGroup label={t("hall.iconSize")} size="sm" className="stage-view-segments">
+                      <span className="stage-view-label">{t("hall.projection")}</span>
+                      <ButtonGroup label={t("hall.projection")} size="sm" className="stage-view-segments">
                         <Button
-                          data-icon-size="normal"
-                          label={t("hall.iconsNormal")}
-                          variant={!compactIcons ? "primary" : "secondary"}
+                          label={t("hall.view3d")}
+                          variant={!top ? "primary" : "secondary"}
                           size="sm"
-                          aria-pressed={!compactIcons}
-                          onClick={() => setCompactIcons(false)}
+                          aria-pressed={!top}
+                          onClick={() => setTop(false)}
                         />
                         <Button
-                          data-icon-size="compact"
-                          label={t("hall.iconsCompact")}
-                          variant={compactIcons ? "primary" : "secondary"}
+                          label={t("hall.view2d")}
+                          variant={top ? "primary" : "secondary"}
                           size="sm"
-                          aria-pressed={compactIcons}
-                          onClick={() => setCompactIcons(true)}
+                          aria-pressed={top}
+                          onClick={() => setTop(true)}
                         />
                       </ButtonGroup>
                     </div>
-                  )}
-                  <div className="stage-view-switches">
-                    <Switch
-                      label={t("hall.showIdsLabel")}
-                      labelPosition="start"
-                      labelSpacing="spread"
-                      size="sm"
-                      width="100%"
-                      value={ids}
-                      onChange={setIds}
-                    />
-                    <Switch
-                      label={t("hall.showBeamsLabel")}
-                      labelPosition="start"
-                      labelSpacing="spread"
-                      size="sm"
-                      width="100%"
-                      value={beams}
-                      onChange={setBeams}
-                    />
-                    {setShowMarkers && (
+                    {setCompactIcons && (
+                      <div className="stage-view-section">
+                        <span className="stage-view-label">{t("hall.iconSize")}</span>
+                        <ButtonGroup label={t("hall.iconSize")} size="sm" className="stage-view-segments">
+                          <Button
+                            data-icon-size="normal"
+                            label={t("hall.iconsNormal")}
+                            variant={!compactIcons ? "primary" : "secondary"}
+                            size="sm"
+                            aria-pressed={!compactIcons}
+                            onClick={() => setCompactIcons(false)}
+                          />
+                          <Button
+                            data-icon-size="compact"
+                            label={t("hall.iconsCompact")}
+                            variant={compactIcons ? "primary" : "secondary"}
+                            size="sm"
+                            aria-pressed={compactIcons}
+                            onClick={() => setCompactIcons(true)}
+                          />
+                        </ButtonGroup>
+                      </div>
+                    )}
+                    <div className="stage-view-switches">
                       <Switch
-                        label={t("focus.showMarkersLabel")}
+                        label={t("hall.showIdsLabel")}
                         labelPosition="start"
                         labelSpacing="spread"
                         size="sm"
                         width="100%"
-                        value={showMarkers}
-                        onChange={setShowMarkers}
+                        value={ids}
+                        onChange={setIds}
                       />
-                    )}
-                    {setShowTrusses && (
                       <Switch
-                        label={t("truss.showLabel")}
+                        label={t("hall.showBeamsLabel")}
                         labelPosition="start"
                         labelSpacing="spread"
                         size="sm"
                         width="100%"
-                        value={showTrusses}
-                        onChange={setShowTrusses}
+                        value={beams}
+                        onChange={setBeams}
                       />
-                    )}
+                      {setShowMarkers && (
+                        <Switch
+                          label={t("focus.showMarkersLabel")}
+                          labelPosition="start"
+                          labelSpacing="spread"
+                          size="sm"
+                          width="100%"
+                          value={showMarkers}
+                          onChange={setShowMarkers}
+                        />
+                      )}
+                      {setShowTrusses && (
+                        <Switch
+                          label={t("truss.showLabel")}
+                          labelPosition="start"
+                          labelSpacing="spread"
+                          size="sm"
+                          width="100%"
+                          value={showTrusses}
+                          onChange={setShowTrusses}
+                        />
+                      )}
+                    </div>
+                    <small className="stage-view-footnote">
+                      {state.status?.mock ? t("hall.mockLightingHint") : t("hall.liveLightingHint")}
+                    </small>
                   </div>
-                  <small className="stage-view-footnote">
-                    {state.status?.mock ? t("hall.mockLightingHint") : t("hall.liveLightingHint")}
-                  </small>
-                </div>
-              ) : null
-            }
-          >
-            {(triggerProps) => (
+                ) : null
+              }
+            >
+              {(triggerProps) => (
+                <button
+                  {...triggerProps}
+                  ref={(node) => {
+                    viewToggle.current = node;
+                    if (typeof triggerProps.ref === "function") triggerProps.ref(node);
+                    else if (triggerProps.ref) triggerProps.ref.current = node;
+                  }}
+                  type="button"
+                  className={`stage-pill ${viewOpen ? "active" : ""}`}
+                >
+                  <span>{t("hall.view")}</span>
+                  <Icon name="chevronDown" size={13} />
+                </button>
+              )}
+            </Popover>
+            {top && outliers.length > 0 && (
               <button
-                {...triggerProps}
-                ref={(node) => {
-                  viewToggle.current = node;
-                  if (typeof triggerProps.ref === "function") triggerProps.ref(node);
-                  else if (triggerProps.ref) triggerProps.ref.current = node;
-                }}
                 type="button"
-                className={`stage-pill ${viewOpen ? "active" : ""}`}
+                className={`stage-pill ${showOutliers ? "active" : ""}`}
+                aria-pressed={showOutliers}
+                title={
+                  language === "ru"
+                    ? `Приборы за пределами зала (${outliers.length}): показать все или вернуться к залу`
+                    : `Fixtures outside hall bounds (${outliers.length}): show all or return to hall`
+                }
+                onClick={() => setShowOutliers((prev) => !prev)}
               >
-                <span>{t("hall.view")}</span>
-                <Icon name="chevronDown" size={13} />
+                <span>
+                  {language === "ru"
+                    ? showOutliers ? "Только зал" : `За залом: ${outliers.length}`
+                    : showOutliers ? "Hall only" : `Outside: ${outliers.length}`}
+                </span>
               </button>
             )}
-          </Popover>
-          {top && outliers.length > 0 && (
-            <button
-              type="button"
-              className={`stage-pill ${showOutliers ? "active" : ""}`}
-              aria-pressed={showOutliers}
-              title={
-                language === "ru"
-                  ? `Приборы за пределами зала (${outliers.length}): показать все или вернуться к залу`
-                  : `Fixtures outside hall bounds (${outliers.length}): show all or return to hall`
-              }
-              onClick={() => setShowOutliers((prev) => !prev)}
-            >
-              <span>
-                {language === "ru"
-                  ? showOutliers ? "Только зал" : `За залом: ${outliers.length}`
-                  : showOutliers ? "Hall only" : `Outside: ${outliers.length}`}
-              </span>
-            </button>
-          )}
+          </div>
         </StageTools>
       )}
       <div ref={viewport} className="stage-viewport">
@@ -1484,8 +1515,8 @@ export default function Stage({
         >
           <defs>
             <linearGradient id="floor" x2=".12" y2="1">
-              <stop stopColor="#181c2c" />
-              <stop offset="1" stopColor="#10131f" />
+              <stop stopColor="var(--elev)" />
+              <stop offset="1" stopColor="var(--panel)" />
             </linearGradient>
             <filter id="beamBlur" x="-60%" y="-60%" width="220%" height="220%">
               <feGaussianBlur stdDeviation="3.2" />
@@ -1500,7 +1531,8 @@ export default function Stage({
               <feGaussianBlur stdDeviation="3.2" />
             </filter>
             {positioned.map((f) => {
-              const c = values(f).rgb ? rgbToHex(values(f).rgb) : "#b89ff5";
+              const rgb = values(f).rgb;
+              const c = rgb ? rgbToHex(rgb) : "var(--text)";
               return (
                 <React.Fragment key={f.id}>
                   <linearGradient id={`bar-wash-${f.id}`} x1="0" y1="0" x2="0" y2="1">
@@ -1554,10 +1586,10 @@ export default function Stage({
             {is3D && (
               <g data-room-walls pointerEvents="none">
                 {[
-                  { id: "back", nx: 0, ny: 1, a: [0, 0], b: [1, 0], fill: "#191c2e" },
-                  { id: "front", nx: 0, ny: -1, a: [1, 1], b: [0, 1], fill: "#171a2b" },
-                  { id: "left", nx: 1, ny: 0, a: [0, 1], b: [0, 0], fill: "#151827" },
-                  { id: "right", nx: -1, ny: 0, a: [1, 0], b: [1, 1], fill: "#151827" },
+                  { id: "back", nx: 0, ny: 1, a: [0, 0], b: [1, 0], fill: "var(--panel)" },
+                  { id: "front", nx: 0, ny: -1, a: [1, 1], b: [0, 1], fill: "var(--panel)" },
+                  { id: "left", nx: 1, ny: 0, a: [0, 1], b: [0, 0], fill: "var(--side)" },
+                  { id: "right", nx: -1, ny: 0, a: [1, 0], b: [1, 1], fill: "var(--side)" },
                 ]
                   .filter((w) => w.nx * camDir[0] + w.ny * camDir[1] > 0.01)
                   .map((w) => {
@@ -1571,16 +1603,16 @@ export default function Stage({
                         data-wall={w.id}
                         points={`${p0[0]},${p0[1]} ${p1[0]},${p1[1]} ${p2[0]},${p2[1]} ${p3Pt[0]},${p3Pt[1]}`}
                         fill={w.fill}
-                        stroke="#2e334c"
+                        stroke="var(--line-strong)"
                         strokeWidth="1.15"
                       />
                     );
                   })}
               </g>
             )}
-            <polygon data-room points={polygon(0, 0, 1, 1, 0)} fill="url(#floor)" stroke="#2e344e" strokeWidth="1.25" />
+            <polygon data-room points={polygon(0, 0, 1, 1, 0)} fill="url(#floor)" stroke="var(--line-strong)" strokeWidth="1.5" />
             {is3D && (
-              <g stroke="#ffffff" strokeOpacity=".038" pointerEvents="none">
+              <g stroke="var(--line-strong)" strokeOpacity=".72" pointerEvents="none">
                 {Array.from({ length: 9 }, (_, i) => (
                   <React.Fragment key={i}>
                     <path d={`M${p(i / 8, 0, 0)}L${p(i / 8, 1, 0)}`} />
@@ -1606,8 +1638,8 @@ export default function Stage({
                       y1={bot[1]}
                       x2={topPt[0]}
                       y2={topPt[1]}
-                      stroke="#636b92"
-                      strokeOpacity="0.16"
+                      stroke="var(--line-strong)"
+                      strokeOpacity="0.6"
                       strokeWidth="1"
                     />
                   );
@@ -1616,8 +1648,8 @@ export default function Stage({
                   data-ceiling-frame
                   points={polygon(0, 0, 1, 1, ceilH)}
                   fill="none"
-                  stroke="#636b92"
-                  strokeOpacity="0.22"
+                  stroke="var(--line-strong)"
+                  strokeOpacity="0.8"
                   strokeWidth="1"
                   strokeDasharray="4 4"
                 />
@@ -1626,7 +1658,7 @@ export default function Stage({
             {/* Stage area (2D or 3D podium volume) */}
             {is3D && stageH > 0 && (
               <g pointerEvents="none" data-stage-volume>
-                <path d={poly3D(stageGeom.polygon, 0)} fill="#0b0d17" fillOpacity="0.48" />
+                <path d={poly3D(stageGeom.polygon, 0)} fill="var(--bg)" fillOpacity="0.48" />
                 {stageGeom.polygon
                   .map((e1, idx) => {
                     const e2 = stageGeom.polygon[(idx + 1) % stageGeom.polygon.length];
@@ -1644,10 +1676,10 @@ export default function Stage({
                       <polygon
                         key={idx}
                         points={`${b1[0]},${b1[1]} ${b2[0]},${b2[1]} ${t2[0]},${t2[1]} ${t1[0]},${t1[1]}`}
-                        fill="#9d86e8"
-                        fillOpacity="0.15"
-                        stroke="#b49cfa"
-                        strokeOpacity="0.3"
+                        fill="var(--side)"
+                        fillOpacity="0.82"
+                        stroke="var(--muted)"
+                        strokeOpacity="0.45"
                         strokeWidth="0.9"
                       />
                     );
@@ -1659,18 +1691,18 @@ export default function Stage({
               data-stage-shape={stageGeom.shape}
               data-stage-pos={stageGeom.stage}
               d={poly3D(stageGeom.polygon, is3D ? stageH : 0)}
-              fill="#b49cfa"
-              fillOpacity={is3D && stageH > 0 ? ".1" : ".06"}
-              stroke="#b49cfa"
-              strokeOpacity={is3D && stageH > 0 ? ".38" : ".28"}
+              fill="var(--elev-hover)"
+              fillOpacity={is3D && stageH > 0 ? ".96" : ".55"}
+              stroke="var(--muted)"
+              strokeOpacity="0.8"
               strokeDasharray={is3D && stageH > 0 ? undefined : "5 5"}
             />
             <text
               x={label[0]}
               y={label[1]}
               textAnchor="middle"
-              fill="#c4b5e8"
-              fillOpacity="0.46"
+              fill="var(--sub)"
+              fillOpacity="0.8"
               fontSize="11"
               fontWeight="600"
               letterSpacing="5"
@@ -1954,6 +1986,7 @@ export default function Stage({
                 const liveVal = state.live?.[f.id] ?? state.shown?.[f.id];
                 const locked = !editing && isFixtureLocked(state, f.id, lockedFixtures);
                 const v = values(f);
+                const flashFactor = strobeFactors.get(f.id);
                 const hasZ = Number.isFinite(shownF.z);
                 const rawHit = (touchTarget ? 22 : kind === "par" ? 13 : 16) / editorScale;
                 const hit = editing ? rawHit : Math.min(22, rawHit);
@@ -1983,7 +2016,7 @@ export default function Stage({
                           y1={floorY}
                           x2={sx}
                           y2={sy}
-                          stroke={on ? "#c1a5ff" : "#7dd3fc"}
+                          stroke={on ? "var(--accent-strong)" : "#7dd3fc"}
                           strokeOpacity={on ? "0.65" : "0.3"}
                           strokeWidth="1"
                           strokeDasharray="3 3"
@@ -1992,7 +2025,7 @@ export default function Stage({
                           cx={floorX}
                           cy={floorY}
                           r="2.2"
-                          fill={on ? "#c1a5ff" : "#7dd3fc"}
+                          fill={on ? "var(--accent-strong)" : "#7dd3fc"}
                           fillOpacity={on ? "0.8" : "0.42"}
                         />
                       </g>
@@ -2044,8 +2077,8 @@ export default function Stage({
                           height={hitH}
                           rx="8"
                           transform={kind === "bar" ? `rotate(${angle})` : undefined}
-                          fill={on ? "rgba(180, 156, 250, 0.16)" : "transparent"}
-                          stroke={candidate === f.id ? "#f7de9e" : on ? "#c1a5ff" : "none"}
+                          fill={on ? "var(--accent-dim)" : "transparent"}
+                          stroke={candidate === f.id ? "#f7de9e" : on ? "var(--accent-strong)" : "none"}
                           strokeWidth={candidate === f.id || (on && pickingMany) ? 2 : 1.5}
                         />
                         {isLit && !beams && (
@@ -2054,11 +2087,11 @@ export default function Stage({
                             cy="0"
                             r={kind === "bar" ? 14 : 15}
                             fill={`url(#spot-${f.id})`}
-                            opacity={clamp(v.dim / 100, 0.18, 0.85)}
+                            opacity={clamp(v.dim / 100, 0.18, 0.85) * (flashFactor ?? 1)}
                             pointerEvents="none"
                           />
                         )}
-                        <g transform={`rotate(${angle}) translate(${-w / 2} ${-h / 2})`}>{glyph(f)}</g>
+                        <g transform={`rotate(${angle}) translate(${-w / 2} ${-h / 2})`} opacity={flashFactor}>{glyph(f)}</g>
                         {showStatusBadges && locked && (
                           <g className="fixture-lock-marker" role="img" aria-label={t("fixtureLock.locked")}
                             transform={`translate(${-w / 2} ${-h / 2})`}>
@@ -2085,7 +2118,7 @@ export default function Stage({
                             textAnchor="middle"
                             fontSize="10"
                             fontWeight={on ? "700" : "600"}
-                            fill={on ? "#efe6ff" : isLit ? glowColor : "#969cb8"}
+                            fill={on ? "var(--text)" : isLit ? glowColor : "var(--sub)"}
                             fillOpacity={on ? 1 : isLit ? 0.92 : 0.88}
                           >
                             {f.id}
@@ -2163,7 +2196,7 @@ export default function Stage({
                   const hy = y - Math.cos(r) * radius;
                   return (
                     <g key={f.id} data-rotation={f.id} className="rotation-control">
-                      <path d={`M${x},${y}L${hx},${hy}`} stroke="#d4b7ff" strokeWidth={1 / scale} pointerEvents="none" />
+                      <path d={`M${x},${y}L${hx},${hy}`} stroke="var(--accent-strong)" strokeWidth={1 / scale} pointerEvents="none" />
                       <g
                         transform={`translate(${hx} ${hy})`}
                         role="slider"
@@ -2185,8 +2218,8 @@ export default function Stage({
                         }}
                       >
                         <circle r={22 / scale} fill="transparent" />
-                        <circle r={8 / scale} fill="#d4b7ff" stroke="#20192e" strokeWidth={2 / scale} pointerEvents="none" />
-                        <text x={13 / scale} y={-10 / scale} fontSize={11 / scale} fill="#f0e4ff" pointerEvents="none">
+                        <circle r={8 / scale} fill="var(--accent-strong)" stroke="var(--bg)" strokeWidth={2 / scale} pointerEvents="none" />
+                        <text x={13 / scale} y={-10 / scale} fontSize={11 / scale} fill="var(--text)" pointerEvents="none">
                           {angle.toFixed(1)}°
                         </text>
                       </g>
@@ -2470,8 +2503,8 @@ export default function Stage({
                 y={Math.min(marqueeRect.y1, marqueeRect.y2)}
                 width={Math.abs(marqueeRect.x2 - marqueeRect.x1)}
                 height={Math.abs(marqueeRect.y2 - marqueeRect.y1)}
-                fill="rgba(180, 156, 250, 0.14)"
-                stroke="#c1a5ff"
+                fill="var(--accent-dim)"
+                stroke="var(--accent-strong)"
                 strokeWidth={Math.max(0.9, 1.5 / Math.max(0.4, editorScale))}
                 strokeDasharray={`${5 / Math.max(0.4, editorScale)} ${3 / Math.max(0.4, editorScale)}`}
                 pointerEvents="none"

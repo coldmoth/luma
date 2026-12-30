@@ -10,7 +10,7 @@
 .layout-history-btn {display:inline-flex;align-items:center;gap:6px;padding:0 11px;border-radius:8px;border:1px solid var(--line-strong);background:var(--panel);color:var(--sub);font-size:12px;font-weight:500;}
 .layout-history-btn:hover:not(:disabled) {background:var(--elev);border-color:var(--accent-border);color:var(--text);}
 .layout-history [data-snap-toggle][aria-pressed="true"],
-.layout-history [data-layout-marquee][aria-pressed="true"] {box-shadow:0 0 0 1.5px var(--accent-strong),0 0 12px rgba(180,156,250,0.28);}
+.layout-history [data-layout-marquee][aria-pressed="true"] {box-shadow:0 0 0 1px var(--accent-strong);}
 .layout-history-btn {min-height:34px;cursor:pointer;}
 .layout-history-btn:disabled {cursor:default;opacity:.42;}
 .layout-status {display:block;width:120px;flex:0 0 120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--sub);}
@@ -138,9 +138,9 @@
 .layout-icon-card {display:flex;flex-direction:column;align-items:center;gap:5px;padding:8px 8px 9px;border-radius:11px;border:1px solid var(--line-strong);background:var(--bg);color:var(--text);text-align:center;transition:border-color 140ms ease,background-color 140ms ease,transform 100ms ease;}
 .layout-icon-card:hover:not(:disabled) {border-color:var(--accent-border);background:var(--elev);}
 .layout-icon-card:active:not(:disabled) {transform:scale(0.98);}
-.layout-icon-card.selected {border-color:var(--accent);background:var(--accent-dim);box-shadow:0 0 0 1px rgba(180,156,250,0.28);}
-.layout-icon-preview {width:100%;height:38px;border-radius:8px;background:#101320;border:1px solid rgba(255,255,255,0.06);display:flex;align-items:center;justify-content:center;}
-.layout-icon-card.selected .layout-icon-preview {background:#151829;border-color:rgba(180,156,250,0.28);}
+.layout-icon-card.selected {border-color:var(--accent);background:var(--accent-dim);}
+.layout-icon-preview {width:100%;height:38px;border-radius:6px;background:var(--panel);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;}
+.layout-icon-card.selected .layout-icon-preview {background:var(--surface);border-color:var(--accent-border);}
 .layout-icon-name {font-size:12px;font-weight:600;line-height:1.2;color:var(--text);}
 .layout-icon-desc {font-size:10px!important;line-height:1.2!important;color:var(--muted)!important;}
 

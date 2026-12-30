@@ -131,7 +131,7 @@ test("Stage 2 controls send independent RGBW and cue fade actions and save the s
     await page.goto(`http://127.0.0.1:${http.address().port}/stage2-test`, { timeout: 30000 });
     const actions = () => page.evaluate(() => window.actions.splice(0));
     const slider = (channel) => page.locator(`[data-rgbw-channel="${channel}"]`);
-    const rgbw = page.locator("[data-rgbw-collapsible]").getByRole("button", { name: "RGBW channels RGBW %", exact: true });
+    const rgbw = page.locator("[data-rgbw-collapsible]").getByRole("button", { name: "RGBW channels", exact: true });
     const fade = page.locator("[data-cue-fade-control]");
     const hex = page.getByRole("textbox", { name: "Color HEX" });
 
@@ -166,7 +166,7 @@ test("Stage 2 controls send independent RGBW and cue fade actions and save the s
 
     await page.evaluate(() => window.render("inspector", [2]));
     await slider("w").waitFor({ state: "detached" });
-    const rgb = page.locator("[data-rgbw-collapsible]").getByRole("button", { name: "RGB channels RGB %", exact: true });
+    const rgb = page.locator("[data-rgbw-collapsible]").getByRole("button", { name: "RGB channels", exact: true });
     assert.equal(await rgb.getAttribute("aria-expanded"), "false");
     await rgb.click();
     assert.equal(await slider("r").inputValue(), "40");

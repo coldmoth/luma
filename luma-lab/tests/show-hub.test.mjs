@@ -143,7 +143,7 @@ test("settings and the show library open the folder and confirm deletion in plac
     await settingsSpare.getByRole("button", { name: "Confirm deletion" }).click();
     await settingsSpare.waitFor({ state: "detached" });
 
-    await settings.getByRole("button", { name: "Import / Export (.pro / .luma.json)" }).click();
+    await settings.getByRole("button", { name: "Import show", exact: true }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("button", { name: "Choose file (.pro / .luma.json)" }).waitFor();
     await dialog.getByText("My shows", { exact: true }).click();

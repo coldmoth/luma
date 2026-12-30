@@ -82,6 +82,7 @@ export function Range({
   max = 100,
   step = 1,
   suffix = "%",
+  formatValue,
   disabled,
   onCommit,
   evidence,
@@ -158,10 +159,10 @@ export function Range({
     n = draft ?? (known ? value : min === 0 ? 0 : (min + max) / 2);
   const text =
     draft !== null || known
-      ? `${t("shell.number", { value: Math.round(n * 10) / 10 })}${suffix}`
+      ? formatValue?.(n) ?? `${t("shell.number", { value: Math.round(n * 10) / 10 })}${suffix}`
       : value === "mixed"
         ? t("common.mixed")
-        : "—";
+        : formatValue?.(null) ?? "—";
 
   const scheduleLive = (nextVal) => {
     if (!live || !dragging.current || disabledRef.current) return;

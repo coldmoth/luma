@@ -91,7 +91,7 @@ test("Art-Net setup guide is bilingual and blocks only entry to LIVE on a local 
       checkSwitch(invalidLive, true);
       checkSwitch(wizard(3, { state: network("192.168.1.20", false, { universe_offset: -1 }) }), false);
 
-      hasText(render(ArtNetEmptyHall, { onOpenGuide() {} }), "artnet.wizardTitle");
+      hasText(render(ArtNetEmptyHall, { onOpenGuide() {} }), "artnet.emptyHallConnect");
       const settings = render(ArtNetSettings, { section: "connection", onOpenGuide() {} });
       hasText(settings, "connection.title");
       hasText(settings, "artnet.loopbackWarning");

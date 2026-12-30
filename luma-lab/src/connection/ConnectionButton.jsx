@@ -4,7 +4,8 @@ import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { useLanguage } from "../Language.jsx";
 
 export function modeName(summary, t) {
-  return summary.protocol || (summary.mode ? t(`settings.runtimeMode.${summary.mode}`) : "LUMA");
+  if (!summary.selectedMode || summary.selectedMode !== summary.mode) return t("connection.connect");
+  return summary.protocol || t(`settings.runtimeMode.${summary.mode}`);
 }
 
 export default function ConnectionButton({ summary, onOpen }) {

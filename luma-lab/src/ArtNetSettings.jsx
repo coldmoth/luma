@@ -18,6 +18,7 @@ import { RuntimeContext } from "./connection/useRuntimeMode.jsx";
 import { bridge } from "./client.mjs";
 import { ShowCategories, ShowExportItems } from "./ShowTransferOptions.jsx";
 import { SHOW_CATEGORIES, showImportUrl, showExportSelection, showDownloadFilename } from "./showTransfer.mjs";
+import "./shows/shows.css";
 
 const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 const DEFAULT_SHOW_FORMATS = [
@@ -26,6 +27,7 @@ const DEFAULT_SHOW_FORMATS = [
 ];
 
 export const ArtNetGuideContext = createContext(null);
+export const OpenShowHubContext = createContext(null);
 
 export { isLoopbackArtNetHost } from "./connection/networkDraft.mjs";
 
@@ -90,6 +92,58 @@ export async function discoverArtNetNodes(failure) {
 
 export function loadArtNetDemoShow(failure) {
   return postJson("/api/artnet/shows/demo", {}, failure);
+}
+
+export function openArtNetShowsFolder(failure) {
+  return postJson("/api/artnet/shows/open-folder", {}, failure);
+}
+
+export async function deleteArtNetShow(name, failure) {
+  const res = await fetch(`/api/artnet/shows/${encodeURIComponent(name)}`, { method: "DELETE" });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || failure);
+  return data;
+}
+
+export function ShowsFolderRow({ showsDir, canOpenFolder, busy, onOpen, t }) {
+  if (!showsDir && !canOpenFolder) return null;
+  return <div className="shows-folder-row">
+    {showsDir && <code>{showsDir}</code>}
+    {canOpenFolder && <Button size="sm" variant="secondary" label={t("showHub.shows.openFolder")}
+      isDisabled={busy} onClick={onOpen} />}
+  </div>;
+}
+
+export function SavedShowActions({ loadLabel, busy, onLoad, onDelete, t }) {
+  const [confirming, setConfirming] = useState(false);
+  const deleteButton = useRef(null);
+  const cancelButton = useRef(null);
+  const restoreFocus = useRef(false);
+
+  useEffect(() => {
+    if (confirming) cancelButton.current?.focus();
+    else if (restoreFocus.current) {
+      deleteButton.current?.focus();
+      restoreFocus.current = false;
+    }
+  }, [confirming]);
+
+  return <div className="saved-show-actions">
+    <div data-visible={!confirming}>
+      <Button size="sm" variant="secondary" label={loadLabel} isDisabled={busy} onClick={onLoad} />
+      <Button ref={deleteButton} size="sm" variant="destructive" label={t("common.delete")}
+        isDisabled={busy} onClick={() => setConfirming(true)} />
+    </div>
+    <div data-visible={confirming}>
+      <Button ref={cancelButton} size="sm" variant="secondary" label={t("common.cancel")}
+        isDisabled={busy} onClick={() => {
+          restoreFocus.current = true;
+          setConfirming(false);
+        }} />
+      <Button size="sm" variant="destructive" label={t("showHub.shows.confirmDelete")}
+        isDisabled={busy} onClick={onDelete} />
+    </div>
+  </div>;
 }
 
 export async function importArtNetShow(format = "auto", file, failure, selection) {
@@ -301,6 +355,10 @@ export default function ArtNetSettings({
   const [networkInfo, setNetworkInfo] = useState(null);
 
   const [shows, setShows] = useState([]);
+  const [showsCurrent, setShowsCurrent] = useState("");
+  const [showsDir, setShowsDir] = useState("");
+  const [canOpenFolder, setCanOpenFolder] = useState(false);
+  const openShowHub = useContext(OpenShowHubContext);
   const activeShow = state.config?.show;
   const importInput = useRef(null);
   const [importMode, setImportMode] = useState("replace");
@@ -383,6 +441,9 @@ export default function ArtNetSettings({
       if (res.ok) {
         const data = await res.json();
         setShows(Array.isArray(data.shows) ? data.shows : []);
+        setShowsCurrent(data.current || "");
+        setShowsDir(data.shows_dir || "");
+        setCanOpenFolder(data.can_open_folder === true);
       }
     } catch {
       /* ignore */
@@ -642,14 +703,22 @@ export default function ArtNetSettings({
     setErr("");
     setNotice("");
     try {
-      const res = await fetch(`/api/artnet/shows/${encodeURIComponent(name)}`, {
-        method: "DELETE",
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.detail || res.statusText);
+      const data = await deleteArtNetShow(name, t("showHub.shows.deleteError"));
       setShows(Array.isArray(data.shows) ? data.shows : []);
     } catch (e) {
       setErr(e.message || String(e));
+    } finally {
+      setBusyShow(false);
+    }
+  }
+
+  async function openShowsFolder() {
+    setBusyShow(true);
+    setErr("");
+    try {
+      await openArtNetShowsFolder(t("showHub.shows.openFolderError"));
+    } catch (error) {
+      setErr(error.message);
     } finally {
       setBusyShow(false);
     }
@@ -851,6 +920,9 @@ export default function ArtNetSettings({
               />
             </div>
 
+            <ShowsFolderRow showsDir={showsDir} canOpenFolder={canOpenFolder} busy={busyShow}
+              onOpen={openShowsFolder} t={t} />
+
             <form className="artnet-save-row" onSubmit={createEmptyShow}>
               <TextInput label={t("artnet.newShowName")} value={newShowName} onChange={setNewShowName} isDisabled={busyShow} />
               <Button size="sm" type="submit" label={t("artnet.createShow")} isDisabled={busyShow || !newShowName.trim()} />
@@ -858,6 +930,8 @@ export default function ArtNetSettings({
 
             <div className="artnet-upload-row">
               <Button size="sm" variant="secondary" label={t("artnet.loadDemoShow")} isDisabled={busyShow} onClick={loadDemoShow} />
+              {openShowHub && <Button size="sm" variant="secondary" label={t("showHub.transfer")}
+                isDisabled={busyShow} onClick={() => openShowHub("import", refreshShows)} />}
             </div>
             <Collapsible trigger={t("artnet.showImportUniversal")} defaultIsOpen={false}>
               <div className="show-transfer-picker">
@@ -938,7 +1012,7 @@ export default function ArtNetSettings({
                 <p className="muted">{t("artnet.showsEmpty")}</p>
               ) : (
                 shows.map((item) => {
-                  const isActive = item.name === state.config?.show;
+                  const isActive = item.name === (activeShow || showsCurrent);
                   return (
                     <div className={`show-row ${isActive ? "is-active" : ""}`} key={item.name}>
                       <div className="show-row-meta">
@@ -946,26 +1020,8 @@ export default function ArtNetSettings({
                         {isActive && <Badge variant="success" label={t("settings.showsActive")} />}
                         <Badge variant="neutral" label={`${item.fixtures} fix · ${item.scenes} sc`} />
                       </div>
-                      <div className="show-row-actions">
-                        {!isActive && (
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            label={t("settings.showsLoad")}
-                            isDisabled={busyShow}
-                            onClick={() => switchShow(item.name)}
-                          />
-                        )}
-                        {!isActive && (
-                          <Button
-                            size="sm"
-                            variant="destructive"
-                            label={t("common.delete")}
-                            isDisabled={busyShow}
-                            onClick={() => deleteShow(item.name)}
-                          />
-                        )}
-                      </div>
+                      {!isActive && <SavedShowActions loadLabel={t("settings.showsLoad")} busy={busyShow} t={t}
+                        onLoad={() => switchShow(item.name)} onDelete={() => deleteShow(item.name)} />}
                     </div>
                   );
                 })

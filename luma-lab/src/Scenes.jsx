@@ -1,3 +1,4 @@
+import { OpenShowHubContext } from "./ArtNetSettings.jsx";
 import ScenesToolbar from "./scenes/ScenesToolbar.jsx";
 import "./scenes/scenes.css";
 import ActiveCuesView from "./ActiveCuesView.jsx";
@@ -5,7 +6,7 @@ import DeskWorkspace from "./desk/DeskWorkspace.jsx";
 import CueFadeControl, { CueFadeBadge } from "./CueFadeControl.jsx";
 import { useLanguage } from "./Language.jsx";
 import { errorMessage } from "./errors.mjs";
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useContext, useEffect, useId, useRef, useState } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
@@ -1462,6 +1463,7 @@ export default function Scenes({
   groupByKind = true,
 }) {
   const { t } = useLanguage();
+  const openShowHub = useContext(OpenShowHubContext);
   const [filter, setFilter] = useStored("scenesFilter", "all");
   const [storedViewMode, setStoredViewMode] = useStored("scenesViewMode", "cards");
   const viewMode = controlledViewMode ?? storedViewMode;
@@ -1553,6 +1555,7 @@ export default function Scenes({
           </h1>
         </div>
         <div className="button-row">
+          {openShowHub && <Button size="sm" variant="secondary" label={t("showHub.title")} onClick={() => openShowHub("shows")} />}
           {allScenes.length > 0 && (
             <Action
               className="scenes-delete-toggle"
@@ -1573,19 +1576,12 @@ export default function Scenes({
             <Icon name="keyboard" />
             {t("scenes.assignKeys")}
           </Action>
-          <Action
-            variant="primary"
-            title={errorMessage(recordBlock, t)}
-            onClick={onRecord}
-          >
-            <Icon name="plus" />
-            {t(protectDesk ? "scenes.recordLocalScene" : "scenes.recordScene")}
-          </Action>
           <Popover isOpen={createOpen} onOpenChange={setCreateOpen} placement="below"
+            alignment="end" presentation="popover" width={260}
             label={t("scenes.createMenu")} padding={2} content={
               <div className="scenes-create-menu" onClick={() => setCreateOpen(false)}>
                 <Action onClick={onRecord} title={errorMessage(recordBlock, t)}>
-                  {t(protectDesk ? "scenes.recordLocalScene" : "scenes.recordScene")}
+                  <Icon name="plus" /> {t(protectDesk ? "scenes.recordLocalScene" : "scenes.recordScene")}
                 </Action>
                 {onCreateChaser && (!protectDesk || artNet) && (
                   <Action title={errorMessage(chaserBlock, t)} onClick={onCreateChaser}>
@@ -1596,7 +1592,7 @@ export default function Scenes({
               </div>
             }>
             <button type="button" className="scenes-create-trigger" aria-expanded={createOpen}>
-              {t("scenes.createMenu")} ▾
+              <Icon name="plus" size={14} /> {t("scenes.createMenu")} ▾
             </button>
           </Popover>
         </div>

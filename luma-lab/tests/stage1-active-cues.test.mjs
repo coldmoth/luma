@@ -273,7 +273,7 @@ test("BPM and active cue controls dispatch operator actions in Chromium", {
 
     for (const language of ["en", "ru"]) {
       await page.evaluate((locale) => window.renderApp(locale), language);
-      await page.locator(".connection-button").filter({ hasText: "Art-Net" }).waitFor();
+      await page.locator(".connection-button").filter({ hasText: language === "ru" ? "Подключить" : "Connect" }).waitFor();
       for (const width of [1280, 1366, 1440, 1481, 1920]) {
         await page.setViewportSize({ width, height: 900 });
         await page.locator(".main-nav .nav-count-badge").waitFor();

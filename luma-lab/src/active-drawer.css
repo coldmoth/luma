@@ -3,9 +3,9 @@ button.active-drawer-trigger {
   flex: none;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 6px;
   min-block-size: 36px;
-  padding-inline: 5px;
+  padding-inline: 10px;
   font-size: 12px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-element, 8px);
@@ -22,8 +22,11 @@ button.active-drawer-trigger {
 .active-drawer-trigger > :last-child {
   box-sizing: border-box;
   min-inline-size: 3.5ch;
-  inline-size: 3.5ch;
+  inline-size: auto;
+  max-inline-size: none;
+  flex: 0 0 auto;
   justify-content: center;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
@@ -120,7 +123,6 @@ button.active-drawer-fixture-select {
 }
 
 @media (min-width: 960px) and (max-width: 1380px) {
-  .global-actions:has(.active-drawer-trigger) .grandmaster { width: 104px; }
   .global-actions:has(.active-drawer-trigger) .artnet-topbar-pill {
     gap: 3px;
     padding-inline: 5px;

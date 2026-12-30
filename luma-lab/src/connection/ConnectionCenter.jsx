@@ -16,8 +16,9 @@ import "./connection.css";
 
 export default function ConnectionCenter({ state, initial, live, onClose, onNavigate }) {
   const { t, language } = useLanguage();
-  const { info, summary, busy, loading, isLocal, problem, feedback, refresh, resume } = useContext(RuntimeContext);
-  const [route, setRoute] = useState(initial);
+  const { info, summary, busy, loading, isLocal, problem, feedback, refresh, resume, selectMode } = useContext(RuntimeContext);
+  const needsChoice = !summary.selectedMode || summary.selectedMode !== summary.mode;
+  const [route, setRoute] = useState(() => (initial === "summary" && needsChoice && !live ? "choose" : initial));
   const { mode, configured, mismatch, link, tone, block, writeBlock, next } = summary;
   const waiting = loading || !mode || mismatch || !state.status;
   const canChoose = !live && !waiting && isLocal && !!summary.availableModes.length;
@@ -27,8 +28,9 @@ export default function ConnectionCenter({ state, initial, live, onClose, onNavi
   const change = open => { if (!open) onClose(); };
   const show = state.status?.readiness?.show;
   const branch = () => {
-    if (next === "refresh") refresh();
-    else if (next === "hall" || mode === "mock") onNavigate("hall");
+    if (next === "refresh") { refresh(); return; }
+    if (mode && needsChoice) selectMode(mode);
+    if (next === "hall" || mode === "mock") onNavigate("hall");
     else setRoute("guide");
   };
 
@@ -68,7 +70,7 @@ export default function ConnectionCenter({ state, initial, live, onClose, onNavi
         </Card>}
         {live ? <Banner status="info" title={t("desk.holdToExitLive")} /> : <>
           {!isLocal && <Banner status="info" title={t("settings.runtimeModeLocalOnly")} />}
-          {choosing && <ModeSwitcherCard choose onContinue={() => setRoute("guide")} />}
+          {choosing && <ModeSwitcherCard choose onContinue={() => { selectMode(mode); setRoute("guide"); }} />}
           <div className="connection-row">
             {!choosing && !waiting && <Button variant="primary" isDisabled={busy} label={t(`connection.next.${next}`)} onClick={branch} />}
             {canChoose && <Button variant="secondary" isDisabled={busy}

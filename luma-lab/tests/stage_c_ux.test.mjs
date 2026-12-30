@@ -16,7 +16,7 @@ test("Russian translations use localized scene terminology", () => {
 
 test("Stage C controls and statuses have English and Russian translations", () => {
   const keys = [
-    "artnet.emptyHallTitle", "artnet.emptyHallIntro", "artnet.emptyHallAddFixtures", "artnet.emptyHallConnection",
+    "artnet.emptyHallTitle", "artnet.emptyHallIntro", "artnet.emptyHallConnect", "artnet.emptyHallDemo",
     "artnet.loadDemoShow", "artnet.demoShowLoaded", "artnet.demoShowError", "artnet.showImportError",
     "artnet.importAnzheeBtn", "artnet.importLumaBtn",
     "wizard.step3.title", "wizard.step3.intro", "wizard.step3.ready.badge", "wizard.step3.checkConnection",
@@ -55,8 +55,8 @@ test("the MA2 finish status and Art-Net empty-hall card follow setup state", asy
     const hall = renderHall(empty, { onOpenGuide() {} });
     assert.match(hall, /data-artnet-empty-hall/);
     assert.ok(hall.includes(ru["artnet.emptyHallTitle"]));
-    assert.ok(hall.includes(ru["artnet.loadDemoShow"]));
-    assert.equal([...hall.matchAll(/type="file"/g)].length, 2);
+    assert.ok(hall.includes(ru["artnet.emptyHallDemo"]));
+    assert.equal([...hall.matchAll(/type="file"/g)].length, 1);
 
     assert.doesNotMatch(renderHall({ ...empty, config: null }), /data-artnet-empty-hall/);
     assert.doesNotMatch(renderHall({ ...empty, status: { driver: "ma2" } }), /data-artnet-empty-hall/);

@@ -89,11 +89,11 @@
  .layout-workspace {grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(360px,60vh) auto;overflow:visible;}
  .layout-inspector {overflow:visible;}
 }
-.workspace:has(> .page-layout) {height:calc(100dvh - var(--global-bar-height) - var(--bottom-nav-height, 0px));display:flex;flex-direction:column;}
+.workspace:has(> .page-layout) {height:100%;display:flex;flex-direction:column;}
 .workspace:has(> .page-layout) > .global-bar {flex-shrink:0;}
 .workspace > .page-layout {flex:1;}
 .layout-canvas .local-detail {top:12px;bottom:auto;left:12px;max-height:calc(100% - 100px);overflow:auto;}
-@media (max-width:760px) {.workspace:has(> .page-layout) {height:auto;min-height:calc(100dvh - var(--global-bar-height) - var(--bottom-nav-height, 0px));}}
+@media (max-width:760px) {.workspace:has(> .page-layout) {height:auto;min-height:100%;}}
 .layout-fields > .layout-form-actions {position:sticky;bottom:0;background:var(--panel);padding:10px 0 4px;margin-top:4px;z-index:1;border-top:1px solid var(--line);}
 .layout-inspector .layout-fields {gap:10px;}
 .layout-inspector fieldset {gap:8px;}

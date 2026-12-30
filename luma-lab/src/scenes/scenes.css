@@ -1,11 +1,14 @@
 .scenes-toolbar-row { min-width: 0; }
 .scenes-heading h1 { margin: 0; font-size: 22px; white-space: nowrap; }
 .scenes-heading h1 span { color: var(--sub); font-variant-numeric: tabular-nums; }
-.scenes-create-trigger { min-height: 36px; border: 1px solid var(--line); border-radius: 8px; padding: 0 12px; background: var(--panel); color: var(--text); cursor: pointer; }
-.scenes-create-menu { display: grid; gap: 6px; }
+.scenes-create-trigger { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; border: 1px solid transparent; border-radius: 8px; padding: 0 14px; background: var(--accent); color: #12101a; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.scenes-create-trigger:hover { filter: brightness(1.06); }
+.scenes-create-menu { display: grid; gap: 6px; min-width: 0; }
+.scenes-create-menu > button { width: 100%; justify-content: flex-start; white-space: nowrap; }
 .scene-card .scene-launch > .scene-title-row { padding: 0 8px 4px; width: 100%; }
 .scene-card .scene-launch > .scene-title-row b { font-size: 15px; }
 .scene-card.is-delete-mode .scene-title-row { padding-right: 65px; }
+.scene-grid.full { grid-template-columns: repeat(auto-fill, minmax(max(182px, calc((100% - (var(--scene-cols, 8) - 1) * 10px) / var(--scene-cols, 8))), 1fr)); }
 .scene-grid.full .scene-card { min-height: 180px; }
 @media (max-width: 760px) {
   .scenes-heading.section-heading { flex-wrap: wrap; }

@@ -11,6 +11,7 @@ import math
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tarfile
 import time
@@ -54,7 +55,7 @@ from .artnet_shows import (
     save_portable_show,
     save_show_source,
 )
-from .show_transfer import categories, select as select_transfer, merge as merge_transfer
+from .show_transfer import categories, is_chaser, select as select_transfer, merge as merge_transfer
 from .show_adapters import detect_adapter, get_adapter, list_adapters
 from .actions import list_action_specs
 from .commands import FULL, READINESS_ACTIONS, SIMPLE
@@ -137,6 +138,25 @@ _TELEMETRY_KEYS = ("status", "shown", "running")
 
 SCENE_BROADCAST_ACTIONS = frozenset({"scene_go", "scene_off", "scene_fader", "scene_flash_start", "scene_flash_stop",
                                      "scene_flash_ping", "blackout", "blackout_clear"})
+
+
+def _is_loopback_request(request: Request) -> bool:
+    loopback = ("127.0.0.1", "::1", "localhost")
+    forwarded_for = request.headers.get("x-forwarded-for")
+    return (
+        request.client is not None
+        and request.client.host in loopback
+        and (forwarded_for is None or forwarded_for.split(",", 1)[0].strip() in loopback)
+    )
+
+
+def _open_folder_in_os(path: Path) -> None:
+    if sys.platform == "win32":
+        os.startfile(str(path))
+        return
+    opener = "open" if sys.platform == "darwin" else "xdg-open"
+    subprocess.Popen([opener, str(path)], stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def _origin_allowed(headers):
@@ -1295,8 +1315,23 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
         return await asyncio.to_thread(discover_lan_urls, port, bind_host=bind_host)
 
     @app.get("/api/artnet/shows")
-    async def shows_list():
-        return {"current": engine.show_name, "shows": list_saved_shows(library_dir)}
+    async def shows_list(request: Request):
+        return {"current": engine.show_name, "shows": list_saved_shows(library_dir),
+                "shows_dir": str(library_dir.resolve()), "can_open_folder": _is_loopback_request(request)}
+
+    @app.post("/api/artnet/shows/open-folder")
+    async def shows_open_folder(request: Request):
+        if not _is_loopback_request(request):
+            raise HTTPException(403, "Opening the shows folder is only available on this computer")
+        if not _origin_allowed(request.headers):
+            raise HTTPException(403, "Origin not allowed")
+        try:
+            library_dir.mkdir(parents=True, exist_ok=True)
+            path = library_dir.resolve()
+            _open_folder_in_os(path)
+        except OSError as exc:
+            raise HTTPException(500, str(exc)) from exc
+        return {"ok": True, "shows_dir": str(path)}
 
     @app.post("/api/artnet/shows/new")
     async def shows_new(request: Request):
@@ -1468,25 +1503,34 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
             raise HTTPException(404, "Show not found")
         return {"ok": True, "shows": list_saved_shows(library_dir)}
 
-    async def import_show(request: Request, format: str, *, legacy_luma: bool = False):
+    import_errors = (ValueError, KeyError, TypeError, OSError, tarfile.TarError, EOFError)
+
+    async def parse_show_upload(request: Request, format: str, name: str):
+        max_bytes = 50 * 1024 * 1024
         content_length = request.headers.get("content-length")
-        if content_length and content_length.isdigit() and int(content_length) > 50 * 1024 * 1024:
+        if content_length and content_length.isdigit() and int(content_length) > max_bytes:
             raise HTTPException(413, "Show archive exceeds 50 MB limit")
-        raw = await request.body()
-        if len(raw) > 50 * 1024 * 1024:
-            raise HTTPException(413, "Show archive exceeds 50 MB limit")
-        name = request.query_params.get("name")
+        chunks = bytearray()
+        async for chunk in request.stream():
+            chunks.extend(chunk)
+            if len(chunks) > max_bytes:
+                raise HTTPException(413, "Show archive exceeds 50 MB limit")
+        raw = bytes(chunks)
+        adapter = detect_adapter(name, raw) if format == "auto" else get_adapter(format)
+        if not adapter.can_import:
+            raise ValueError(f"Import unsupported for {adapter.id}")
+        options = {}
+        if adapter.id == "anzhee" and "max_scenes" in request.query_params:
+            options["max_scenes"] = int(request.query_params["max_scenes"])
+        filename = name or f"{adapter.id}{adapter.extensions[0]}"
+        plan_data = await asyncio.to_thread(adapter.import_bytes, raw, filename, **options)
+        return adapter, filename, raw, plan_data
+
+    async def import_show(request: Request, format: str, *, legacy_luma: bool = False):
+        name = request.query_params.get("name", "")
         save_copy = request.query_params.get("save", "1") not in {"0", "false"}
         try:
-            adapter = detect_adapter(name or "", raw) if format == "auto" else get_adapter(format)
-            if not adapter.can_import:
-                raise ValueError(f"Import unsupported for {adapter.id}")
-            options = {}
-            if adapter.id == "anzhee":
-                if "max_scenes" in request.query_params:
-                    options["max_scenes"] = int(request.query_params["max_scenes"])
-            filename = name or f"{adapter.id}{adapter.extensions[0]}"
-            plan_data = await asyncio.to_thread(adapter.import_bytes, raw, filename, **options)
+            adapter, _, raw, plan_data = await parse_show_upload(request, format, name)
             if adapter.id == "luma" and name and (not legacy_luma or not plan_data.get("show_name")):
                 plan_data["show_name"] = sanitize_show_name(name)
             include = categories(request.query_params.get("include"))
@@ -1497,8 +1541,8 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
                 plan_data = select_transfer(plan_data, include)
                 imported = {"patch": len(plan_data.get("fixtures", [])), "layout": len(plan_data.get("fixtures", [])) if "layout" in include else 0,
                             "groups": len(plan_data.get("groups", [])),
-                            "scenes": sum(not (s.get("kind", "scene") != "scene" or s.get("effect") or s.get("effects")) for s in plan_data.get("scenes", [])),
-                            "chasers": sum(bool(s.get("kind", "scene") != "scene" or s.get("effect") or s.get("effects")) for s in plan_data.get("scenes", []))}
+                            "scenes": sum(not is_chaser(s) for s in plan_data.get("scenes", [])),
+                            "chasers": sum(is_chaser(s) for s in plan_data.get("scenes", []))}
             else:
                 raise ValueError("Invalid import mode")
             show._validate_universes(plan_data)
@@ -1509,11 +1553,39 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
             if save_copy:
                 save_portable_show(library_dir, prepared.show_name, prepared.export_show())
             show.switch_plan(prepared.plan, persist=save_copy)
-        except (ValueError, KeyError, TypeError, OSError, tarfile.TarError, EOFError) as exc:
+        except import_errors as exc:
             raise HTTPException(400, str(exc)) from exc
         return {"ok": True, "format": adapter.id, "current": engine.show_name, "fixtures": len(engine.fixtures),
                 "groups": len(engine.plan["groups"]), "scenes": len(engine.scenes), "imported": imported,
                 "shows": list_saved_shows(library_dir)}
+
+    @app.post("/api/artnet/shows/import/preview")
+    async def shows_import_preview(request: Request, format: str = "auto", name: str = ""):
+        try:
+            adapter, filename, _, plan_data = await parse_show_upload(request, format, name)
+            show_name = sanitize_show_name(plan_data.get("show_name") or filename)
+            fixtures = plan_data.get("fixtures", [])
+            layout = fixtures or plan_data.get("fixture_layout", [])
+            groups = plan_data.get("groups", [])
+            scenes = plan_data.get("scenes", [])
+            for entries in (fixtures, layout, groups, scenes):
+                if not isinstance(entries, list) or any(not isinstance(entry, dict) for entry in entries):
+                    raise ValueError("Invalid show data")
+            layout_count = sum(f.get("x") is not None or f.get("y") is not None for f in layout)
+            if plan_data.get("has_layout"):
+                layout_count = len(layout)
+            chasers = sum(is_chaser(scene) for scene in scenes)
+        except import_errors as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {
+            "ok": True,
+            "format": adapter.id,
+            "format_label": adapter.label,
+            "show_name": show_name,
+            "counts": {"patch": len(fixtures), "layout": layout_count, "groups": len(groups),
+                       "scenes": len(scenes) - chasers, "chasers": chasers},
+            "has_layout": bool(layout_count or plan_data.get("has_layout")),
+        }
 
     @app.post("/api/artnet/shows/import")
     async def shows_import(request: Request, format: str = "auto"):

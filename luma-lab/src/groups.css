@@ -1,7 +1,7 @@
-.fixtures-workspace {display:grid;grid-template-columns:206px minmax(0,1fr);gap:24px;align-items:start}
+.fixtures-workspace {display:grid;grid-template-columns:228px minmax(0,1fr);gap:24px;align-items:start}
 .fixture-navigation {position:sticky;top:12px;border-right:1px solid var(--line);padding-right:16px;min-width:0;max-height:calc(100vh - 180px);overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 .fixture-navigation>button {width:100%;display:flex;align-items:center;gap:10px;padding:8px 10px;min-height:40px;border:1px solid transparent;border-radius:9px;background:transparent;color:var(--sub);text-align:left;margin-bottom:3px}
-.fixture-navigation>button>span:not(.group-emblem) {flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;font-weight:500}
+.fixture-navigation>button>span:not(.group-emblem) {flex:1;min-width:0;white-space:normal;line-height:1.25;font-size:12px;font-weight:500}
 .fixture-navigation button small {margin-left:auto;color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums;flex:none}
 .fixture-navigation>button[aria-pressed=true] {background:var(--accent-dim);border-color:var(--accent-border);color:var(--accent-strong)}
 .fixture-navigation button:hover:not([aria-pressed=true]) {background:rgba(255,255,255,0.04);color:var(--text)}
@@ -88,5 +88,5 @@
 .group-destinations button:hover {border-color:var(--accent)}
 .group-destinations button>span:nth-child(2) {flex:1;min-width:0;overflow-wrap:anywhere}
 .group-destinations small {display:block;color:var(--muted);font-size:11px;margin-top:5px}
-@media(max-width:1200px) {.fixtures-workspace {grid-template-columns:182px minmax(0,1fr);gap:16px}.fixture-navigation{padding-right:12px}.fixture-catalog .fixture-grid{grid-template-columns:repeat(auto-fill,minmax(205px,1fr))}}
+@media(max-width:1200px) {.fixtures-workspace {grid-template-columns:210px minmax(0,1fr);gap:16px}.fixture-navigation{padding-right:12px}.fixture-catalog .fixture-grid{grid-template-columns:repeat(auto-fill,minmax(205px,1fr))}}
 @media(max-width:900px) {.fixtures-workspace{grid-template-columns:1fr}.fixture-navigation{position:static;display:flex;flex-wrap:wrap;border-right:0;border-bottom:1px solid var(--line);padding:0 0 12px;gap:4px}.fixture-navigation>button{width:auto;max-width:100%;margin:0}.fixture-navigation h3{flex-basis:100%;margin:10px 0 4px}.fixture-navigation>.muted{width:100%;margin:3px 0}.fixture-catalog .catalog-caption{flex-direction:row}.fixture-catalog .fixture-grid{grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}}

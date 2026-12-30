@@ -33,7 +33,8 @@ import ConnectionCenter from "./connection/ConnectionCenter.jsx";
 import ConnectionButton from "./connection/ConnectionButton.jsx";
 import { connectionStatus } from "./connection/status.mjs";
 import { RuntimeContext, useRuntimeMode } from "./connection/useRuntimeMode.jsx";
-import { ArtNetGuideContext } from "./ArtNetSettings.jsx";
+import { ArtNetGuideContext, OpenShowHubContext } from "./ArtNetSettings.jsx";
+import ShowHubDialog from "./shows/ShowHubDialog.jsx";
 import useHotkeys from "./useHotkeys.jsx";
 import { fixtureLockSet, isFixtureLocked } from "./LockedFixturesBanner.jsx";
 import { commonValue, displayValues, rgbToHex, resolveFollowTargets, parseNavState, formatNavHash } from "./model.mjs";
@@ -126,6 +127,12 @@ export default function App() {
   const [guideStep, setGuideStep] = useState(() => liveMode ? null : runtime.resume ? "resume"
     : new URLSearchParams(window.location.search).get("setup") === "1" ? "choose" : null);
   const wizardOpen = guideStep !== null;
+  const [showHub, setShowHub] = useState(null);
+  const openShowHub = (tab, onClose) => setShowHub({ tab, onClose });
+  function closeShowHub() {
+    setShowHub(null);
+    showHub?.onClose?.();
+  }
   const trigger = useRef(null);
   const artNetMode = isArtNetDriver(state.status);
 
@@ -663,12 +670,6 @@ export default function App() {
 
   const planIssue = ["show_mismatch", "show_unbound"].includes(selectionBlock?.code);
   const deskShow = state.status?.readiness?.show?.name;
-  const showMatched = Boolean(deskShow && config?.show && deskShow === config.show);
-  const showLabel = t(deskShow ? "shell.show" : "shell.showPending", {
-    deskShow,
-    planShow: config?.show || "—",
-  });
-  const headerShowText = summary.mode === "ma2" && !showMatched ? showLabel : config?.show || "—";
   const planDecision = planSelection?.state === "operator" ? planSelection : null;
   const planMessage = errorMessage(planDecision || selectionBlock, t);
   const canCreatePlan = planDecision?.code === "plan_missing" && !protectPlan && !bridge.blockReason("show_open_plan");
@@ -722,7 +723,8 @@ export default function App() {
   const shellNotice = blackoutArmed ? (armed ? t("shell.blackoutArmed") : t("shell.blackoutClickArmed")) : markerNotice || (planNotice && planNotice.name === config?.show ? t("shell.planLoaded", { deskShow: planNotice.name }) : "");
 
   return (
-    <RuntimeContext.Provider value={{ ...runtime, summary, openCenter: () => openGuide() }}>
+    <RuntimeContext.Provider value={{ ...runtime, summary: { ...summary, selectedMode: runtime.selectedMode }, openCenter: () => openGuide() }}>
+    <OpenShowHubContext.Provider value={artNetMode && !liveMode ? openShowHub : null}>
     <div
       ref={inspectorSize.shell}
       className={liveMode ? "shell app-shell--live" : "shell"}
@@ -730,7 +732,7 @@ export default function App() {
       data-ui-density={uiPrefs.uiDensity}
     >
       {/* Unified Studio Top Bar (56px, full-width, centered navigation on >= 960px) */}
-      {liveMode ? <LiveTopBar summary={summary} onOpenConnection={() => openGuide()} state={state} page={page} onNavigate={setPage}
+      {liveMode ? <LiveTopBar summary={{ ...summary, selectedMode: runtime.selectedMode }} onOpenConnection={() => openGuide()} state={state} page={page} onNavigate={setPage}
         statusArea={<StatusArea alerts={shellAlerts} notice={shellNotice} />} activeOutputCount={output.badgeCount} activeOutputScenes={activeCueCount} activeOutputManual={output.manualAvailable ? output.manualFixtures.length : null} activeOutputTone={activeOutputTone}
         activeDrawerOpen={activeDrawerOpen} onOpenActiveDrawer={toggleActiveDrawer}
         deskPageId={deskPageId} onDeskPageChange={setDeskPageId}
@@ -750,14 +752,7 @@ export default function App() {
             </div>
             <strong className="top-brand-name">LUMA</strong>
           </div>
-          <ConnectionButton summary={summary} onOpen={() => openGuide()} />
-          <span
-            tabIndex={0}
-            className={`show-name ${showMatched ? "matched" : ""}`}
-            title={showMatched ? `${showLabel} · ${t("shell.showMatched")}` : showLabel}
-          >
-            {headerShowText}
-          </span>
+          <ConnectionButton summary={{ ...summary, selectedMode: runtime.selectedMode }} onOpen={() => openGuide()} />
           <span className="shell-protect-slot">{state.status?.safety?.protect_desk && (
             <span className="show-dirty-pill readonly" title={t("settings.flagDesc.protect_desk")}>
               <span>{t("shell.protectDeskBadge")}</span>
@@ -810,7 +805,8 @@ export default function App() {
               </button>
             );
           })}
-        </nav>} controls={<div className="global-actions">
+        </nav>} entry={<Button className="prep-live-entry" size="sm" variant="primary" label={t("desk.live")}
+          title={t("desk.enterLive")} isDisabled={!!draft} onClick={enterLive} />} controls={<div className="global-actions">
           <StatusArea alerts={shellAlerts} notice={shellNotice} />
           <button
             type="button"
@@ -898,17 +894,6 @@ export default function App() {
             </span>
             <kbd>B</kbd>
           </button>
-          <Button className="prep-live-entry" size="sm" variant="primary" label={t("desk.live")}
-            title={t("desk.enterLive")} isDisabled={!!draft} onClick={enterLive} />
-          <details className="shell-more"><summary>{t("shell.more")}</summary><IconButton
-            className="header-help-btn"
-            variant="ghost"
-            size="sm"
-            label={t("common.shortcuts")}
-            tooltip={t("common.shortcuts")}
-            icon={<span className="help-qmark" aria-hidden="true">?</span>}
-            onClick={() => setModal("shortcuts")}
-          /></details>
         </div>} />}
 
       <div
@@ -1445,9 +1430,13 @@ export default function App() {
         </Modal>
       )}
 
+      <ShowHubDialog open={artNetMode && !liveMode && showHub !== null} initialTab={showHub?.tab}
+        state={state} t={t} onClose={closeShowHub} />
+
       {wizardOpen && <ConnectionCenter state={state} initial={guideStep} live={liveMode}
         onClose={closeWizard} onNavigate={navigateFromGuide} />}
     </div>
+    </OpenShowHubContext.Provider>
     </RuntimeContext.Provider>
   );
 }

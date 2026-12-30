@@ -19,6 +19,8 @@ async function request(path, signal, options = {}) {
 export function useRuntimeMode(state) {
   const isLocal = localComputer(window.location.hostname);
   const [info, setInfo] = useState(null);
+  const [selectedMode, setSelectedMode] = useState(() => { try { return localStorage.getItem("luma.connection.selectedMode"); } catch { return null; } });
+  const selectMode = mode => { setSelectedMode(mode); try { localStorage.setItem("luma.connection.selectedMode", mode); } catch {} };
   const [loading, setLoading] = useState(true);
   const [problem, setProblem] = useState("");
   const [feedback, setFeedback] = useState("");
@@ -100,6 +102,7 @@ export function useRuntimeMode(state) {
         method: "POST", headers: { "Content-Type": "application/json", "X-Stop": "1" },
         ...(target ? { body: JSON.stringify({ mode: target, restart: true }) } : {}),
       });
+      if (target) selectMode(target);
       base = data.instance || base;
       if (target) {
         pending.current = { target, base };
@@ -146,5 +149,5 @@ export function useRuntimeMode(state) {
     return null;
   }
 
-  return { info, isLocal, loading, problem, feedback, busy, refresh, restart, networkDirty, setNetworkDirty, resume };
+  return { selectedMode, selectMode, info, isLocal, loading, problem, feedback, busy, refresh, restart, networkDirty, setNetworkDirty, resume };
 }

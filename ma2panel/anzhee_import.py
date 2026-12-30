@@ -206,7 +206,10 @@ def _scenes(read, fixtures, limit):
 def _archive_reader(archive):
     members = {str(Path(m.name)): m for m in archive if m.isfile()}
 
+    total_bytes = 0
+
     def read(name, default=None):
+        nonlocal total_bytes
         if name not in members:
             if default is None:
                 raise ValueError(f"Missing {name}")
@@ -214,6 +217,9 @@ def _archive_reader(archive):
         member = members[name]
         if member.size > 16 * 1024 * 1024:
             raise ValueError(f"Archive member {name} exceeds size limit")
+        total_bytes += member.size
+        if total_bytes > 64 * 1024 * 1024:
+            raise ValueError("Archive extracted content exceeds size limit")
         with archive.extractfile(member) as stream:
             return json.load(stream)
 

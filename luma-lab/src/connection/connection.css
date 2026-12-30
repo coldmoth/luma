@@ -26,9 +26,6 @@ button.connection-button {
 @media (max-width: 1800px) {
   .global-left:has(.connection-button) .top-brand { display: none; }
 }
-@media (min-width: 960px) and (max-width: 1535px) {
-  .global-bar:has(.connection-button) .active-drawer-trigger-label { display: none; }
-}
 @media (max-width: 1180px) {
   .global-left:has(.connection-button) .show-name { display: none; }
   button.connection-button { padding-inline: 4px; width: 118px; }

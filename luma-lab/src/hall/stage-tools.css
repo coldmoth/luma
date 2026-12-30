@@ -1,0 +1,27 @@
+.stage-card > .stage-floating-top.stage-tool-strip {
+  position: static;
+  z-index: auto;
+  display: flex;
+  flex: none;
+  justify-content: safe flex-end;
+  min-width: 0;
+  padding: 6px 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.stage-tool-strip > * {
+  flex: none;
+}
+
+.stage-card.stage-hall,
+.stage-card.stage-editing {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.stage-card > .stage-viewport {
+  flex: 1;
+  min-height: 0;
+}

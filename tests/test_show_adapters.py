@@ -8,10 +8,11 @@ import tarfile
 from fastapi.testclient import TestClient
 import pytest
 
+from ma2panel import artnet_server
 from ma2panel.anzhee_export import export_anzhee_show
 from ma2panel.anzhee_import import parse_anzhee_show
 from ma2panel.artnet_server import create_artnet_app
-from ma2panel.artnet_shows import default_empty_plan, find_show_source, save_show_source
+from ma2panel.artnet_shows import default_empty_plan, find_show_source, save_portable_show, save_show_source
 from ma2panel.show_adapters import detect_adapter, get_adapter, list_adapters
 
 
@@ -177,6 +178,88 @@ def test_new_items_skip_partially_occupied_pages(base):
     assert [entry["slot"] for entry in report["added"]] == [*range(10, 20), 30, 31]
 
 
+def test_luma_import_preview(tmp_path):
+    app = create_artnet_app(default_empty_plan("Start"), dry_run=True, shows_dir=tmp_path / "shows")
+    plan = {
+        "show_name": "Indoor & Outdoor",
+        "fixtures": [{"id": 1, "x": 0, "y": 0}, {"id": 2, "x": 0.5}, {"id": 3}],
+        "groups": [{"id": "all", "fixtures": [1, 2, 3]}],
+        "scenes": [{}, {"kind": "scene"}, {"kind": "chaser"}, {"effect": {"type": "rainbow"}},
+                   {"effects": [{"type": "rainbow"}]}],
+    }
+    with TestClient(app) as client:
+        response = client.post("/api/artnet/shows/import/preview", params={"name": "upload.luma.json"}, json=plan)
+        assert response.status_code == 200, response.text
+        assert response.json() == {
+            "ok": True, "format": "luma", "format_label": "LUMA (.luma.json)",
+            "show_name": "Indoor _ Outdoor", "has_layout": True,
+            "counts": {"patch": 3, "layout": 2, "groups": 1, "scenes": 2, "chasers": 3},
+        }
+
+        response = client.post("/api/artnet/shows/import/preview", params={"name": "Virtual.luma.json"},
+                               json={"fixtures": [], "fixture_layout": [{"id": 1, "x": 0, "y": 0}]})
+        assert response.status_code == 200, response.text
+        assert response.json()["show_name"] == "Virtual"
+        assert response.json()["counts"]["layout"] == 1
+        assert response.json()["has_layout"] is True
+
+
+def test_anzhee_import_preview_is_read_only(base, tmp_path, monkeypatch):
+    path, _ = base
+    plan = parse_anzhee_show(path)
+    plan["fixtures"][0].update(x=0.25, y=0.75)
+    plan["groups"] = [{"id": "spots", "label": "Spots", "fixtures": [1]}]
+    raw, _ = export_anzhee_show(plan)
+    library = tmp_path / "shows"
+    state_path = tmp_path / "state.json"
+    app = create_artnet_app(plan, dry_run=True, shows_dir=library, state_path=state_path)
+    api = "/api/artnet/shows"
+    engine, show = app.state.engine, app.state.show
+
+    def reject_switch(*args, **kwargs):
+        pytest.fail("Import preview switched the active show")
+
+    monkeypatch.setattr(show, "switch_plan", reject_switch)
+    with TestClient(app) as client:
+        engine.save()
+        active_plan = engine.plan
+        active_show = client.get(api + "/export").json()
+        persisted = state_path.read_bytes()
+        library_paths = sorted(library.rglob("*"))
+        version = show.version
+
+        response = client.post(api + "/import/preview", params={"name": "Preview.pro"}, content=raw)
+        assert response.status_code == 200, response.text
+        assert response.json() == {
+            "ok": True, "format": "anzhee", "format_label": "Anzhee Eventure (.pro)",
+            "show_name": "Preview", "has_layout": True,
+            "counts": {"patch": 1, "layout": 1, "groups": 1, "scenes": 2, "chasers": 1},
+        }
+
+        response = client.post(api + "/import/preview", params={"format": "anzhee", "max_scenes": 2},
+                               content=path.read_bytes())
+        assert response.status_code == 200, response.text
+        assert response.json()["counts"] == {"patch": 1, "layout": 1, "groups": 0, "scenes": 1, "chasers": 1}
+        assert engine.plan is active_plan and show.version == version
+        assert client.get(api + "/export").json() == active_show
+        assert state_path.read_bytes() == persisted
+        assert sorted(library.rglob("*")) == library_paths
+
+
+@pytest.mark.parametrize(("name", "raw"), [
+    ("", b"unrecognized"),
+    ("broken.pro", b"corrupt archive"),
+    ("broken.luma.json", b'{"fixtures": ['),
+    ("broken.luma.json", b'{"fixtures": [null]}'),
+])
+def test_import_preview_rejects_invalid_files(tmp_path, name, raw):
+    app = create_artnet_app(default_empty_plan("Start"), dry_run=True, shows_dir=tmp_path / "shows")
+    with TestClient(app) as client:
+        response = client.post("/api/artnet/shows/import/preview", params={"name": name}, content=raw)
+        assert response.status_code == 400
+        assert response.json()["detail"]
+
+
 def test_show_api(base, tmp_path):
     path, _ = base
     library = tmp_path / "shows"
@@ -235,6 +318,84 @@ def test_show_api(base, tmp_path):
         assert old_import.json()["current"] == "Event"
         assert client.post(api + "/switch", json={"name": "Renamed"}).json()["ok"]
         assert client.get(api + "/export?format=anzhee").status_code == 200
+
+
+@pytest.mark.parametrize(("host", "forwarded", "allowed"), [
+    ("127.0.0.1", None, True),
+    ("::1", None, True),
+    ("localhost", " ::1 , 192.0.2.1", True),
+    ("192.0.2.1", None, False),
+    ("192.0.2.1", "127.0.0.1", False),
+    ("127.0.0.1", "192.0.2.1, 127.0.0.1", False),
+    ("127.0.0.1", "", False),
+])
+def test_shows_folder_api(tmp_path, monkeypatch, host, forwarded, allowed):
+    library = tmp_path / "nested" / "shows"
+    app = create_artnet_app(default_empty_plan("Start"), dry_run=True, shows_dir=library)
+    opened = []
+
+    def open_folder(path):
+        assert path.is_dir()
+        opened.append(path)
+
+    monkeypatch.setattr(artnet_server, "_open_folder_in_os", open_folder)
+    headers = {} if forwarded is None else {"x-forwarded-for": forwarded}
+    api = "/api/artnet/shows"
+    with TestClient(app, client=(host, 50000), headers=headers) as client:
+        listing = client.get(api)
+        assert listing.json() == {"current": "Start", "shows": [],
+                                  "shows_dir": str(library.resolve()), "can_open_folder": allowed}
+        assert not library.exists()
+        response = client.post(api + "/open-folder")
+        if allowed:
+            assert response.status_code == 200
+            assert response.json() == {"ok": True, "shows_dir": str(library.resolve())}
+            assert opened == [library.resolve()]
+        else:
+            assert response.status_code == 403
+            assert response.json()["detail"] == "Opening the shows folder is only available on this computer"
+            assert not opened
+            assert not library.exists()
+
+
+def test_open_shows_folder_reports_os_error(tmp_path, monkeypatch):
+    def unavailable(_path):
+        raise OSError("Opener unavailable")
+
+    monkeypatch.setattr(artnet_server, "_open_folder_in_os", unavailable)
+    app = create_artnet_app(default_empty_plan("Start"), dry_run=True, shows_dir=tmp_path / "shows")
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        response = client.post("/api/artnet/shows/open-folder")
+        assert response.status_code == 500
+        assert response.json()["detail"] == "Opener unavailable"
+
+
+def test_open_shows_folder_rejects_cross_origin_post(tmp_path):
+    library = tmp_path / "shows"
+    app = create_artnet_app(default_empty_plan("Start"), dry_run=True, shows_dir=library)
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        response = client.post("/api/artnet/shows/open-folder", headers={"origin": "https://example.test"})
+        assert response.status_code == 403
+        assert response.json()["detail"] == "Origin not allowed"
+        assert not library.exists()
+
+
+def test_delete_saved_show_preserves_active_show(tmp_path):
+    library = tmp_path / "shows"
+    plan = default_empty_plan("Start")
+    active = save_portable_show(library, "Start", plan)
+    inactive = save_portable_show(library, "Spare show", plan)
+    app = create_artnet_app(plan, dry_run=True, shows_dir=library)
+    api = "/api/artnet/shows"
+    with TestClient(app) as client:
+        assert client.delete(api + "/Start").status_code == 400
+        removed = client.delete(api + "/Spare%20show")
+        assert removed.status_code == 200
+        assert removed.json()["ok"]
+        assert [show["name"] for show in removed.json()["shows"]] == ["Start"]
+        assert active.is_file() and not inactive.exists()
+        assert client.get(api).json()["current"] == "Start"
+        assert client.delete(api + "/Spare%20show").status_code == 404
 
 
 def test_source_paths_are_confined(tmp_path):

@@ -20,7 +20,7 @@ dist/
 config.json
 settings.json
 .settings-transaction.json
-shows/
+/shows/
 field-data/
 diag/
 previous/

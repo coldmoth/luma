@@ -1,7 +1,10 @@
 import StageTools from "./hall/StageTools.jsx";
 import { fitHallViewBox, hallViewportBounds } from "./hall/viewport.mjs";
-import { visibleHallBeamTarget } from "./beam3d.mjs";
-import { strobeFlashFactor, strobePercentToHz } from "./strobe.mjs";
+import { buildBeamModels } from "./hall/beams.mjs";
+import { HallBeamDefs, HallBeamsLayer } from "./hall/HallBeamsLayer.jsx";
+import HallFixturesLayer, { sizes } from "./hall/HallFixturesLayer.jsx";
+import { extractActiveEffects, resolveLiveEffectMode } from "./hall/liveEffects.mjs";
+import { useHallLiveLoop } from "./hall/useHallLiveLoop.js";
 import { useLanguage } from "./Language.jsx";
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
@@ -30,22 +33,11 @@ import {
   visibleLitColor,
   displayValues,
   clamp,
-  headBeamGeometry,
   calibratedHeadIds,
   DEFAULT_HALL,
   isOrbitModifier,
   orbitModifierLabel,
 } from "./model.mjs";
-
-const sizes = {
-  head: [24, 24],
-  par: [18, 18],
-  bar: [34, 8],
-  fresnel: [22, 22],
-  profile: [24, 24],
-  washer: [24, 20],
-  generic: [20, 20],
-};
 
 const ZOOM_MIN = 0.5;
 const ZOOM_MAX = 4;
@@ -139,7 +131,6 @@ export default function Stage({
   const [viewOpen, setViewOpen] = useState(false);
   const [candidate, setCandidate] = useState(null);
   const [viewportSize, setViewportSize] = useState([0, 0]);
-  const [strobeNowMs, setStrobeNowMs] = useState(0);
 
   const groupPopupId = useId();
   const groupToggle = useRef(null);
@@ -164,6 +155,7 @@ export default function Stage({
   camera3DRef.current = camera3D;
 
   const svg = useRef(null);
+  const readbacks = useRef(new Map());
   const viewport = useRef(null);
   const geometry = useRef(null);
   const detailOpener = useRef(null);
@@ -351,30 +343,6 @@ export default function Stage({
     }
     return base;
   }
-
-  const strobeFactors = new Map();
-  if (!blackoutActive) {
-    for (const f of positioned) {
-      const live = state.live?.[f.id];
-      const shown = state.shown?.[f.id];
-      if (f.missing || (live?.muted ?? shown?.muted)) continue;
-      const v = values(f);
-      if (!(v.dim > 0)) continue;
-      const hz = strobePercentToHz(live?.strobe ?? shown?.strobe ?? v.strobe);
-      if (hz > 0) strobeFactors.set(f.id, strobeFlashFactor(hz, strobeNowMs));
-    }
-  }
-  const hasActiveStrobe = strobeFactors.size > 0;
-  useEffect(() => {
-    if (!hasActiveStrobe) return;
-    let frame;
-    const tick = (nowMs) => {
-      setStrobeNowMs(nowMs);
-      frame = requestAnimationFrame(tick);
-    };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [hasActiveStrobe]);
 
   function cancelGesture() {
     const d = drag.current;
@@ -1043,160 +1011,48 @@ export default function Stage({
     );
   }
 
-  const stageCenter = p(stageGeom.center[0], stageGeom.center[1], 0);
-  const beamModels =
-    beams && !blackoutActive
-      ? positioned
-          .map((f) => {
-            const v = values(f);
-            const kind = visuals[f.id] || fixtureKind(f);
-            if (typeof v.dim !== "number" || v.dim <= 0 || f.missing) return null;
-            const shownF = effectiveFixture(f);
-            const fz = fixtureZOf(shownF);
-            const [floorX, floorY] = p(shownF.x, shownF.y, 0);
-            const [sx, sy] = is3D ? p(shownF.x, shownF.y, fz) : [floorX, floorY];
-            const color = visibleLitColor(v.rgb);
-            const level = clamp(v.dim / 100, 0, 1) * (strobeFactors.get(f.id) ?? 1);
-            const staleFactor = v.source === "last" ? 0.34 : 1;
+  const baseValuesById = Object.fromEntries(positioned.map((f) => {
+    const v = values(f);
+    const live = state.live?.[f.id];
+    const shown = state.shown?.[f.id];
+    return [f.id, { ...v, strobe: live?.strobe ?? shown?.strobe ?? v.strobe, muted: live?.muted ?? shown?.muted ?? v.muted ?? f.muted }];
+  }));
+  const { effects: activeEffects, affectedFixtureIds } = useMemo(
+    () => extractActiveEffects(state, fixtures),
+    [state.config, state.running, state.running_meta, state.panel_running, state.faders, state.flashing, fixtures],
+  );
+  const mode = resolveLiveEffectMode(state);
+  const transitionFixtureIds = new Set();
+  if (mode === "ma2" && !blackoutActive) {
+    for (const [id, readback] of readbacks.current) {
+      if (readback.target.dim > 0 || readback.from?.dim > 0) transitionFixtureIds.add(id);
+    }
+  }
+  const beamModels = buildBeamModels({
+    beams, blackoutActive, fixtures: positioned, baseValuesById,
+    activeEffectFixtureIds: mode === "ma2" ? new Set() : affectedFixtureIds,
+    transitionFixtureIds, visuals, effectiveFixture, fixtureZOf, p, is3D, top, hall, camera, stageGeom,
+    tilt: state.config?.attrs?.tilt, headDirection,
+  });
+  const beamMaxOpacityById = new Map(beamModels.map(({ id, maxOpacity }) => [String(id), maxOpacity]));
+  useHallLiveLoop(svg, readbacks, {
+    fixtures: positioned, baseValuesById, beamMaxOpacityById, activeEffects,
+    affectedFixtureIds, bpm: state.bpm, blackoutActive, mode,
+  });
 
-            if (kind === "bar") {
-              const baseAngle = fixtureAngle(shownF, kind, hall);
-              const washAngle =
-                (Number.isFinite(shownF.rot)
-                  ? baseAngle
-                  : baseAngle === 90 && shownF.x < 0.5
-                    ? -90
-                    : baseAngle === 0 && shownF.y > 0.5
-                      ? 180
-                      : baseAngle) + (is3D ? camera.yaw : 0);
-              return {
-                id: f.id,
-                mode: "bar",
-                sx,
-                sy,
-                color,
-                opacity: level * 0.8 * staleFactor,
-                washAngle,
-              };
-            }
+  function fixtureScreenAngle(f, kind, v) {
+    const headDir = !editing && kind === "head" ? headDirection(f, v) : null;
+    return (headDir != null ? (headDir * 180) / Math.PI + 90 : fixtureAngle(f, kind, hall)) + (is3D ? camera.yaw : 0);
+  }
 
-            if (kind === "head") {
-              if (v.pan == null || v.tilt == null) return null;
-              const direction = headDirection(shownF, v);
-              if (direction == null) return null;
-              const tiltSpec = state.config?.attrs?.tilt || { min: -135, max: 135 };
-              const tiltSpan = (tiltSpec.max ?? 135) - (tiltSpec.min ?? -135);
-              const tiltDeg =
-                tiltSpan !== 0
-                  ? (tiltSpec.min ?? -135) + (clamp(v.tilt, 0, 100) / 100) * tiltSpan
-                  : ((clamp(v.tilt, 0, 100) - 50) / 50) * 135;
-              const absDeg = Math.abs(tiltDeg);
-              const hit = visibleHallBeamTarget({ origin: { x: shownF.x, y: shownF.y, z: fz }, directionRad: direction, tiltDeg, hall });
-              if (!hit) return null;
-              const [tx, ty] = p(hit.x, hit.y, hit.z);
-              const floorSpotOpacity = 1;
-              const zoomNorm = typeof v.zoom === "number" ? clamp(v.zoom, 0, 100) / 100 : 0.35;
-              const dist = Math.hypot(tx - sx, ty - sy);
-              const startHalf = 2.8 + zoomNorm * 5.2;
-              const endHalf = clamp(9 + zoomNorm * 34 + dist * (0.05 + zoomNorm * 0.14), 9, 50);
-              const blur = Number((1.6 + zoomNorm * 8.4).toFixed(2));
-              const zoomDiffusion = 1 - zoomNorm * 0.24;
-              const upwardFade = absDeg > 90 ? 1 - clamp((absDeg - 90) / 60, 0, 0.32) : 1;
-              const geom = headBeamGeometry(sx, sy, tx, ty, { startHalf, endHalf });
-              const spotRadius = Math.round(geom ? geom.r1 : 10 + zoomNorm * 22);
-              return {
-                id: f.id,
-                mode: "head",
-                sx,
-                sy,
-                tx,
-                ty,
-                spotRadius,
-                floorSpotOpacity,
-                blur,
-                color,
-                opacity: level * 0.84 * zoomDiffusion * upwardFade * staleFactor,
-                geom,
-              };
-            }
-
-            // Static fixtures: PAR, Fresnel, Washer, Profile, Generic
-            const wDir = Number.isFinite(shownF.rot)
-              ? ((shownF.rot - 90) * Math.PI) / 180
-              : Math.atan2(
-                  (stageGeom.center[1] - shownF.y) * (hall?.d || 24),
-                  (stageGeom.center[0] - shownF.x) * (hall?.w || 18),
-                );
-            const dir = Number.isFinite(shownF.rot)
-              ? ((shownF.rot - 90) * Math.PI) / 180
-              : Math.atan2(stageCenter[1] - sy, stageCenter[0] - sx);
-            const ux = Math.cos(dir);
-            const uy = Math.sin(dir);
-            if (kind === "profile") {
-              let tx, ty;
-              if (is3D) {
-                [tx, ty] = p(
-                  clamp(shownF.x + (Math.cos(wDir) * 3.5) / (hall?.w || 18), 0.01, 0.99),
-                  clamp(shownF.y + (Math.sin(wDir) * 3.5) / (hall?.d || 24), 0.01, 0.99),
-                  0,
-                );
-              } else {
-                tx = sx + ux * 76;
-                ty = sy + uy * 76;
-              }
-              const geom = headBeamGeometry(sx, sy, tx, ty, { startHalf: 4.5, endHalf: 19 });
-              if (!geom) return null;
-              return {
-                id: f.id,
-                mode: "profile",
-                sx,
-                sy,
-                tx,
-                ty,
-                color,
-                opacity: level * 0.68 * staleFactor,
-                geom,
-              };
-            }
-
-            const haloRadius = kind === "washer" ? 44 : kind === "fresnel" ? 40 : 35;
-            const puffDist = kind === "washer" ? 50 : kind === "fresnel" ? 54 : 46;
-            let tx, ty, cx, cy;
-            if (is3D) {
-              const throwM = kind === "washer" ? 2.4 : kind === "fresnel" ? 2.6 : 2.1;
-              [tx, ty] = p(
-                clamp(shownF.x + (Math.cos(wDir) * throwM) / (hall?.w || 18), 0.01, 0.99),
-                clamp(shownF.y + (Math.sin(wDir) * throwM) / (hall?.d || 24), 0.01, 0.99),
-                0,
-              );
-              cx = tx;
-              cy = ty;
-            } else {
-              tx = sx + ux * puffDist;
-              ty = sy + uy * puffDist;
-              cx = sx + ux * 12;
-              cy = sy + uy * 12;
-            }
-            const geom = headBeamGeometry(sx, sy, tx, ty, {
-              startHalf: kind === "washer" ? 10 : 7,
-              endHalf: kind === "washer" ? 28 : 23,
-            });
-            return {
-              id: f.id,
-              mode: "wash",
-              sx,
-              sy,
-              cx,
-              cy,
-              haloRx: haloRadius,
-              haloRy: top ? haloRadius : Math.round(haloRadius * 0.72),
-              color,
-              opacity: level * 0.74 * staleFactor,
-              geom,
-            };
-          })
-          .filter(Boolean)
-      : [];
+  function rotateWithKey(e, f, angle) {
+    if (!locked && ["ArrowLeft", "ArrowDown", "ArrowRight", "ArrowUp"].includes(e.key)) {
+      e.preventDefault();
+      e.stopPropagation();
+      const delta = (e.key === "ArrowLeft" || e.key === "ArrowDown" ? -1 : 1) * (e.shiftKey ? 0.1 : 15);
+      onPlace?.({ id: f.id, x: f.x, y: f.y, rot: Math.round(((angle + delta + 360) % 360) * 10) / 10 });
+    }
+  }
 
   return (
     <section
@@ -1518,66 +1374,8 @@ export default function Stage({
               <stop stopColor="var(--elev)" />
               <stop offset="1" stopColor="var(--panel)" />
             </linearGradient>
-            <filter id="beamBlur" x="-60%" y="-60%" width="220%" height="220%">
-              <feGaussianBlur stdDeviation="3.2" />
-            </filter>
-            <filter id="washBlur" x="-70%" y="-70%" width="240%" height="240%">
-              <feGaussianBlur stdDeviation="4.4" />
-            </filter>
-            <filter id="barWashBlur" x="-50%" y="-50%" width="200%" height="200%">
-              <feGaussianBlur stdDeviation="2.6" />
-            </filter>
-            <filter id="barSoftBlur" x="-50%" y="-50%" width="200%" height="200%">
-              <feGaussianBlur stdDeviation="3.2" />
-            </filter>
-            {positioned.map((f) => {
-              const rgb = values(f).rgb;
-              const c = rgb ? rgbToHex(rgb) : "var(--text)";
-              return (
-                <React.Fragment key={f.id}>
-                  <linearGradient id={`bar-wash-${f.id}`} x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor={c} stopOpacity="0.68" />
-                    <stop offset="38%" stopColor={c} stopOpacity="0.26" />
-                    <stop offset="76%" stopColor={c} stopOpacity="0.06" />
-                    <stop offset="100%" stopColor={c} stopOpacity="0" />
-                  </linearGradient>
-                  <radialGradient id={`spot-${f.id}`} cx="50%" cy="50%" r="50%">
-                    <stop offset="0%" stopColor={c} stopOpacity="0.52" />
-                    <stop offset="48%" stopColor={c} stopOpacity="0.18" />
-                    <stop offset="100%" stopColor={c} stopOpacity="0" />
-                  </radialGradient>
-                </React.Fragment>
-              );
-            })}
-            {beamModels.map((item) => {
-              if (!item.geom && item.mode !== "head") return null;
-              const isWash = item.mode === "wash";
-              return (
-                <React.Fragment key={`beam-defs-${item.id}`}>
-                  {item.mode === "head" && (
-                    <filter id={`head-blur-${item.id}`} x="-90%" y="-90%" width="280%" height="280%">
-                      <feGaussianBlur stdDeviation={item.blur ?? 3.2} />
-                    </filter>
-                  )}
-                  {item.geom && (
-                    <linearGradient
-                      id={`beam-${item.id}`}
-                      gradientUnits="userSpaceOnUse"
-                      x1={item.geom.grad.x1}
-                      y1={item.geom.grad.y1}
-                      x2={item.geom.grad.x2}
-                      y2={item.geom.grad.y2}
-                    >
-                      <stop offset="0%" stopColor={item.color} stopOpacity={isWash ? "0.42" : "0.68"} />
-                      <stop offset="44%" stopColor={item.color} stopOpacity={isWash ? "0.15" : "0.26"} />
-                      <stop offset="80%" stopColor={item.color} stopOpacity={isWash ? "0.04" : "0.08"} />
-                      <stop offset="100%" stopColor={item.color} stopOpacity="0" />
-                    </linearGradient>
-                  )}
-                </React.Fragment>
-              );
-            })}
           </defs>
+          <HallBeamDefs {...{ positioned, baseValuesById, beamModels }} />
           <g
             ref={geometry}
             data-hall-geometry
@@ -1832,400 +1630,13 @@ export default function Stage({
                 })}
               </g>
             )}
-            <g pointerEvents="none">
-              {beamModels.map((item) => {
-                if (item.mode === "bar") {
-                  return (
-                    <g
-                      data-bar-glow={item.id}
-                      key={item.id}
-                      transform={`translate(${item.sx} ${item.sy}) rotate(${item.washAngle})`}
-                      opacity={item.opacity}
-                    >
-                      <path
-                        d="M -17 2 L 17 2 L 30 56 Q 0 64 -30 56 Z"
-                        fill={`url(#bar-wash-${item.id})`}
-                        filter="url(#barWashBlur)"
-                      />
-                      <rect
-                        x="-16"
-                        y="-2.5"
-                        width="32"
-                        height="5"
-                        rx="2.5"
-                        fill={item.color}
-                        opacity="0.55"
-                        filter="url(#barSoftBlur)"
-                      />
-                    </g>
-                  );
-                }
-
-                if (item.mode === "head" || item.mode === "profile") {
-                  const baseR = item.spotRadius ?? item.geom?.r1 ?? 16;
-                  const spotRx = Math.round(baseR * (top ? 1.08 : 1.24));
-                  const spotRy = Math.round(baseR * (top ? 1.08 : 0.74));
-                  const blurFilter = item.mode === "head" ? `url(#head-blur-${item.id})` : "url(#beamBlur)";
-                  const floorSpot = item.mode === "head" ? (item.floorSpotOpacity ?? 1) : 1;
-                  return (
-                    <g key={item.id} opacity={item.opacity}>
-                      <circle cx={item.sx} cy={item.sy} r="12" fill={`url(#spot-${item.id})`} opacity="0.65" />
-                      {item.geom ? (
-                        <path
-                          data-beam={item.id}
-                          d={item.geom.d}
-                          fill={`url(#beam-${item.id})`}
-                          filter={blurFilter}
-                        />
-                      ) : (
-                        <ellipse
-                          data-beam={item.id}
-                          cx={item.sx}
-                          cy={item.sy}
-                          rx={Math.round(spotRx * 1.15)}
-                          ry={Math.round(spotRy * 1.15)}
-                          fill={`url(#spot-${item.id})`}
-                          filter={blurFilter}
-                        />
-                      )}
-                      {floorSpot > 0 && (
-                        <ellipse
-                          cx={item.tx}
-                          cy={item.ty}
-                          rx={spotRx}
-                          ry={spotRy}
-                          fill={`url(#spot-${item.id})`}
-                          opacity={floorSpot}
-                        />
-                      )}
-                    </g>
-                  );
-                }
-
-                return (
-                  <g key={item.id} data-beam={item.id} opacity={item.opacity}>
-                    <ellipse
-                      cx={item.cx}
-                      cy={item.cy}
-                      rx={item.haloRx}
-                      ry={item.haloRy}
-                      fill={`url(#spot-${item.id})`}
-                    />
-                    {item.geom && (
-                      <path
-                        d={item.geom.d}
-                        fill={`url(#beam-${item.id})`}
-                        filter="url(#washBlur)"
-                        opacity="0.72"
-                      />
-                    )}
-                  </g>
-                );
-              })}
-            </g>
-            {!editing && chaserOverlay?.orderedIds?.length >= 2 && (() => {
-              const pts = chaserOverlay.orderedIds
-                .map((id) => {
-                  const fix = positioned.find((item) => item.id === id);
-                  if (!fix) return null;
-                  const shown = effectiveFixture(fix);
-                  const [x, y] = p(shown.x, shown.y, is3D ? fixtureZOf(shown) : 0);
-                  return { id, x, y };
-                })
-                .filter(Boolean);
-              if (pts.length < 2) return null;
-              const poly = pts.map((pt) => `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(" ");
-              return (
-                <g className="chaser-order-route" data-chaser-route="true" pointerEvents="none">
-                  <polyline
-                    points={poly}
-                    fill="none"
-                    stroke="#38d6c4"
-                    strokeWidth="2"
-                    strokeOpacity="0.72"
-                    strokeDasharray="6 4"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                  {pts.slice(0, -1).map((a, idx) => {
-                    const b = pts[idx + 1];
-                    const dx = b.x - a.x;
-                    const dy = b.y - a.y;
-                    if (Math.hypot(dx, dy) < 18) return null;
-                    const mx = (a.x + b.x) / 2;
-                    const my = (a.y + b.y) / 2;
-                    const deg = (Math.atan2(dy, dx) * 180) / Math.PI;
-                    return (
-                      <polygon
-                        key={`${a.id}-${b.id}`}
-                        points="-4,-3 4,0 -4,3"
-                        fill="#38d6c4"
-                        fillOpacity="0.9"
-                        transform={`translate(${mx.toFixed(1)} ${my.toFixed(1)}) rotate(${deg.toFixed(1)})`}
-                      />
-                    );
-                  })}
-                </g>
-              );
-            })()}
-            {positioned
-              .map((f) => {
-                const shownF = effectiveFixture(f);
-                const fz = fixtureZOf(shownF);
-                const [sx, sy, depth] = p3(shownF.x, shownF.y, is3D ? fz : 0);
-                const [floorX, floorY] = is3D ? p(shownF.x, shownF.y, 0) : [sx, sy];
-                return { f, shownF, fz, sx, sy, floorX, floorY, depth, on: selection.includes(f.id) };
-              })
-              .sort((a, b) => {
-                if (editing && a.on !== b.on) return Number(a.on) - Number(b.on);
-                return b.depth - a.depth || a.f.id - b.f.id;
-              })
-              .map(({ f, shownF, fz, sx, sy, floorX, floorY, on }) => {
-                const kind = visuals[f.id] || fixtureKind(f);
-                const [w, h] = sizes[kind];
-                const liveVal = state.live?.[f.id] ?? state.shown?.[f.id];
-                const locked = !editing && isFixtureLocked(state, f.id, lockedFixtures);
-                const v = values(f);
-                const flashFactor = strobeFactors.get(f.id);
-                const hasZ = Number.isFinite(shownF.z);
-                const rawHit = (touchTarget ? 22 : kind === "par" ? 13 : 16) / editorScale;
-                const hit = editing ? rawHit : Math.min(22, rawHit);
-                const headDir = !editing && kind === "head" ? headDirection(shownF, v) : null;
-                const angle = (headDir != null ? (headDir * 180) / Math.PI + 90 : fixtureAngle(shownF, kind, hall)) + (is3D ? camera.yaw : 0);
-                const isLit = !editing && !f.missing && !blackoutActive && typeof v.dim === "number" && v.dim > 0;
-                const glowColor = visibleLitColor(v.rgb);
-                const hitW = editing || touchTarget ? hit * 2 : kind === "bar" ? 46 : 34;
-                const hitH = editing || touchTarget ? hit * 2 : kind === "bar" ? 22 : 38;
-                const barRad = (angle * Math.PI) / 180;
-                const idY =
-                  kind === "bar"
-                    ? Math.round(Math.abs(Math.sin(barRad)) * (w / 2) + Math.abs(Math.cos(barRad)) * (h / 2) + 12)
-                    : 24;
-                const liftPx = is3D && fz > 0.05 ? Math.max(0, Math.round(floorY - sy)) : 0;
-                const chaserOrderIdx = !editing && Array.isArray(chaserOverlay?.orderedIds)
-                  ? chaserOverlay.orderedIds.indexOf(f.id)
-                  : -1;
-                const chaserInScope = !editing && Array.isArray(chaserOverlay?.scopeIds) && chaserOverlay.scopeIds.includes(f.id);
-                const chaserProbed = !editing && chaserOverlay?.highlightedId === f.id;
-                return (
-                  <React.Fragment key={f.id}>
-                    {is3D && fz > 0.05 && (editing || on) && (
-                      <g data-fixture-drop={f.id} pointerEvents="none">
-                        <line
-                          x1={floorX}
-                          y1={floorY}
-                          x2={sx}
-                          y2={sy}
-                          stroke={on ? "var(--accent-strong)" : "#7dd3fc"}
-                          strokeOpacity={on ? "0.65" : "0.3"}
-                          strokeWidth="1"
-                          strokeDasharray="3 3"
-                        />
-                        <circle
-                          cx={floorX}
-                          cy={floorY}
-                          r="2.2"
-                          fill={on ? "var(--accent-strong)" : "#7dd3fc"}
-                          fillOpacity={on ? "0.8" : "0.42"}
-                        />
-                      </g>
-                    )}
-                    <g
-                      data-fixture={f.id}
-                      data-kind={kind}
-                      data-visual-scale={visualScale}
-                      data-z-lift={liftPx}
-                      data-truss-id={shownF.truss_id || undefined}
-                      data-missing={!editing && f.missing ? "" : undefined}
-                      role="button"
-                      tabIndex={!editing && f.missing ? -1 : 0}
-                      aria-disabled={!editing && (busy || f.missing || !selectable)}
-                      aria-label={`${f.label || f.id}, ID ${f.id}${locked ? `, ${t("fixtureLock.locked")}` : ""}`}
-                      aria-pressed={on}
-                      className={`stage-fixture ${on ? "selected" : ""}${locked ? " is-fixture-locked" : ""}`}
-                      transform={`translate(${sx} ${sy})`}
-                      onClick={(e) => {
-                        if (!editing || e.detail === 0) choose(f, e);
-                      }}
-                      onKeyDown={(e) => {
-                        if (["Enter", " "].includes(e.key)) {
-                          e.preventDefault();
-                          choose(f, e);
-                        }
-                      }}
-                      onPointerDown={(e) => {
-                        if (editing) begin(e, "move", f);
-                      }}
-                    >
-                      <title>
-                        {f.label}
-                        {hasZ ? ` · Z ${shownF.z}m` : ""} ·{" "}
-                        {v.source === "simulation"
-                          ? t("hall.mockModel")
-                          : v.source === "readback"
-                            ? t("hall.readback")
-                            : v.source === "last"
-                              ? t("hall.lastKnown")
-                              : t("evidence.unconfirmed")}
-                      </title>
-                      <g data-fixture-visual transform={visualScale !== 1 ? `scale(${visualScale})` : undefined}>
-                        <rect
-                          data-hall-hit={!editing && !f.missing ? "" : undefined}
-                          x={-hitW / 2}
-                          y={-hitH / 2}
-                          width={hitW}
-                          height={hitH}
-                          rx="8"
-                          transform={kind === "bar" ? `rotate(${angle})` : undefined}
-                          fill={on ? "var(--accent-dim)" : "transparent"}
-                          stroke={candidate === f.id ? "#f7de9e" : on ? "var(--accent-strong)" : "none"}
-                          strokeWidth={candidate === f.id || (on && pickingMany) ? 2 : 1.5}
-                        />
-                        {isLit && !beams && (
-                          <circle
-                            cx="0"
-                            cy="0"
-                            r={kind === "bar" ? 14 : 15}
-                            fill={`url(#spot-${f.id})`}
-                            opacity={clamp(v.dim / 100, 0.18, 0.85) * (flashFactor ?? 1)}
-                            pointerEvents="none"
-                          />
-                        )}
-                        <g transform={`rotate(${angle}) translate(${-w / 2} ${-h / 2})`} opacity={flashFactor}>{glyph(f)}</g>
-                        {showStatusBadges && locked && (
-                          <g className="fixture-lock-marker" role="img" aria-label={t("fixtureLock.locked")}
-                            transform={`translate(${-w / 2} ${-h / 2})`}>
-                            <title>{t("fixtureLock.locked")}</title>
-                            <circle r="6" />
-                            <Icon name="lock" size={9} x={-4.5} y={-4.5} />
-                          </g>
-                        )}
-                        {showStatusBadges && (liveVal?.muted ? (
-                          <g className="fixture-override-marker" data-fixture-muted="1" transform={`translate(${w / 2} ${-h / 2})`}>
-                            <title>{t("inspector.fixtureMuted")}</title>
-                            <circle r="5" />
-                            <path d="M-2 -2 L2 2 M2 -2 L-2 2" />
-                          </g>
-                        ) : liveVal?.manual && (
-                          <circle className="fixture-override-marker" data-fixture-manual="1" cx={w / 2} cy={-h / 2} r="4">
-                            <title>{t("inspector.fixtureManual")}</title>
-                          </circle>
-                        ))}
-                        {ids && (
-                          <text
-                            x="0"
-                            y={idY}
-                            textAnchor="middle"
-                            fontSize="10"
-                            fontWeight={on ? "700" : "600"}
-                            fill={on ? "var(--text)" : isLit ? glowColor : "var(--sub)"}
-                            fillOpacity={on ? 1 : isLit ? 0.92 : 0.88}
-                          >
-                            {f.id}
-                          </text>
-                        )}
-                        {chaserInScope && chaserOrderIdx < 0 && (
-                          <circle
-                            cx="0"
-                            cy="0"
-                            r={kind === "bar" ? 20 : 17}
-                            fill="none"
-                            stroke="#38d6c4"
-                            strokeOpacity="0.6"
-                            strokeWidth="1.4"
-                            strokeDasharray="3 3"
-                            pointerEvents="none"
-                          />
-                        )}
-                        {chaserProbed && (
-                          <circle
-                            cx="0"
-                            cy="0"
-                            r={kind === "bar" ? 24 : 20}
-                            fill="rgba(255, 184, 77, 0.14)"
-                            stroke="#ffb84d"
-                            strokeWidth="2.4"
-                            data-chaser-probe-ring={f.id}
-                            pointerEvents="none"
-                          />
-                        )}
-                        {chaserOrderIdx >= 0 && (
-                          <g
-                            transform="translate(14 -14)"
-                            data-chaser-order={chaserOrderIdx + 1}
-                            pointerEvents="none"
-                          >
-                            <circle
-                              cx="0"
-                              cy="0"
-                              r="9.5"
-                              fill={chaserProbed ? "#ffb84d" : "#38d6c4"}
-                              stroke="#0b1018"
-                              strokeWidth="1.8"
-                            />
-                            <text
-                              x="0"
-                              y="3.5"
-                              textAnchor="middle"
-                              fontSize="10"
-                              fontWeight="800"
-                              fill="#081018"
-                            >
-                              {chaserOrderIdx + 1}
-                            </text>
-                          </g>
-                        )}
-                      </g>
-                    </g>
-                  </React.Fragment>
-                );
-              })}
-            {editing &&
-              selection.length === 1 &&
-              positioned
-                .filter((f) => selection.includes(f.id))
-                .map((f) => {
-                  const shown = effectiveFixture(f);
-                  const [x, y] = p(shown.x, shown.y, is3D ? fixtureZOf(shown) : 0);
-                  const angle = fixtureAngle(shown, visuals[f.id] || fixtureKind(f), hall);
-                  const screenAngle = angle + (is3D ? camera.yaw : 0);
-                  const scale = editorScale;
-                  const radius = 42 / scale;
-                  const r = (screenAngle * Math.PI) / 180;
-                  const hx = x + Math.sin(r) * radius;
-                  const hy = y - Math.cos(r) * radius;
-                  return (
-                    <g key={f.id} data-rotation={f.id} className="rotation-control">
-                      <path d={`M${x},${y}L${hx},${hy}`} stroke="var(--accent-strong)" strokeWidth={1 / scale} pointerEvents="none" />
-                      <g
-                        transform={`translate(${hx} ${hy})`}
-                        role="slider"
-                        tabIndex={locked ? -1 : 0}
-                        aria-label={t("hall.rotateFixture")}
-                        aria-description={t("hall.rotateKeys")}
-                        aria-valuemin={0}
-                        aria-valuemax={360}
-                        aria-valuenow={angle}
-                        aria-disabled={locked}
-                        onPointerDown={(e) => begin(e, "rotate", f)}
-                        onKeyDown={(e) => {
-                          if (!locked && ["ArrowLeft", "ArrowDown", "ArrowRight", "ArrowUp"].includes(e.key)) {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            const delta = (e.key === "ArrowLeft" || e.key === "ArrowDown" ? -1 : 1) * (e.shiftKey ? 0.1 : 15);
-                            onPlace?.({ id: f.id, x: f.x, y: f.y, rot: Math.round(((angle + delta + 360) % 360) * 10) / 10 });
-                          }
-                        }}
-                      >
-                        <circle r={22 / scale} fill="transparent" />
-                        <circle r={8 / scale} fill="var(--accent-strong)" stroke="var(--bg)" strokeWidth={2 / scale} pointerEvents="none" />
-                        <text x={13 / scale} y={-10 / scale} fontSize={11 / scale} fill="var(--text)" pointerEvents="none">
-                          {angle.toFixed(1)}°
-                        </text>
-                      </g>
-                    </g>
-                  );
-                })}
+            <HallBeamsLayer beamModels={beamModels} top={top} />
+            <HallFixturesLayer {...{
+              positioned, state, selection, editing, is3D, camera, p, p3, effectiveFixture, fixtureZOf,
+              visuals, baseValuesById, fixtureScreenAngle, hall, editorScale, visualScale, touchTarget,
+              locked, lockedFixtures, selectable, busy, pickingMany, candidate, choose, begin, rotateWithKey,
+              showStatusBadges, chaserOverlay, blackoutActive, beams, ids, glyph, t,
+            }} />
             {/* Selected truss A/B handles rendered above fixtures so bound fixtures never occlude them */}
             {editing &&
               selectedTrussId &&

@@ -135,7 +135,9 @@ test("Stage 3 fixture locking", async () => {
     assert.ok(await lock.evaluate((button) => button.parentElement.nextElementSibling?.matches(".fixture-lock-notice")));
     const lockedBox = await lock.boundingBox();
     assert.deepEqual({ x: lockedBox.x, y: lockedBox.y }, { x: lockBox.x, y: lockBox.y });
-    await stage.locator('[data-fixture="1"].is-fixture-locked .fixture-lock-marker[aria-label="Locked"]').waitFor({ state: "attached" });
+    await stage.locator('[data-fixture="1"].is-fixture-locked').waitFor({ state: "attached" });
+    await stage.locator('.stage-fixture-markers [data-fixture-marker-for="1"] .fixture-lock-marker[aria-label="Locked"]')
+      .waitFor({ state: "attached" });
     assert.equal(await lock.getAttribute("class").then((value) => value.includes("is-locked")), true);
     const controls = page.locator(".inspect-controls");
     assert.equal(await rgbw.getAttribute("aria-expanded"), "false");

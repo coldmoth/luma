@@ -88,12 +88,13 @@ test("Stage 2 controls send independent RGBW and cue fade actions and save the s
                 },
               };
 
-              window.render = (mode = "inspector", ids = [1]) => {
+              window.render = (mode = "inspector", ids = [1], playback = {}) => {
                 const scenes = mode === "library" || mode === "grid-cards" ? libraryScenes
                   : mode === "effect-cards" || mode === "record-effects" ? effectScenes : [cue];
                 const config = { ...state.config, scenes };
                 bridge.state = { ...bridge.state, ...state, config, selected: ids,
                   panel_running: { ...state.panel_running, single: true, multi: true },
+                  ...playback,
                 };
                 const props = { state: bridge.state, slots: [] };
                 const views = {
@@ -172,8 +173,12 @@ test("Stage 2 controls send independent RGBW and cue fade actions and save the s
     assert.equal(await slider("r").inputValue(), "40");
     assert.equal(await page.locator("[data-rgbw-white-zero]").count(), 0);
     await page.evaluate(() => window.render("map"));
-    await page.locator('[data-fixture-manual="1"]').waitFor();
-    await page.locator('[data-fixture-muted="1"]').waitFor();
+    const markers = page.locator(".stage-fixture-markers");
+    const override = markers.locator('[data-fixture-marker-for="1"] [data-fixture-manual="1"]');
+    await override.waitFor();
+    assert.equal(await override.getAttribute("r"), "2.8");
+    assert.equal(await override.evaluate((marker) => getComputedStyle(marker).strokeWidth), "1.2px");
+    await markers.locator('[data-fixture-marker-for="2"] [data-fixture-muted="1"]').waitFor();
 
     await page.evaluate(() => window.render("record"));
     await page.locator(".record-scene-form input[type=text]").first().fill("Recorded cue");
@@ -263,12 +268,31 @@ test("Stage 2 controls send independent RGBW and cue fade actions and save the s
       if (width === 1280) assert.ok(boxes.every(({ top }) => top === boxes[0].top));
     }
 
-    for (const [mode, selector] of [["cards", ".scene-detail"], ["desk", ".desk-channel"], ["active", ".active-cue-card"]]) {
+    const cueCard = page.locator('[data-scene-id="cue"]');
+    const flash = cueCard.locator(".scene-flash-bolt");
+    const stop = cueCard.locator(".scene-stop-btn");
+    for (const width of [1280, 360]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.evaluate(() => window.render("cards", [1], { panel_running: { cue: false } }));
+      await stop.and(page.locator(".is-ghost-slot")).waitFor({ state: "attached" });
+      assert.ok(await stop.isHidden());
+      const idleFlash = await flash.boundingBox();
+      assert.ok(idleFlash);
+      await page.evaluate(() => window.render("cards", [1], { panel_running: { cue: true }, flashing: ["cue"] }));
+      await flash.and(page.locator('[aria-pressed="true"]')).waitFor();
+      await stop.waitFor({ state: "visible" });
+      assert.deepEqual(await flash.boundingBox(), idleFlash);
+    }
+    await page.evaluate(() => window.render("active"));
+    const activeCard = page.locator(".active-cue-card");
+    await activeCard.getByRole("slider", { name: "Level" }).waitFor();
+    assert.equal(await activeCard.locator("[data-cue-fade-badge]").count(), 0);
+
+    for (const [mode, selector] of [["cards", ".scene-detail"], ["desk", ".desk-channel"]]) {
       await page.evaluate((view) => window.render(view), mode);
       const badge = page.locator(`${selector} [data-cue-fade-badge]`);
       await badge.waitFor();
       assert.equal(await badge.textContent(), "↗ 0s · ↘ 3s");
-      if (mode === "active") continue;
       const snapshot = page.getByRole("button", { name: "Update snapshot" });
       assert.equal(await snapshot.count(), 0);
       await page.getByRole("button", { name: "Card mode" }).click();

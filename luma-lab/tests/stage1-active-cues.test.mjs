@@ -36,7 +36,7 @@ test("stage 1 labels exist in EN and RU", () => {
   const keys = [
     "nav.active", "artnet.downbeat", "artnet.smoothnessPercent",
     ...["title", "empty", "desk", "map", "off", "stopped", "go", "clearStopped", "offAll", "effect", "flash", "level",
-      "smoothness", "sharp", "smooth", "hertz"].map((k) => `activeCues.${k}`),
+      "tune", "smoothness", "sharp", "smooth", "hertz"].map((k) => `activeCues.${k}`),
   ];
   for (const locale of [en, ru]) {
     for (const key of keys) assert.ok(locale[key]?.trim(), key);
@@ -64,7 +64,14 @@ test("downbeat is absent from the closed BPM control, and active cues render emp
     const live = render(ActiveCuesView, { state, bridge, isArtNet: true });
     assert.equal([...live.matchAll(/class="[^"]*\bactive-cue-card(?= |")/g)].length, 3);
     assert.match(live, /Wave[\s\S]*Chase[\s\S]*Strobe/);
-    assert.match(live, /Transition smoothness/);
+    assert.match(live, /Speed Master/);
+    assert.equal([...live.matchAll(/aria-expanded="false"/g)].length, 3);
+    assert.doesNotMatch(live, /Transition smoothness|Speed multiplier|Strobe rate/);
+    const staticOnly = {
+      ...state,
+      config: { ...state.config, scenes: state.config.scenes.map(({ effect, ...scene }) => scene) },
+    };
+    assert.doesNotMatch(render(ActiveCuesView, { state: staticOnly, bridge, isArtNet: true }), /Speed Master|Tune/);
     assert.match(live, /--progress:70%/);
     assert.doesNotMatch(live, /Sync phase/);
     assert.doesNotMatch(live, /Idle/);
@@ -168,6 +175,13 @@ test("BPM and active cue controls dispatch operator actions in Chromium", {
     const chase = page.locator(".active-cue-card").filter({ hasText: "Chase" });
     const strobe = page.locator(".active-cue-card").filter({ hasText: "Strobe" });
     const speed = wave.getByRole("slider", { name: "Speed multiplier" });
+    assert.equal(await speed.count(), 0);
+    for (const card of [wave, chase, strobe]) {
+      const tune = card.getByRole("button", { name: "Tune" });
+      assert.equal(await tune.getAttribute("aria-expanded"), "false");
+      await tune.click();
+      assert.equal(await tune.getAttribute("aria-expanded"), "true");
+    }
     await wave.getByRole("button", { name: "2×" }).click();
     await wave.getByRole("button", { name: "50%" }).click();
     await chase.getByRole("button", { name: "100%" }).click();
@@ -192,6 +206,8 @@ test("BPM and active cue controls dispatch operator actions in Chromium", {
       a === "effect_tune" && id === "wave" && persist === false));
     assert.equal(sliderActions.at(-1).persist, true);
     assert.ok(sliderActions.at(-1).speed_mult > 2);
+    await wave.getByRole("button", { name: "Tune" }).click();
+    assert.equal(await speed.count(), 0);
 
     await page.getByRole("group", { name: "Speed Master" }).getByRole("button", { name: "0.5×" }).click();
     await wave.getByRole("button", { name: "Stop Wave" }).click();

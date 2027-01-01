@@ -99,7 +99,8 @@ try {
     await fixture(9).tap();
     await count(1);
     await checked(9, false);
-    assert.equal(await fixture(10).locator("[data-hall-hit]").getAttribute("stroke"), "#c1a5ff");
+    assert.equal(await fixture(10).locator("[data-hall-hit]").getAttribute("stroke"), "none");
+    assert.equal(await fixture(10).locator("[data-hall-selection]").getAttribute("stroke"), "#c1a5ff");
     await page.keyboard.press("1");
     await page.keyboard.press("b");
     await page.keyboard.press("b");

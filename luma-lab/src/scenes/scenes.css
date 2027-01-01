@@ -164,16 +164,6 @@
   height: 24px;
   padding: 0 9px;
 }
-.scene-stop-btn.is-idle {
-  background: transparent;
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  color: var(--muted);
-}
-.scene-stop-btn.is-idle:hover:not(:disabled) {
-  background: rgba(240, 101, 126, 0.12);
-  border-color: rgba(240, 101, 126, 0.42);
-  color: #f6b6c3;
-}
 .scene-stop-btn.is-live {
   background: rgba(240, 101, 126, 0.18);
   border: 1px solid rgba(240, 101, 126, 0.52);
@@ -601,7 +591,7 @@
   gap: 10px;
 }
 .hall-scenes-grid.side {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   align-content: start;
   flex: 1;
 }
@@ -665,9 +655,14 @@
   font-size: 13.5px;
   font-weight: 600;
   color: #f4f5fa;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  line-height: 1.25;
   flex: 1;
   min-width: 0;
 }
@@ -680,7 +675,7 @@
   justify-content: space-between;
   gap: 6px;
   min-width: 0;
-  min-height: 44px;
+  min-height: 22px;
 }
 .hall-scene-state {
   font-size: 11.5px;
@@ -733,7 +728,7 @@
 .hall-scenes-top.side {
   position: sticky;
   top: 0;
-  z-index: 2;
+  z-index: 10;
   padding: 16px 0 12px;
   background: var(--panel);
   border-bottom: 1px solid rgba(255, 255, 255, 0.07);
@@ -922,7 +917,7 @@ html:has(.page-scenes) { scrollbar-gutter: stable; }
   cursor: pointer;
   touch-action: none;
   user-select: none;
-  z-index: 2;
+  z-index: 1;
   transition: background 100ms ease, border-color 100ms ease;
 }
 .hall-scene-flash-btn:hover:not(:disabled, .active) {
@@ -1293,7 +1288,7 @@ button.desk-ch-title {
   white-space: normal;
   line-height: 1.15;
 }
-.scene-card .scene-info > span { margin-top: 3px; white-space: nowrap; overflow: hidden; }
+.scene-card .scene-info > span { margin-top: 3px; line-height: 15px; white-space: nowrap; overflow: hidden; }
 .scene-card .scene-detail {
   justify-content: flex-start;
   min-height: 0;
@@ -1303,7 +1298,7 @@ button.desk-ch-title {
 }
 .scene-card .scene-detail-meta { flex: 1 1 24px; }
 .scene-card .scene-detail-actions { flex: 1 0 100%; justify-content: end; gap: 3px; }
-.scene-card .scene-stop-btn { padding: 0; }
+.scene-card .scene-stop-btn { width: 44px; padding: 0; }
 .scene-card .scene-stop-btn span { display: none; }
 .scene-card.is-delete-mode .scene-card-top { padding-right: 65px; }
 .scene-card.is-delete-mode .scene-hotkey { display: none; }
@@ -1368,7 +1363,6 @@ button.scene-kind-chip:hover:not(:disabled) {
   width: 34px;
   height: 34px;
 }
-.hall-scene-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; }
 @media (min-width: 960px) and (min-height: 640px) {
   .app-shell--live .main.page-scenes:has(.scenes-desk) { height: calc(100dvh - var(--global-bar-height) - var(--bottom-nav-height)); }
 }

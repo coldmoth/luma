@@ -107,15 +107,13 @@ test('auto bars use nearest wall in metres and preserve manual precision', async
  assert.equal(fixtureAngle({x:.2,y:.1,rot:45.1},'bar',{w:4,d:40}),45.1);
 });
 
-test('inspectorLimits allows side dock on laptop and tablet landscape, bottom dock on portrait', async () => {
+test('inspectorLimits widens the side dock while reserving space for the stage', async () => {
  const {inspectorLimits}=await import('../src/model.mjs');
- assert(inspectorLimits(1440).max === 640);
- assert(inspectorLimits(1024).max >= 400);
- assert(inspectorLimits(1280, 190).max >= 280);
- assert(inspectorLimits(1366, 190).max >= 280);
- assert(inspectorLimits(1024, 68).max >= 280);
- assert(inspectorLimits(1024, 190).max >= 280);
- assert(inspectorLimits(820, 68).max < 280);
+ assert.deepEqual(inspectorLimits(1920), { min: 280, max: 980 });
+ assert.equal(inspectorLimits(1440).max, 1440 * 0.68);
+ assert.deepEqual(inspectorLimits(820, 68), { min: 280, max: 392 });
+ assert.deepEqual(inspectorLimits(600, 68), { min: 172, max: 172 });
+ assert.deepEqual(inspectorLimits(360, 68), { min: 120, max: 120 });
 });
 
 test('headBeamGeometry builds symmetric perpendicular cones at every angle and rejects degenerate lengths', async () => {

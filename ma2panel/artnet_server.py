@@ -93,7 +93,10 @@ OUTPUT_ACTIONS = {"group_master_set", "group_masters_reset", "fixture_test_start
                   "scene_flash_start", "scene_flash_stop", "scene_delete", "effect_phase_reset", "effect_tune", "chaser_update"}
 SUPPORTED = EDITS | OUTPUT_ACTIONS | {"select_fixtures", "select_group", "clear", "bpm_set",
                                      "bpm_tap", "speed_master_set", "scene_flash_ping",
-                                     "plan_editing", "edit_begin", "edit_end"}
+                                     "plan_editing", "edit_begin", "edit_end", "undo", "all_off"}
+OUTPUT_ACTIONS.update({"undo", "all_off"})
+OUTPUT_ACTIONS.update({"rgb", "rgbw", "pan_tilt", "mute"})
+SUPPORTED.update({"rgb", "rgbw", "pan_tilt", "mute"})
 ACTIONS = {category: dict.fromkeys(sorted(names)) for category, names in READINESS_ACTIONS.items()}
 ACTIONS["plan"].update(dict.fromkeys(["fixture_pos", "fixture_update", "plan_save", "scene_fade_set",
                                       "scene_set_fade", "effect_create", "effect_update"]))
@@ -465,6 +468,8 @@ class _Show:
         self.events = deque(maxlen=100)
         self.errors = deque(maxlen=100)
         self.error_hook = None
+        self.history = []
+        self.history_id = 0
 
     def record(self, action, ok, err=None, msg=""):
         entry = {"t": time.strftime("%Y-%m-%d %H:%M:%S"), "a": _sanitize_text(action), "ok": bool(ok),
@@ -559,6 +564,7 @@ class _Show:
         for selected in self.clients.values():
             selected.clear()
         self.flash_owners.clear()
+        self.history.clear()
         self.version += 1
         frames = self.render_merged(time.monotonic())
         self.flush(frames, time.monotonic(), force=True)
@@ -566,6 +572,7 @@ class _Show:
         self.broadcast(self.config())
         self.broadcast(self.light(frames))
         self.broadcast(self.scenes())
+        self.broadcast(self.history_frame())
 
     def render_merged(self, now: float | None = None):
         local_frames = self.engine.render_universes(now, apply_group_masters=False)
@@ -616,7 +623,82 @@ class _Show:
         for queue in tuple(self.clients):
             self.enqueue(queue, text, telemetry)
 
+    def history_frame(self):
+        return {"history": [{k: v for k, v in entry.items() if not k.startswith("_")}
+                            for entry in self.history]}
+
     def command(self, msg, selected, owner):
+        e, action = self.engine, msg.get("a")
+        manual = {"dim", "color", "rgb", "rgbw", "white", "zoom", "focus", "strobe", "pan", "tilt", "pan_tilt",
+                  "mute", "fixture_mute", "fixture_release", "programmer_clear"}
+        scenes = {"scene_go", "scene_off", "scene_fader", "all_off"}
+        if action == "undo":
+            latest = next ( (entry for entry in reversed(self.history) if entry["undo"] and not entry["done"]), None)
+            if latest is None or type(msg.get("n")) is not int or msg["n"] != latest["n"]:
+                raise ValueError("Unknown or stale undo entry")
+            before = latest["_before"]
+            with e._manual_lock:
+                if "manual" in before:
+                    e.manual = deepcopy(before["manual"])
+                    e._muted = set(before["muted"])
+                    e._manual_order = before["manual_order"].copy()
+                    e._ramps = {k: v for k, v in e._ramps.items() if k[1] in ("scene", "flash")}
+                if "scene_faders" in before:
+                    for attr in ("scene_faders", "scene_targets", "scene_running", "_scene_order"):
+                        setattr(e, attr, before[attr].copy())
+                    e._ramps = {k: v for k, v in e._ramps.items() if k[1] != "scene"}
+                now = time.monotonic()
+                for key, (duration, start, target) in before.get("ramps", {}).items():
+                    e._ramps[key] = (now, duration, start, target)
+                if "blackout" in before:
+                    e.set_blackout(before["blackout"])
+            latest["done"] = True
+            return
+        before = None
+        if action in manual | scenes | {"blackout", "blackout_clear"}:
+            with e._manual_lock:
+                now = time.monotonic()
+                e.tick(now)
+                if action in manual:
+                    before = {"manual": deepcopy(e.manual), "muted": set(e._muted), "manual_order": e._manual_order.copy()}
+                elif action in scenes:
+                    before = {attr: getattr(e, attr).copy() for attr in ("scene_faders", "scene_targets", "scene_running", "_scene_order")}
+                else:
+                    before = {"blackout": e.blackout}
+                if action in manual | scenes:
+                    before["ramps"] = {}
+                    for (ident, attr), (begin, duration, start, target) in e._ramps.items():
+                        if (action in scenes and attr == "scene") or (action in manual and attr not in ("scene", "flash")):
+                            value = e.scene_faders[ident] if attr == "scene" else e.manual[ident][attr]
+                            before["ramps"][(ident, attr)] = (max(0, duration - (now - begin)), deepcopy(value), deepcopy(target))
+        result = self._command(msg, selected, owner)
+        if action in EDITS:
+            self.history.clear()
+        if before is not None:
+            ids = msg.get("ids") if isinstance(msg.get("ids"), list) else selected
+            key = (action, tuple(sorted(map(str, ids))) if action in manual else msg.get("id"))
+            labels = {"dim": "Яркость", "color": "Цвет", "rgb": "Цвет", "rgbw": "Цвет",
+                      "white": "Белый", "zoom": "Зум", "focus": "Фокус", "strobe": "Стробоскоп",
+                      "pan": "Панорама", "tilt": "Наклон", "pan_tilt": "Положение",
+                      "mute": "Приглушение", "fixture_mute": "Приглушение", "fixture_release": "Освобождение приборов",
+                      "programmer_clear": "Сброс ручного управления", "scene_go": "Запуск сцены",
+                      "scene_off": "Остановка сцены", "scene_fader": "Фейдер сцены", "all_off": "Остановка всех сцен",
+                      "blackout": "Затемнение", "blackout_clear": "Снятие затемнения"}
+            what = labels[action] + (f": {msg['id']}" if action in scenes and msg.get("id") is not None else
+                                     f": {', '.join(map(str, ids))}" if action in manual and action != "programmer_clear" else "")
+            now = time.monotonic()
+            last = self.history[-1] if self.history else None
+            if action in {"dim", "color", "rgb", "rgbw", "pan_tilt", "scene_fader"} and last and not last["done"] and last["_key"] == key and now - last["_at"] <= 1.8:
+                last.update(t=time.strftime("%H:%M:%S"), what=what, _at=now)
+            else:
+                self.history_id += 1
+                self.history.append({"n": self.history_id, "t": time.strftime("%H:%M:%S"), "a": action,
+                                     "what": what,
+                                     "undo": True, "done": False, "reason": "", "_before": before, "_key": key, "_at": now})
+                self.history = self.history[-30:]
+        return result
+
+    def _command(self, msg, selected, owner):
         e = self.engine
         a, sid = msg["a"], msg.get("id")
         if not isinstance(a, str):
@@ -684,7 +766,7 @@ class _Show:
             selected.clear()
         elif a == "programmer_clear":
             e.programmer_clear()
-        elif a == "color":
+        elif a in {"color", "rgb", "rgbw"}:
             ids = e.fixture_ids(msg.get("ids", selected))
             rgb = msg.get("rgb", [msg.get(k) for k in "rgb"])
             fade = msg.get("fade", 0)
@@ -707,8 +789,13 @@ class _Show:
                 e.apply_fixture_locks(merged_pre, local_pre)
                 capture_frames = e.apply_fixture_mutes(merged_pre)
             return {"locked_fixtures": e.set_fixture_lock(ids, locked, frames=capture_frames)}
-        elif a == "fixture_mute":
+        elif a in {"fixture_mute", "mute"}:
             e.set_fixture_mute(msg.get("ids", selected), msg.get("muted", True))
+        elif a == "pan_tilt":
+            ids = e.fixture_ids(msg.get("ids", selected))
+            pan, tilt, fade = number(msg["pan"]), number(msg["tilt"]), number(msg.get("fade", 0), 0, 3600)
+            e.set_manual(ids, "pan", pan, fade)
+            e.set_manual(ids, "tilt", tilt, fade)
         elif a == "fixture_release":
             return {"released": e.release_fixtures(msg.get("ids", selected))}
         elif a in {"dim", "zoom", "focus", "strobe", "pan", "tilt"}:
@@ -756,6 +843,10 @@ class _Show:
                 self.flash_owners.pop(sid, None)
         elif a == "scene_fader":
             e.scene_fader(sid, msg["v"])
+        elif a == "all_off":
+            for scene_id in e.scenes:
+                e.scene_off(scene_id, msg.get("fade"))
+            self.flash_owners.clear()
         elif a in {"scene_flash_start", "scene_flash_ping", "scene_flash_stop"}:
             if e.blackout and a == "scene_flash_ping":
                 raise ValueError("Flash disabled during blackout")
@@ -1040,7 +1131,7 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
             return
         await ws.accept()
         selected, queue = [], asyncio.Queue(maxsize=64)
-        for frame in (show.status(), show.config(), show.light(), {"history": []}, show.scenes(), {"chaser_draft": None}):
+        for frame in (show.status(), show.config(), show.light(), show.history_frame(), show.scenes(), {"chaser_draft": None}):
             queue.put_nowait((False, _dumps_safe(frame)))
         show.clients[queue] = selected
         writer = asyncio.create_task(_write(ws, queue))
@@ -1060,6 +1151,7 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
                     if queue in show.clients:
                         show.enqueue(queue, _dumps_safe(payload), False)
                 try:
+                    previous_history = show.history_frame()
                     result = show.command(msg, selected, queue)
                     sent = (msg["a"] not in OUTPUT_ACTIONS
                             or show.flush(show.render_merged(time.monotonic()), time.monotonic(), force=True))
@@ -1077,8 +1169,11 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
                                err=show.output_error, code="action_failed")
                     show.record_error(str(msg.get("a")), show.output_error or "send failed", report=False)
                 send_ack(ack)
-                if msg["a"] in SCENE_BROADCAST_ACTIONS:
+                if msg["a"] in SCENE_BROADCAST_ACTIONS | {"undo", "all_off"}:
                     show.broadcast(show.scenes())
+                if msg["a"] == "undo":
+                    show.broadcast(show.status())
+                    show.broadcast(show.light(show.render_merged(time.monotonic())))
                 # Local state changes survive a failed send and will be retried on the next tick.
                 if msg["a"] in EDITS or msg["a"] in {"effect_tune", "chaser_update"}:
                     show.broadcast(show.config())
@@ -1095,6 +1190,8 @@ def create_artnet_app(plan: dict | None = None, *, target_host: str = "127.0.0.1
                     show.broadcast(show.light(show.render_merged(time.monotonic())))
                 if msg["a"] in {"blackout", "blackout_clear", "fixture_lock"}:
                     show.broadcast(show.status())
+                if show.history_frame() != previous_history:
+                    show.broadcast(show.history_frame())
         except WebSocketDisconnect:
             pass
         finally:

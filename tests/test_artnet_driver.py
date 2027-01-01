@@ -232,7 +232,7 @@ def test_luma_ws_and_http(plan, tmp_path):
                 assert names <= actions[category].keys()
             allowed = {name for group in actions.values() for name, block in group.items() if block is None}
             assert allowed == {
-                "select_fixtures", "select_group", "clear", "programmer_clear", "dim", "color", "zoom",
+                "select_fixtures", "select_group", "clear", "programmer_clear", "undo", "dim", "color", "zoom",
                 "focus", "strobe", "pan", "tilt", "master", "bpm_set", "bpm_tap", "speed_master_set",
                 "effect_phase_reset", "blackout", "blackout_clear", "scene_go",
                 "white", "fixture_mute", "fixture_release", "fixture_lock", "scene_set_fade",

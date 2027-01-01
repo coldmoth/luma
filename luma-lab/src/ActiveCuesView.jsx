@@ -1,4 +1,3 @@
-import { CueFadeBadge } from "./CueFadeControl.jsx";
 import React, { useId, useRef, useState } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
@@ -13,6 +12,8 @@ const SMOOTHNESS_PRESETS = [0, 50, 100];
 const MULTIPLIER_TYPES = ["step_chaser", "color_wave", "rainbow", "dimmer_wave", "beat_pulse"];
 const formatMultiplier = (value) => `${value}×`;
 const formatPercent = (value) => `${Math.round(value)}%`;
+const usesSpeedMultiplier = (effect) =>
+  MULTIPLIER_TYPES.includes(effect?.type) || (effect?.type === "strobe" && effect.bpm_sync);
 
 function Presets({ label, presets, value, format, block, disabled, onChange }) {
   const { t } = useLanguage();
@@ -103,15 +104,15 @@ function LiveRange({ label, value, min = 0, max = 100, step = 1, format = format
 
 function ActiveCueCard({ scene, state, isArtNet, send, playback, blocks, index, stopped }) {
   const { t } = useLanguage();
+  const [tuning, setTuning] = useState(false);
   const { id, effect } = scene;
   const name = scene.label || t("scenes.unnamed", { index });
   const flashing = (state.flashing || []).includes(id);
-  const kind = flashing || scene.kind === "flash" ? "activeCues.flash"
-    : effect?.type === "step_chaser" ? "scenes.kindChaser"
-    : effect ? "activeCues.effect"
-    : scene.kind === "chaser" ? "scenes.kindChaser" : "scenes.kindScene";
   const showFader = !isLocalScene(scene) || isArtNet || Boolean(state.status?.capabilities?.local_faders);
-  const hasMultiplier = MULTIPLIER_TYPES.includes(effect?.type) || (effect?.type === "strobe" && effect.bpm_sync);
+  const hasMultiplier = usesSpeedMultiplier(effect);
+  const hasStrobeRate = effect?.type === "strobe" && !effect.bpm_sync;
+  const hasSmoothness = MULTIPLIER_TYPES.includes(effect?.type);
+  const canTune = isArtNet && (hasMultiplier || hasStrobeRate || hasSmoothness);
   const smoothnessField = effect?.type === "step_chaser" ? "step_fade" : "smoothness";
   const tune = (field) => (value, persist) => send({ a: "effect_tune", id, [field]: value, persist });
 
@@ -126,8 +127,13 @@ function ActiveCueCard({ scene, state, isArtNet, send, playback, blocks, index, 
     >
       <div className="active-cue-card-heading">
         <h2>{name}</h2>
-        <Badge variant={flashing ? "warning" : "neutral"} label={t(stopped ? "activeCues.stopped" : kind)} />
-        <CueFadeBadge scene={scene} />
+        {(flashing || stopped) && (
+          <Badge variant={flashing ? "warning" : "neutral"} label={t(flashing ? "activeCues.flash" : "activeCues.stopped")} />
+        )}
+        {canTune && (
+          <Button size="sm" variant="secondary" label={t("activeCues.tune")}
+            aria-expanded={tuning} onClick={() => setTuning(!tuning)} />
+        )}
         {showPlaybackBtn && (
           <Button className="active-cue-off" variant="secondary" label={t(stopped ? "activeCues.go" : "activeCues.off")}
             aria-label={stopped ? undefined : t("scenes.stopName", { name })} isDisabled={!!playbackBlock}
@@ -138,20 +144,24 @@ function ActiveCueCard({ scene, state, isArtNet, send, playback, blocks, index, 
         <LiveRange label={t("activeCues.level")} value={state.faders?.[id] ?? 100}
           disabled={stopped} block={blocks.fader} onChange={(v) => send({ a: "scene_fader", id, v })} />
       )}
-      {isArtNet && hasMultiplier && (
-        <LiveRange label={t("artnet.speedMult")} value={effect.speed_mult ?? 1}
-          min={0.125} max={4} step={0.125} format={formatMultiplier} presets={SPEED_PRESETS}
-          disabled={stopped} block={blocks.tune} onChange={tune("speed_mult")} />
-      )}
-      {isArtNet && effect?.type === "strobe" && !effect.bpm_sync && (
-        <LiveRange label={t("artnet.strobeRate")} value={effect.rate_hz ?? 10} min={1} max={20}
-          format={(value) => t("activeCues.hertz", { value })} disabled={stopped} block={blocks.tune} onChange={tune("rate_hz")} />
-      )}
-      {isArtNet && MULTIPLIER_TYPES.includes(effect?.type) && (
-        <LiveRange label={t("activeCues.smoothness")}
-          value={smoothnessField === "step_fade" ? effect.step_fade ?? 0 : effectSmoothness(effect)}
-          presets={SMOOTHNESS_PRESETS} endpoints={[t("activeCues.sharp"), t("activeCues.smooth")]}
-          disabled={stopped} block={blocks.tune} onChange={tune(smoothnessField)} />
+      {canTune && tuning && (
+        <>
+          {hasMultiplier && (
+            <LiveRange label={t("artnet.speedMult")} value={effect.speed_mult ?? 1}
+              min={0.125} max={4} step={0.125} format={formatMultiplier} presets={SPEED_PRESETS}
+              disabled={stopped} block={blocks.tune} onChange={tune("speed_mult")} />
+          )}
+          {hasStrobeRate && (
+            <LiveRange label={t("artnet.strobeRate")} value={effect.rate_hz ?? 10} min={1} max={20}
+              format={(value) => t("activeCues.hertz", { value })} disabled={stopped} block={blocks.tune} onChange={tune("rate_hz")} />
+          )}
+          {hasSmoothness && (
+            <LiveRange label={t("activeCues.smoothness")}
+              value={smoothnessField === "step_fade" ? effect.step_fade ?? 0 : effectSmoothness(effect)}
+              presets={SMOOTHNESS_PRESETS} endpoints={[t("activeCues.sharp"), t("activeCues.smooth")]}
+              disabled={stopped} block={blocks.tune} onChange={tune(smoothnessField)} />
+          )}
+        </>
       )}
     </Card>
   );
@@ -160,6 +170,7 @@ function ActiveCueCard({ scene, state, isArtNet, send, playback, blocks, index, 
 export default function ActiveCuesView({ state, bridge, onNavigate, isArtNet, embedded = false }) {
   const { t } = useLanguage();
   const activeScenes = activeCues(state);
+  const showSpeedMaster = isArtNet && activeScenes.some(({ effect }) => usesSpeedMultiplier(effect));
   const activeIds = new Set(activeScenes.map(({ id }) => id));
   const scenesById = new Map((state.config?.scenes || []).map((scene) => [scene.id, scene]));
   const [retainedIds, setRetainedIds] = useState([]);
@@ -191,7 +202,7 @@ export default function ActiveCuesView({ state, bridge, onNavigate, isArtNet, em
           <Badge variant={activeScenes.length ? "teal" : "neutral"} label={String(activeScenes.length)} />
         </div>
         <div className="active-cues-actions">
-          {isArtNet && (
+          {showSpeedMaster && (
             <div className="active-cues-speed">
               <span>{t("artnet.speedMaster")}</span>
               <Presets label={t("artnet.speedMaster")} presets={SPEED_PRESETS}

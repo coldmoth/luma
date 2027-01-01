@@ -139,7 +139,6 @@
 @media (min-width: 960px) {
   .shell-global-bar .shell-context-row { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); height: 38px; }
   .shell-context-row .prep-live-entry { justify-self: end; }
-  .shell-global-bar .shell-status { width: auto; flex: 0 1 auto; max-width: 220px; }
 }
 .shell-global-bar .top-nav.main-nav { background: transparent; border: 0; padding: 0; }
 .shell-global-bar .top-nav.main-nav button { border: 0; }

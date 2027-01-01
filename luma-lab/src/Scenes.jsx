@@ -517,6 +517,7 @@ export function SceneCards({
           slot = slots.indexOf(scene.id) + 1,
           label = scene.label || t("scenes.unnamed", { index: i + 1 }),
           isStopping = stopping.has(scene.id);
+        const showStop = active === true || isStopping;
         const local = isLocalScene(scene);
         const canFlash = !local || supportsLocalFlash(state.status);
         if (kind === "flash" && canFlash && !deleteMode) {
@@ -703,20 +704,18 @@ export function SceneCards({
                 >
                   <Icon name="zap" size={12} />
                 </button>}
-                {(active === true || isStopping) && (
                 <button
                   type="button"
-                  className={`scene-stop-btn ${active === true || isStopping ? "is-live" : "is-idle"} ${!full && active !== true && !isStopping ? "is-ghost-slot" : ""}`}
-                  tabIndex={!full && active !== true && !isStopping ? -1 : undefined}
-                  aria-hidden={!full && active !== true && !isStopping ? true : undefined}
-                  disabled={!!offBlock || isStopping || (!full && active !== true && !isStopping)}
+                  className={`scene-stop-btn ${showStop ? "is-live" : "is-ghost-slot"}`}
+                  aria-hidden={showStop ? undefined : true}
+                  disabled={!!offBlock || isStopping || !showStop}
                   title={errorMessage(offBlock, t) ?? t("scenes.stopName", { name: label })}
                   aria-label={t("scenes.stopName", { name: label })}
                   onClick={() => run("scene_off", scene)}
                 >
                   <Icon name="stop" size={9} />
                   <span>{isStopping ? t("scenes.stopping") : t("scenes.stop")}</span>
-                </button>)}
+                </button>
                 {full && <SceneCardSettings scene={scene} disabled={pending !== null} isArtNet={isArtNetDriver(state.status)}
                   onEditEffect={onEditEffect} deskPages={state.deskPages} config={state.config} />}
               </div>

@@ -22,6 +22,25 @@ export default function HallFixturesLayer({
   locked, lockedFixtures, selectable, busy, pickingMany, candidate, choose, begin, rotateWithKey,
   showStatusBadges, chaserOverlay, blackoutActive, beams, ids, glyph, t,
 }) {
+  const fixtures = positioned
+    .map((f) => {
+      const shownF = effectiveFixture(f);
+      const fz = fixtureZOf(shownF);
+      const [sx, sy, depth] = p3(shownF.x, shownF.y, is3D ? fz : 0);
+      const [floorX, floorY] = is3D ? p(shownF.x, shownF.y, 0) : [sx, sy];
+      const kind = visuals[f.id] || fixtureKind(f);
+      const [w, h] = sizes[kind];
+      const v = baseValuesById[f.id];
+      const angle = fixtureScreenAngle(shownF, kind, v);
+      const on = selection.includes(f.id);
+      const locked = !editing && isFixtureLocked(state, f.id, lockedFixtures);
+      return { f, shownF, fz, sx, sy, floorX, floorY, depth, kind, w, h, v, angle, on, locked };
+    })
+    .sort((a, b) => {
+      if (editing && a.on !== b.on) return Number(a.on) - Number(b.on);
+      return b.depth - a.depth || a.f.id - b.f.id;
+    });
+
   return (
     <>
       {!editing && chaserOverlay?.orderedIds?.length >= 2 && (() => {
@@ -69,32 +88,18 @@ export default function HallFixturesLayer({
           </g>
         );
       })()}
-      {positioned
-        .map((f) => {
-          const shownF = effectiveFixture(f);
-          const fz = fixtureZOf(shownF);
-          const [sx, sy, depth] = p3(shownF.x, shownF.y, is3D ? fz : 0);
-          const [floorX, floorY] = is3D ? p(shownF.x, shownF.y, 0) : [sx, sy];
-          return { f, shownF, fz, sx, sy, floorX, floorY, depth, on: selection.includes(f.id) };
-        })
-        .sort((a, b) => {
-          if (editing && a.on !== b.on) return Number(a.on) - Number(b.on);
-          return b.depth - a.depth || a.f.id - b.f.id;
-        })
-        .map(({ f, shownF, fz, sx, sy, floorX, floorY, on }) => {
-          const kind = visuals[f.id] || fixtureKind(f);
-          const [w, h] = sizes[kind];
-          const liveVal = state.live?.[f.id] ?? state.shown?.[f.id];
-          const locked = !editing && isFixtureLocked(state, f.id, lockedFixtures);
-          const v = baseValuesById[f.id];
+      {fixtures
+        .map(({ f, shownF, fz, sx, sy, floorX, floorY, on, kind, w, h, v, angle, locked }) => {
           const hasZ = Number.isFinite(shownF.z);
           const rawHit = (touchTarget ? 22 : kind === "par" ? 13 : 16) / editorScale;
           const hit = editing ? rawHit : Math.min(22, rawHit);
-          const angle = fixtureScreenAngle(shownF, kind, v);
           const isLit = !editing && !f.missing && !v.muted && !blackoutActive && typeof v.dim === "number" && v.dim > 0;
           const glowColor = visibleLitColor(v.rgb);
           const hitW = editing || touchTarget ? hit * 2 : kind === "bar" ? 46 : 34;
           const hitH = editing || touchTarget ? hit * 2 : kind === "bar" ? 22 : 38;
+          const selW = w + 8;
+          const selH = h + 8;
+          const isCandidate = candidate === f.id;
           const barRad = (angle * Math.PI) / 180;
           const idY =
             kind === "bar"
@@ -176,9 +181,8 @@ export default function HallFixturesLayer({
                     height={hitH}
                     rx="8"
                     transform={kind === "bar" ? `rotate(${angle})` : undefined}
-                    fill={on ? "var(--accent-dim)" : "transparent"}
-                    stroke={candidate === f.id ? "#f7de9e" : on ? "#c1a5ff" : "none"}
-                    strokeWidth={candidate === f.id || (on && pickingMany) ? 2 : 1.5}
+                    fill="transparent"
+                    stroke="none"
                   />
                   {!editing && !f.missing && !beams && (
                     <circle
@@ -203,25 +207,21 @@ export default function HallFixturesLayer({
                       </>
                     )}
                   </g>
-                  {showStatusBadges && locked && (
-                    <g className="fixture-lock-marker" role="img" aria-label={t("fixtureLock.locked")}
-                      transform={`translate(${-w / 2} ${-h / 2})`}>
-                      <title>{t("fixtureLock.locked")}</title>
-                      <circle r="6" />
-                      <Icon name="lock" size={9} x={-4.5} y={-4.5} />
-                    </g>
+                  {(on || isCandidate) && (
+                    <rect
+                      data-hall-selection=""
+                      x={-selW / 2}
+                      y={-selH / 2}
+                      width={selW}
+                      height={selH}
+                      rx={kind === "bar" ? 5 : 7}
+                      transform={kind === "bar" ? `rotate(${angle})` : undefined}
+                      fill="none"
+                      stroke={isCandidate ? "#f7de9e" : "#c1a5ff"}
+                      strokeWidth={isCandidate || pickingMany ? 2 : 1.5}
+                      pointerEvents="none"
+                    />
                   )}
-                  {showStatusBadges && (liveVal?.muted ? (
-                    <g className="fixture-override-marker" data-fixture-muted="1" transform={`translate(${w / 2} ${-h / 2})`}>
-                      <title>{t("inspector.fixtureMuted")}</title>
-                      <circle r="5" />
-                      <path d="M-2 -2 L2 2 M2 -2 L-2 2" />
-                    </g>
-                  ) : liveVal?.manual && (
-                    <circle className="fixture-override-marker" data-fixture-manual="1" cx={w / 2} cy={-h / 2} r="4">
-                      <title>{t("inspector.fixtureManual")}</title>
-                    </circle>
-                  ))}
                   {ids && (
                     <text
                       x="0"
@@ -292,6 +292,41 @@ export default function HallFixturesLayer({
             </React.Fragment>
           );
         })}
+      {showStatusBadges && (
+        <g className="stage-fixture-markers" pointerEvents="none">
+          {fixtures.map(({ f, sx, sy, kind, w, h, angle, locked }) => {
+            const liveVal = state.live?.[f.id] ?? state.shown?.[f.id];
+            if (!locked && !liveVal?.muted && !liveVal?.manual) return null;
+            const radians = kind === "bar" ? angle * Math.PI / 180 : 0;
+            const cos = Math.cos(radians);
+            const sin = Math.sin(radians);
+            const corner = (x) => `translate(${x * cos + h / 2 * sin} ${x * sin - h / 2 * cos})`;
+            return (
+              <g key={f.id} data-fixture-marker-for={f.id} transform={`translate(${sx} ${sy}) scale(${visualScale})`}>
+                {locked && (
+                  <g className="fixture-lock-marker" role="img" aria-label={t("fixtureLock.locked")}
+                    transform={corner(-w / 2)}>
+                    <title>{t("fixtureLock.locked")}</title>
+                    <circle r="6" />
+                    <Icon name="lock" size={9} x={-4.5} y={-4.5} />
+                  </g>
+                )}
+                {liveVal?.muted ? (
+                  <g className="fixture-override-marker" data-fixture-muted="1" transform={corner(w / 2)}>
+                    <title>{t("inspector.fixtureMuted")}</title>
+                    <circle r="5" />
+                    <path d="M-2 -2 L2 2 M2 -2 L-2 2" />
+                  </g>
+                ) : liveVal?.manual && (
+                  <circle className="fixture-override-marker" data-fixture-manual="1" transform={corner(w / 2)} r="2.8">
+                    <title>{t("inspector.fixtureManual")}</title>
+                  </circle>
+                )}
+              </g>
+            );
+          })}
+        </g>
+      )}
       {editing &&
         selection.length === 1 &&
         positioned

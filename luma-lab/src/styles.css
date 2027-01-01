@@ -2763,7 +2763,7 @@ input[type="range"]:disabled {
   display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 12px;
   padding:7px 12px; background:var(--accent-dim); border-top:1px solid var(--accent-border); color:var(--text); font-size:12px;
 }
-.stage-fixture:focus-visible > [data-hall-hit] { stroke:#f7de9e; stroke-width:2; }
+.stage-fixture-markers .fixture-override-marker[data-fixture-manual] { stroke-width: 1.2px; }
 @media (any-pointer:coarse) {
   .page-hall .stage-tools .hall-tool, .hall-draft .hall-tool { min-height:44px; }
 }

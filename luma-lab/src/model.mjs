@@ -392,7 +392,7 @@ export function stageViewBox(hall, top, fixtures = []) {
   return [Math.min(...xs)-pad,Math.min(...ys)-pad,Math.max(...xs)-Math.min(...xs)+pad*2,Math.max(...ys)-Math.min(...ys)+pad*2].join(' ');
 }
 export function inspectorLimits(viewport, sidebar = 0) {
-  const max = Math.max(120, Math.min(640, viewport * .48, viewport-sidebar-500));
+  const max = Math.max(120, Math.min(980, viewport * 0.68, viewport - sidebar - 360));
   return {min:Math.min(280,max),max};
 }
 export function headBeamGeometry(sx, sy, tx, ty, options = {}) {

@@ -163,7 +163,7 @@ const assert = require('node:assert/strict');
       await page.getByTitle(/^(?:Connect|grandMA2) · MA2 login confirmed$/).waitFor();
       assert.equal(statuses.at(-1)?.login?.USER, 'luma-ci');
       await page.locator('[data-fixture="1"]').click();
-      await page.getByRole('radio', {name: 'Control', exact: true}).click();
+      await page.getByRole('radio', {name: /^Control\b/}).click();
       const dimmer = page.getByRole('region', {name: 'Dimmer', exact: true});
       const slider = dimmer.getByRole('slider', {name: 'Dimmer', exact: true});
       await slider.waitFor();

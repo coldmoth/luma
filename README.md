@@ -14,7 +14,7 @@ Design your venue in 2D & 3D, run standalone Art-Net / sACN shows directly from 
 [![Download for macOS Apple Silicon](https://img.shields.io/badge/Download-macOS%20Apple%20Silicon%20(M1--M4)-111827?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/coldmoth/luma/releases/latest/download/LUMA-macos-arm64.dmg)
 [![Download for macOS Intel](https://img.shields.io/badge/Download-macOS%20Intel-374151?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/coldmoth/luma/releases/latest/download/LUMA-macos-x86_64.dmg)
 
-<sub>**Latest Beta (`v3.8.0-beta.3`):** [Windows x64](https://github.com/coldmoth/luma/releases/download/v3.8.0-beta.3/ma2-panel-win.zip) · [macOS Apple Silicon (M1–M4)](https://github.com/coldmoth/luma/releases/download/v3.8.0-beta.3/LUMA-macos-arm64.dmg) · [macOS Intel](https://github.com/coldmoth/luma/releases/download/v3.8.0-beta.3/LUMA-macos-x86_64.dmg)</sub>
+<sub>**Latest Release (`v3.8.0`):** [Windows x64](https://github.com/coldmoth/luma/releases/download/v3.8.0/ma2-panel-win.zip) · [macOS Apple Silicon (M1–M4)](https://github.com/coldmoth/luma/releases/download/v3.8.0/LUMA-macos-arm64.dmg) · [macOS Intel](https://github.com/coldmoth/luma/releases/download/v3.8.0/LUMA-macos-x86_64.dmg)</sub>
 
 [**Install Guide (macOS / Windows)**](#quick-start) · [**Releases & Changelog**](https://github.com/coldmoth/luma/releases) · [**Documentation**](docs/README.md) · [**Быстрый старт (RU)**](docs/QUICKSTART-RU.md)
 

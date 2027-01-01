@@ -118,7 +118,7 @@ const assert = require('node:assert/strict');
         assert.equal(await root.text(), await alias.text());
       }
       if (stableOnly) {
-        await page.getByTitle('grandMA2 · MA2 login confirmed', { exact: true }).waitFor();
+        await page.getByTitle(/^(?:Connect|grandMA2) · MA2 login confirmed$/).waitFor();
         assert.equal(statuses.at(-1)?.mock, false);
         assert.equal(statuses.at(-1)?.hall_trial, false);
         assert.equal(statuses.at(-1)?.live_luma, true);
@@ -160,7 +160,7 @@ const assert = require('node:assert/strict');
         }
         assert.deepEqual(sent.filter(({a}) => a === 'link_connect').map(({a}) => a), ['link_connect']);
       }
-      await page.getByTitle('grandMA2 · MA2 login confirmed', { exact: true }).waitFor();
+      await page.getByTitle(/^(?:Connect|grandMA2) · MA2 login confirmed$/).waitFor();
       assert.equal(statuses.at(-1)?.login?.USER, 'luma-ci');
       await page.locator('[data-fixture="1"]').click();
       await page.getByRole('radio', {name: 'Control', exact: true}).click();

@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -77,7 +78,14 @@ def build(output, arch, hall_trial=False, skip_dmg=False):
     if not skip_dmg:
         (staging / 'Applications').symlink_to('/Applications')
         dmg = output / f'LUMA-macos-{arch}.dmg'
-        subprocess.run(['hdiutil', 'create', '-volname', 'LUMA', '-srcfolder', str(staging), '-ov', '-format', 'UDZO', str(dmg)], check=True)
+        for attempt in range(4):
+            try:
+                subprocess.run(['hdiutil', 'create', '-volname', 'LUMA', '-srcfolder', str(staging), '-ov', '-format', 'UDZO', str(dmg)], check=True)
+                break
+            except subprocess.CalledProcessError:
+                if attempt == 3:
+                    raise
+                time.sleep(3)
         Path(str(dmg) + '.sha256').write_text(f'{hashlib.sha256(dmg.read_bytes()).hexdigest()}  {dmg.name}\n', encoding='ascii')
 
 

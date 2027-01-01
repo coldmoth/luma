@@ -197,7 +197,7 @@ const assert = require('node:assert/strict');
         await page.getByRole('button', {name:'Advanced restrictions'}).click();
         assert.equal(await page.getByRole('textbox', {name:'Allowed fixtures', exact:true}).inputValue(), '1');
         await category('Diagnostics');
-        await page.getByRole('heading', {name:'Diagnostics', exact:true}).waitFor();
+        await page.getByRole('heading', {name:'Diagnostics', exact:true}).first().waitFor();
         await page.locator('.diag-log-list').waitFor();
         assert.match(await page.locator('.diag-log-list').innerText(), /\d{2}:\d{2}:\d{2}[\s\S]*select_fixtures/);
         await nav('Layout');

@@ -118,7 +118,7 @@ const assert = require('node:assert/strict');
         assert.equal(await root.text(), await alias.text());
       }
       if (stableOnly) {
-        await page.getByTitle('MA2 connected', { exact: true }).waitFor();
+        await page.getByTitle('grandMA2 · MA2 login confirmed', { exact: true }).waitFor();
         assert.equal(statuses.at(-1)?.mock, false);
         assert.equal(statuses.at(-1)?.hall_trial, false);
         assert.equal(statuses.at(-1)?.live_luma, true);
@@ -132,7 +132,7 @@ const assert = require('node:assert/strict');
         await page.goto(base + '/luma/?setup=1');
         assert.equal(await page.title(), 'LUMA · ma2-panel');
         const wizard = page.getByRole('dialog');
-        await wizard.getByRole('button', { name: 'Done, go to connection →', exact: true }).click();
+        await wizard.getByRole('button', { name: 'Continue', exact: true }).click();
         await wizard.getByText(/Connected to grandMA2 .* · User luma-ci/).waitFor();
         await wizard.getByRole('button', {name:'Close', exact:true}).click();
       } else {
@@ -148,7 +148,7 @@ const assert = require('node:assert/strict');
           await page.goto(base + '/luma/?setup=1');
           assert.equal(await page.title(), 'LUMA · ma2-panel');
           const wizard = page.getByRole('dialog');
-          await wizard.getByRole('button', { name: 'Done, go to connection →', exact: true }).click();
+          await wizard.getByRole('button', { name: 'Continue', exact: true }).click();
           await wizard.getByText('Waiting to connect', {exact:true}).waitFor();
           assert.equal(statuses.at(-1)?.ma2, 'manual_off');
           assert.deepEqual(deskCommands(), beforeLuma, 'Opening Setup must keep Telnet closed');
@@ -160,7 +160,7 @@ const assert = require('node:assert/strict');
         }
         assert.deepEqual(sent.filter(({a}) => a === 'link_connect').map(({a}) => a), ['link_connect']);
       }
-      await page.getByTitle('MA2 connected', { exact: true }).waitFor();
+      await page.getByTitle('grandMA2 · MA2 login confirmed', { exact: true }).waitFor();
       assert.equal(statuses.at(-1)?.login?.USER, 'luma-ci');
       await page.locator('[data-fixture="1"]').click();
       await page.getByRole('radio', {name: 'Control', exact: true}).click();
@@ -184,17 +184,18 @@ const assert = require('node:assert/strict');
       const classicResp = await page.request.get(base + '/index.html');
       assert(classicResp.ok(), 'Classic panel fallback /index.html must remain served');
       if (direct || stableOnly) {
-        await category('Connection and system');
+        await category('Updates');
         await page.getByRole('heading', {name:'Program update', exact:true}).waitFor();
         const testChannel = page.getByRole('switch', {name:'Receive test updates'});
         await testChannel.waitFor();
         assert.equal(await testChannel.isChecked(), betaSource || !stableOnly);
-        await page.getByRole('button', {name:'Advanced restrictions'}).click();
-        assert.equal(await page.getByRole('textbox', {name:'Allowed fixtures', exact:true}).inputValue(), '1');
         const check = page.waitForResponse(response => response.url().endsWith('/api/update/check') && response.ok());
         await page.getByRole('button', {name:'Check for updates', exact:true}).click();
         await check;
         await page.getByText('No newer updates are available in the selected channel.', {exact:true}).waitFor();
+        await category('Permissions');
+        await page.getByRole('button', {name:'Advanced restrictions'}).click();
+        assert.equal(await page.getByRole('textbox', {name:'Allowed fixtures', exact:true}).inputValue(), '1');
         await category('Diagnostics');
         await page.getByRole('heading', {name:'Diagnostics', exact:true}).waitFor();
         await page.locator('.diag-log-list').waitFor();
